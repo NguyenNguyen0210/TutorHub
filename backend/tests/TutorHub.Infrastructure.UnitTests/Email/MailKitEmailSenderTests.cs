@@ -207,8 +207,8 @@ public class MailKitEmailSenderTests
         await sender.SendEmailAsync("student@test.com", "Mã xác thực", "<p>Mã OTP của bạn là 948271</p>", "corr-otp");
 
         loggedMessages.Should().ContainSingle();
-        loggedMessages[0].Should().Contain("student@test.com");
-        loggedMessages[0].Should().Contain("Mã xác thực");
+        loggedMessages[0].Should().NotContain("student@test.com");
+        loggedMessages[0].Should().NotContain("Mã xác thực");
         loggedMessages[0].Should().Contain("corr-otp");
         loggedMessages[0].Should().NotContain("948271");
     }

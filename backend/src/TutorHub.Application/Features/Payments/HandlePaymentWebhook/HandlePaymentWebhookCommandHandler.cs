@@ -53,8 +53,7 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
         }
 
         var txnRef = parsed.MerchantReference!;
-        _logger.LogInformation("Payment webhook received: TxnRef={TxnRef}, Amount={Amount}, Success={Success}",
-            txnRef, parsed.Amount, parsed.IsSuccessful);
+        _logger.LogInformation("Payment webhook verified | GatewaySuccess={Success}", parsed.IsSuccessful);
 
         if (txnRef.StartsWith("TOPUP", StringComparison.OrdinalIgnoreCase))
         {
@@ -125,8 +124,8 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
             if (parsed.IsSuccessful && await IsPaymentCapturedAsync(transaction.BookingId, capturedGatewayRef, cancellationToken))
             {
                 await dbTx.CommitAsync(cancellationToken);
-                _logger.LogInformation("Payment webhook: payment {GatewayRef} for Booking #{BookingId} already captured.",
-                    capturedGatewayRef, transaction.BookingId);
+                _logger.LogInformation("Payment webhook {Outcome} | BookingId={BookingId} TransactionId={TransactionId}",
+                    "DuplicateIgnored", transaction.BookingId, transaction.Id);
                 return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.Duplicate);
             }
 
@@ -208,8 +207,8 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
 
         await dbTx.CommitAsync(cancellationToken);
 
-        _logger.LogInformation("Payment webhook processed: Booking #{BookingId} confirmed, Transaction #{TxId} held.",
-            transaction.BookingId, transaction.Id);
+        _logger.LogInformation("Payment webhook {Outcome} | BookingId={BookingId} TransactionId={TransactionId} held",
+            "Succeeded", transaction.BookingId, transaction.Id);
 
         return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.Success);
     }
@@ -425,7 +424,7 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
                 await _context.SaveChangesAsync(cancellationToken);
                 await dbTx.CommitAsync(cancellationToken);
 
-                _logger.LogWarning("Payment webhook: TopUp {TopUpId} marked rejected due to gateway failure.", topUp.Id);
+                _logger.LogWarning("Top-up {Outcome} | TopUpId={TopUpId} gateway rejection", "Failed", topUp.Id);
                 return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.Success);
             }
 
@@ -451,8 +450,8 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
                 await dbTx.CommitAsync(cancellationToken);
 
                 _logger.LogWarning(
-                    "Payment webhook: gateway reported success for admin-rejected TopUp {TopUpId}; skipped wallet credit and logged for reconciliation.",
-                    topUp.Id);
+                    "Top-up {Outcome} | TopUpId={TopUpId} gateway success after admin rejection",
+                    "ManualReviewRequired", topUp.Id);
                 return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.Success);
             }
 
@@ -505,7 +504,7 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
             await _context.SaveChangesAsync(cancellationToken);
             await dbTx.CommitAsync(cancellationToken);
 
-            _logger.LogInformation("Payment webhook: TopUp {TopUpId} confirmed successfully with {Amount} VND.", topUp.Id, topUp.Amount);
+            _logger.LogInformation("Top-up {Outcome} | TopUpId={TopUpId}", "Succeeded", topUp.Id);
             return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.Success);
         });
     }

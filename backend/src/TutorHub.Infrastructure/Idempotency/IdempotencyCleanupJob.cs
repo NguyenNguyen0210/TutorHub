@@ -1,3 +1,4 @@
+using TutorHub.Infrastructure.BackgroundJobs;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -26,6 +27,8 @@ public class IdempotencyCleanupJob : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var run = new JobRunLog(_logger, TimeProvider.System);
+        using var logScope = _logger.BeginScope(new Dictionary<string, object> { ["JobName"] = GetType().Name });
         _logger.LogInformation("IdempotencyCleanupJob has started.");
 
         using var timer = new PeriodicTimer(_checkInterval);
@@ -35,11 +38,9 @@ public class IdempotencyCleanupJob : BackgroundService
             {
                 try
                 {
+                    run.Start();
                     var totalDeleted = await PurgeExpiredRecordsAsync(stoppingToken);
-                    if (totalDeleted > 0)
-                    {
-                        _logger.LogInformation("IdempotencyCleanupJob purged {Count} expired idempotency records.", totalDeleted);
-                    }
+                    run.Completed(totalDeleted);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
@@ -47,7 +48,7 @@ public class IdempotencyCleanupJob : BackgroundService
                 }
                 catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
                 {
-                    _logger.LogError(ex, "An error occurred while cleaning up expired idempotency records.");
+                    run.Failed(ex);
                 }
             }
             while (await timer.WaitForNextTickAsync(stoppingToken));

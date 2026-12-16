@@ -23,4 +23,7 @@
     <PackageReference Include="Swashbuckle.AspNetCore" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="TutorHub.Api.IntegrationTests" />
+  </ItemGroup>
 </Project>

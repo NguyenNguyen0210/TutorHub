@@ -1,7 +1,5 @@
 using Serilog;
 using Serilog.Events;
-using Serilog.Formatting.Compact;
-using Serilog.Sinks.SystemConsole.Themes;
 
 namespace TutorHub.Api.Logging;
 
@@ -9,34 +7,29 @@ internal static class SerilogExtensions
 {
     internal static void AddPresentationLogging(this WebApplicationBuilder builder)
     {
-        // Structured logging to console, with compact JSON in production.
-        // Levels/enrichment come from the Serilog config section first; the code
-        // below sets safe defaults and environment-specific console formatting.
+        builder.Services.AddHostedService<StartupSummary>();
         builder.Services.AddSerilog((services, loggerConfig) =>
         {
+            var config = builder.Configuration;
+            var dev = builder.Environment.IsDevelopment();
             loggerConfig
-                .ReadFrom.Configuration(builder.Configuration)
+                .ReadFrom.Configuration(config)
                 .ReadFrom.Services(services)
                 .Enrich.FromLogContext()
-                .Enrich.WithMachineName()
-                .Enrich.WithEnvironmentName()
                 .Enrich.WithProperty("Application", builder.Environment.ApplicationName)
-                .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
-                .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
-                .MinimumLevel.Override("Microsoft.Hosting.Lifetime", LogEventLevel.Information)
-                .MinimumLevel.Override("Microsoft.EntityFrameworkCore", LogEventLevel.Warning)
-                .MinimumLevel.Override("System", LogEventLevel.Warning);
+                .Enrich.WithProperty("EnvironmentName", builder.Environment.EnvironmentName)
+                // Program logs the final startup exception with safe configuration keys.
+                .Filter.ByExcluding(e => e.Exception is not null &&
+                    e.Properties.TryGetValue("SourceContext", out var source) &&
+                    source is ScalarValue { Value: "Microsoft.Extensions.Hosting.Internal.Host" } &&
+                    e.MessageTemplate.Text == "Hosting failed to start")
+                .Filter.ByExcluding(new WorkerDatabaseLogFilter(TimeProvider.System).IsRepeated)
+                .WriteTo.Console(new ConsoleLogFormatter(config, dev));
 
-            // Console sink: Human-readable ANSI colored in Development, Compact JSON in Production/Containers
-            if (builder.Environment.IsDevelopment())
+            if (Enum.TryParse<LogEventLevel>(config["Logging:MinimumLevel"], true, out var level)
+                && Enum.IsDefined(level))
             {
-                loggerConfig.WriteTo.Console(
-                    theme: AnsiConsoleTheme.Code,
-                    outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] [{CorrelationId}] {Message:lj}{NewLine}{Exception}");
-            }
-            else
-            {
-                loggerConfig.WriteTo.Console(new RenderedCompactJsonFormatter());
+                loggerConfig.MinimumLevel.Is(level).MinimumLevel.Override("TutorHub", level);
             }
         });
     }
