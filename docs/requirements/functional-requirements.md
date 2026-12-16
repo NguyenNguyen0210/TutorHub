@@ -856,9 +856,11 @@ Session AwaitingPayout
 
 ### Business Rules
 
+- Payout is eligible when `now >= GracePeriodEndsAt` (mutually exclusive with issue/dispute reporting which requires `now < GracePeriodEndsAt`, both evaluated from `IClock` after acquiring `Sessions FOR UPDATE`), with `HasIssueReport = false`, `PayoutBlockedReason IS NULL`, `IsPayoutReleased = false`, and no active `Dispute`.
 - Payout uses the Enrollment snapshot fee rate.
 - `Available = gross − platform fee`.
-- The operation is idempotent (`IsPayoutReleased` guard).
+- The operation is idempotent (`IsPayoutReleased` guard + `IX_Transactions_SessionId` + deterministic `AutoPayout-{sessionId}`).
+- If tutor `PendingBalance < SessionPrice`, the session is quarantined via nullable `PayoutBlockedReason` + `SESSION_PAYOUT_BLOCKED` `AuditLog` in the same transaction without modifying balances or setting `HasIssueReport`; an Admin clears the block via `POST /api/v1/admin/sessions/{id}/unblock-payout` after reconciling escrow.
 - Once released, the session cannot be disputed and no clawback occurs.
 
 ---
@@ -1185,6 +1187,11 @@ System SHALL determine cancellation consequences based on applicable:
 - Session status.
 - Service policy.
 - Platform rules.
+
+### Enrollment Cancellation Minimum Notice Rule (v1.4)
+- **Student `CancelEnrollment`:** every remaining `Scheduled` session must satisfy minimum notice (`StartAt >= now + Scheduling:MinimumNoticeHours`, default `2h`), matching `FR-SESSION-007` so whole-enrollment cancellation cannot bypass single-session notice rules.
+- **Tutor `TutorCannotContinue` & Admin `AdminCancelEnrollment`:** exempt from minimum notice for tutor emergency / administrative intervention, while still blocking started sessions, `AwaitingPayout`, `Completed` sessions, and active disputes.
+- Cancellation reasons are validated after `Trim()` (`5–500` characters).
 
 ---
 

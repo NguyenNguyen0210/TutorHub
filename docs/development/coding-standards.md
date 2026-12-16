@@ -1,0 +1,34 @@
+# Coding Standards
+
+[Docs Hub](../README.md) | [Architecture](../design/architecture.md)
+
+## Backend (.NET 10)
+
+### Project & Compiler Rules
+* **Central settings** ([Directory.Build.props](../../backend/Directory.Build.props)): `net10.0`, `LangVersion 12.0`, `ImplicitUsings=enable`, `Nullable=enable`, **`TreatWarningsAsErrors=true`** across all `src/` and `tests/` projects.
+* **NuGet versions**: Managed centrally in [Directory.Packages.props](../../backend/Directory.Packages.props). Never add `Version="..."` to `<PackageReference>` in `.csproj` files.
+
+### Vertical Slice & CQRS Conventions (`TutorHub.Application`)
+* Group slices by **business capability** under `Features/<Capability>/` (never create top-level role folders like `Features/Admin/`).
+* Place each use case in its own folder without intermediate `Commands/` or `Queries/` folders:
+  * `<UseCase>Command.cs` / `<UseCase>Query.cs`
+  * `<UseCase>CommandHandler.cs` / `<UseCase>QueryHandler.cs`
+  * `<UseCase>CommandValidator.cs` / `<UseCase>QueryValidator.cs` (when validation is needed)
+* Keep slice-only DTOs/requests inside the slice folder; place shared feature models in `Features/<Capability>/DTOs/` or `Shared/`.
+* Keep feature DI extensions concise (`AuthExtensions.cs`, `WalletExtensions.cs`).
+
+### Concurrency & Logging Rules
+* Inject `ITransactionLock` (`Abstractions/Concurrency/ITransactionLock.cs`) in Application handlers; never reference `PostgresAdvisoryLock` directly from `Application`.
+* Always inject `Microsoft.Extensions.Logging.ILogger<T>` in `Application` and `Infrastructure`; never reference `Serilog` outside `TutorHub.Api`.
+* Use structured message templates (`"Order {OrderId} created"`), **never** string interpolation (`$"..."`).
+* Never log `{@Request}`, `{@Response}`, passwords, OTPs, tokens, or connection strings.
+* Let unexpected exceptions propagate to `GlobalExceptionHandler` instead of `catch { LogError; throw; }` (only log at `Infrastructure` boundaries when handling/falling back, such as Redis cache miss fallback).
+
+## Frontend (React 18 + Vite)
+
+* Organize `frontend/src/` into:
+  * `app/` — `App.jsx`, router/guards (`routes/`), layouts (`layouts/`), static pages.
+  * `features/<capability>/` — `api/` (`*.service.js`), `components/`, `hooks/`, `pages/`, `store/`, `utils/`.
+  * `shared/` — `api/` (`api.js`, `idempotency.js`, `signalrConnection.js`), `components/` (`ui/`, `common/`, `layout/`, `feedback/`), `hooks/`, `config/`, `lib/`, `utils/`, `styles/`.
+* Service filenames use `<name>.service.js` (e.g., `wishlist.service.js`).
+* Keep `npm run lint` and `npm test` (`node --test test/*.test.mjs`) passing with zero errors.

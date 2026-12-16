@@ -1,6 +1,6 @@
 ﻿# API documentation
 
-[Back to TutorHub](../README.md) | [Local setup](configuration.md)
+[Back to TutorHub](../../README.md) | [Docs Hub](../README.md) | [Local setup](../development/setup.md)
 
 The local API base URL is `http://localhost:5129/api/v1`. [Swagger UI](http://localhost:5129/swagger) is available in Development and describes request bodies, responses, and authorization requirements.
 
@@ -18,7 +18,7 @@ Paths below are relative to `/api/v1`; consult Swagger for individual operations
 | Group | Paths | Purpose |
 | --- | --- | --- |
 | Authentication | `/auth` | Registration, login, token refresh, password recovery, optional Google sign-in. |
-| Discovery | `/tutors`, `/services`, `/subjects`, `/categories` | Tutor profiles, learning packages, and catalog data. |
+| Discovery | `/tutors`, `/services`, `/subjects`, `/categories`, `/wishlist` | Tutor profiles, learning packages, catalog data, and idempotent wishlist (`GET`, `GET /ids`, `PUT /{itemType}/{itemId}`, `DELETE /{itemType}/{itemId}`). |
 | Learning | `/bookings`, `/enrollments`, `/sessions` | Package reservations, enrollments, and lesson scheduling. |
 | Finance | `/payments`, `/wallets/me`, `/transactions`, `/disputes` | VNPay payments, wallet balances, transactions, and disputes. |
 | Communication | `/conversations`, `/notifications`, `/media` | Messaging, notifications, and uploaded media. |
@@ -39,7 +39,13 @@ The endpoint signs a VNPay-shaped callback and sends it through the payment webh
 
 ## Further documentation
 
-- [Functional requirements](functional-requirements.md)
-- [Product requirements](prd.md)
-- [User stories](user-stories.md)
+- [Functional requirements](../requirements/functional-requirements.md)
+- [Product requirements](../requirements/prd.md)
+- [User stories](../requirements/user-stories.md)
 - [OpenAPI snapshot](openapi.json) — use the running API's Swagger UI for its current contract.
+
+## Enrollment detail
+
+`GET /api/v1/enrollments/{id}` returns `EnrollmentDetailDto` to participants and admins. It adds studentName, tutorName, nullable studentAvatarUrl and tutorAvatarUrl, releasedAmount and refundedAmount to the enrollment fields. Released tuition is gross before platform fees. Refunds exclude returned excess payments. A split settlement contributes only the tutor gross to released tuition.
+
+Cancellation and tutor-cannot-continue POSTs still return `EnrollmentDto`. Refresh the detail GET after success to read current totals. Regenerate [openapi.json](openapi.json) from `/swagger/v1/swagger.json` on the Development API when contracts change.

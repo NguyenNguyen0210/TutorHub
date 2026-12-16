@@ -1,4 +1,4 @@
-    # =====================
+# =====================
 # .NET / dotnet
 # =====================
 bin/
@@ -36,7 +36,6 @@ coverage/
 *.sdf
 *.VC.db
 *.VC.VC.opendb
-.vs/
 
 # =====================
 # Rider
@@ -58,10 +57,25 @@ coverage/
 .env
 .env.*
 !.env.example
+!.env.production.example
 *.pfx
 *.p12
 *.key
 *.pem
+*.crt
+*.cer
+*.jks
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.dump
+*.bak
+*.orig
+*.tmp
+*.old
+*.backup
 secrets.json
 appsettings.Local.json
 appsettings.*.Local.json
@@ -75,16 +89,10 @@ docker-compose.override.yml
 # Frontend / Node / JS
 # =====================
 node_modules/
-frontend/node_modules/
-src/frontend/node_modules/
 frontend/dist/
-src/frontend/dist/
 frontend/.next/
-src/frontend/.next/
 frontend/build/
-src/frontend/build/
 frontend/.turbo/
-src/frontend/.turbo/
 .npm/
 .yarn/
 *.log
@@ -102,6 +110,7 @@ Desktop.ini
 # =====================
 [Aa][Gg][Ee][Nn][Tt].md
 [Aa][Gg][Ee][Nn][Tt][Ss].md
+!/AGENTS.md
 [Cc][Ll][Aa][Uu][Dd][Ee].md
 [Dd][Ee][Ss][Ii][Gg][Nn].md
 .commandcode/
@@ -113,8 +122,6 @@ test-results/
 blob-report/
 playwright/.auth/
 .git_commit_msg*.txt
-
-
 
 # =====================
 # Python / Cache
@@ -132,10 +139,9 @@ __pycache__/
 # Plans and generated testing documents belong in the user's local TutorHub folder.
 /docs/plans/
 /docs/testing/
+/docs/learning/
 
 .worktrees/
 .superpowers/
 .opencode/
 .workbuddy-ai/
-
-!.env.production.example

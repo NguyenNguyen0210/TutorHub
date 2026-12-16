@@ -1,13 +1,13 @@
 ﻿# Local setup and configuration
 
-[Back to TutorHub](../README.md) | [Deployment](deployment.md) | [API reference](api.md) | [Testing](testing.md)
+[Back to TutorHub](../../README.md) | [Docs Hub](../README.md) | [Deployment](../operations/deployment.md) | [API reference](../design/api-spec.md) | [Testing](testing.md)
 
 ## Local setup
 
 ### Prerequisites
 
-- .NET 8 SDK.
-- Node.js 20 or later and npm.
+- .NET SDK 10.0.116 or a compatible 10.0.1xx patch as specified in [global.json](../../global.json).
+- Node.js 24 LTS and npm for Vite 7. Use `npm ci` from `frontend/` to match the lockfile.
 - Docker Compose, or an existing local PostgreSQL 16 and Redis 7 instance.
 - Valid VNPay and Cloudflare R2 configuration for API startup; use VNPay sandbox for development payments.
 
@@ -21,7 +21,7 @@ cd TutorHub
 Copy-Item .env.example .env
 ```
 
-Update `.env` with your local connection details and integration credentials. The API rejects placeholder secrets such as `change_me`. In Development, its dotenv loader reads the local file without overriding existing process environment variables.
+Update `.env` with your local connection details and integration credentials. In Development, its dotenv loader reads the local file without overriding existing process environment variables.
 
 See [Configuration](#backend) for the required backend settings before continuing.
 
@@ -36,16 +36,17 @@ Default PostgreSQL settings are database/user/password `tutorhub`, exposed on ho
 ### 3. Apply migrations
 
 ```powershell
-dotnet restore src/backend/TutorHub.sln
-dotnet ef database update --project src/backend/TutorHub.Infrastructure --startup-project src/backend/TutorHub.Api
+dotnet restore backend/TutorHub.sln
+$env:ASPNETCORE_ENVIRONMENT = 'Development'
+dotnet ef database update --project backend/src/TutorHub.Infrastructure --startup-project backend/src/TutorHub.Api
 ```
 
-This creates the schema in the local database (`dotnet tool install --global dotnet-ef --version "8.*"` once if the EF CLI is missing). The Compose API service applies the same migrations on startup through `Database__MigrateOnStartup`.
+This creates the schema in the local database (`dotnet tool install --global dotnet-ef --version 10.0.16` once if the EF CLI is missing). The Compose API service applies the same migrations on startup through `Database__MigrateOnStartup`.
 
 ### 4. Run the API
 
 ```powershell
-dotnet run --project src/backend/TutorHub.Api --launch-profile http
+dotnet run --project backend/src/TutorHub.Api --launch-profile http
 ```
 
 ### 5. Run the frontend
@@ -53,7 +54,7 @@ dotnet run --project src/backend/TutorHub.Api --launch-profile http
 In a separate terminal:
 
 ```powershell
-cd src/frontend
+cd frontend
 npm ci
 npm run dev
 ```
@@ -63,12 +64,12 @@ npm run dev
 | Web application | <http://localhost:5173> |
 | API | <http://localhost:5129> |
 | Swagger UI — Development only | <http://localhost:5129/swagger> |
-| Readiness — PostgreSQL and Redis | <http://localhost:5129/health> |
+| Readiness for PostgreSQL and Redis | <http://localhost:5129/health/ready> |
 | Liveness | <http://localhost:5129/health/live> |
 
 ## Backend
 
-The [local environment template](../.env.example) documents backend settings. The API uses .NET configuration paths with double underscores (`Jwt__Secret`); the [production template](../.env.production.example) uses Compose variable names that are mapped to those API settings.
+The [local environment template](../../.env.example) documents backend settings. The API uses .NET configuration paths with double underscores (`Jwt__Secret`); the [production template](../../.env.production.example) uses Compose variable names that are mapped to those API settings.
 
 | Configuration | Purpose |
 | --- | --- |
@@ -78,12 +79,15 @@ The [local environment template](../.env.example) documents backend settings. Th
 | `VnPay__TmnCode`, `VnPay__HashSecret`, `VnPay__BaseUrl` | VNPay merchant credentials and sandbox gateway URL. |
 | `VnPay__ReturnUrl` | Use `http://localhost:5173/payment/return` for the frontend payment result page. |
 | `CloudflareR2__AccountId`, `CloudflareR2__AccessKeyId`, `CloudflareR2__SecretAccessKey` | Object storage credentials. |
-| `CloudflareR2__BucketName` | Add this setting when running the API directly on the host. |
-| `Cors__AllowedOrigins` | Set to `http://localhost:5173` for the local frontend. |
+| `CloudflareR2__BucketName` | R2 bucket for both host and Compose deployments. |
+| `PlatformFee__Rate` | Platform fee as a decimal fraction (default `0.10`). |
+| `Cors__AllowedOrigins` | Comma-separated list of frontend origins. For example, `http://localhost:5173,http://localhost:4173`. |
 | `Smtp__*` | Resend via MailKit SMTP; leaving the host empty enables log-only delivery in Development. |
 | `ExternalAuth__Google__*` | Optional Google sign-in; leave empty to disable. |
 
-Compose maps `CLOUDFLARE_R2_BUCKET` to the API's `CloudflareR2__BucketName`. Host-based development needs the latter configuration key directly. Keep credentials in local environment files or deployment secrets; `VITE_*` variables are exposed to the browser.
+Keep credentials in local environment files or deployment secrets; `VITE_*` variables are exposed to the browser.
+
+CORS requires at least one explicit HTTP or HTTPS origin at startup. Use the `Cors:AllowedOrigins` array in appsettings or a comma-separated value in `Cors__AllowedOrigins`. The environment variable replaces the appsettings array. Use origins without a trailing slash, such as `http://localhost:5173`. Development origins are defined in `appsettings.Development.json`.
 
 ### Email delivery: Resend over SMTP
 
@@ -109,7 +113,7 @@ Development can explicitly leave `Smtp__Host` empty to use the log-only sender. 
 
 ## Frontend
 
-The frontend defaults to the API on port `5129`. To change endpoints, create `src/frontend/.env.local`:
+The frontend defaults to the API on port `5129`. To change endpoints, create `frontend/.env.local`:
 
 ```dotenv
 VITE_API_BASE_URL=http://localhost:5129/api/v1
