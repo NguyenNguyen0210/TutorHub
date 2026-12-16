@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FluentAssertions" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\TutorHub.Domain\TutorHub.Domain.csproj" />
+    <ProjectReference Include="..\..\src\TutorHub.Application\TutorHub.Application.csproj" />
+    <ProjectReference Include="..\..\src\TutorHub.Infrastructure\TutorHub.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\TutorHub.Api\TutorHub.Api.csproj" />
+  </ItemGroup>
+
+</Project>

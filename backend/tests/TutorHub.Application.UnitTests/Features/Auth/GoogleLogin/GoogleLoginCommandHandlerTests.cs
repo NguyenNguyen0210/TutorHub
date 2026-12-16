@@ -1,0 +1,212 @@
+using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
+using Moq;
+using TutorHub.Application.Abstractions.Authentication;
+using TutorHub.Application.Abstractions.Persistence;
+using TutorHub.Application.Common.Exceptions;
+using TutorHub.Application.Features.Auth.GoogleLogin;
+using TutorHub.Application.Options;
+using TutorHub.Application.UnitTests.TestHelpers;
+using TutorHub.Domain.Entities;
+using TutorHub.Domain.Enums;
+using TutorHub.Domain.UnitTests.Common.Builders;
+using ExternalLoginEntity = TutorHub.Domain.Entities.ExternalLogin;
+using RefreshTokenEntity = TutorHub.Domain.Entities.RefreshToken;
+
+namespace TutorHub.Application.UnitTests.Features.Auth.GoogleLogin;
+
+public class GoogleLoginCommandHandlerTests
+{
+    private readonly Mock<IAppDbContext> _contextMock = new();
+    private readonly Mock<IPasswordHasher> _passwordHasherMock = new();
+    private readonly Mock<IJwtService> _jwtServiceMock = new();
+    private readonly Mock<IGoogleTokenVerifier> _verifierMock = new();
+
+    private readonly List<User> _users = [];
+    private readonly List<StudentProfile> _studentProfiles = [];
+    private readonly List<Wallet> _wallets = [];
+    private readonly List<ExternalLoginEntity> _externalLogins = [];
+    private readonly List<RefreshTokenEntity> _refreshTokens = [];
+    private readonly List<Notification> _notifications = [];
+    private readonly List<EmailDelivery> _emailDeliveries = [];
+
+    private readonly GoogleLoginCommandHandler _handler;
+
+    public GoogleLoginCommandHandlerTests()
+    {
+        _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(_users).Object);
+        _contextMock.Setup(c => c.StudentProfiles).Returns(MockDbSetHelper.CreateMockDbSet(_studentProfiles).Object);
+        _contextMock.Setup(c => c.Wallets).Returns(MockDbSetHelper.CreateMockDbSet(_wallets).Object);
+        _contextMock.Setup(c => c.ExternalLogins).Returns(MockDbSetHelper.CreateMockDbSet(_externalLogins).Object);
+        _contextMock.Setup(c => c.RefreshTokens).Returns(MockDbSetHelper.CreateMockDbSet(_refreshTokens).Object);
+        _contextMock.Setup(c => c.Notifications).Returns(MockDbSetHelper.CreateMockDbSet(_notifications).Object);
+        _contextMock.Setup(c => c.EmailDeliveries).Returns(MockDbSetHelper.CreateMockDbSet(_emailDeliveries).Object);
+        _contextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
+
+        _passwordHasherMock.Setup(h => h.HashPassword(It.IsAny<string>())).Returns("$2a$12$random-hash");
+        _jwtServiceMock.Setup(j => j.GenerateAccessToken(It.IsAny<User>(), It.IsAny<Guid?>(), It.IsAny<Guid?>())).Returns("jwt-access");
+        _jwtServiceMock.Setup(j => j.GenerateRefreshToken()).Returns("raw-refresh");
+
+        _handler = new GoogleLoginCommandHandler(
+            _contextMock.Object,
+            StubClock.Instance,
+            _passwordHasherMock.Object,
+            _jwtServiceMock.Object,
+            new StubRefreshTokenHasher(),
+            _verifierMock.Object,
+            Microsoft.Extensions.Options.Options.Create(new AuthTokenLifetimeOptions()));
+    }
+
+    [Fact]
+    public async Task FirstTimeLogin_DefaultsToStudent_AndCreatesProfileAndExternalLogin()
+    {
+        _verifierMock.Setup(v => v.VerifyAsync("id-token", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GoogleUserIdentity("sub-1", "new@example.com", true, "New Student", "https://pic"));
+
+        var result = await _handler.Handle(new GoogleLoginCommand("id-token"), CancellationToken.None);
+
+        result.AccessToken.Should().Be("jwt-access");
+        result.User.Role.Should().Be("Student");
+        _users.Should().ContainSingle(u => u.Email == "new@example.com" && u.Role == UserRole.Student);
+        _studentProfiles.Should().ContainSingle();
+        _wallets.Should().ContainSingle(w => w.StudentProfileId == _studentProfiles[0].Id);
+        _externalLogins.Should().ContainSingle(l => l.Provider == ExternalAuthProvider.Google && l.ProviderUserId == "sub-1");
+        _refreshTokens.Should().ContainSingle(t => t.TokenHash == "hash:raw-refresh");
+    }
+
+    [Fact]
+    public async Task FirstTimeLogin_WithTutorRole_CreatesTutorUserWithoutStudentProfile()
+    {
+        _verifierMock.Setup(v => v.VerifyAsync("id-token", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GoogleUserIdentity("sub-tutor", "tutor@example.com", true, "Aspiring Tutor", null));
+
+        var result = await _handler.Handle(new GoogleLoginCommand("id-token", "Tutor"), CancellationToken.None);
+
+        result.User.Role.Should().Be("Tutor");
+        _users.Should().ContainSingle(u => u.Email == "tutor@example.com" && u.Role == UserRole.Tutor);
+        _studentProfiles.Should().BeEmpty();
+        _wallets.Should().BeEmpty();
+        _externalLogins.Should().ContainSingle(l => l.ProviderUserId == "sub-tutor");
+    }
+
+    [Fact]
+    public async Task Validator_RejectsAdminRole()
+    {
+        var result = await new GoogleLoginCommandValidator().ValidateAsync(new GoogleLoginCommand("id-token", "Admin"));
+        result.IsValid.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ReturningLinkedUser_AuthenticatesBySubAndResetsFailedLogin()
+    {
+        var user = new UserBuilder().WithEmail("linked@example.com").WithRole(UserRole.Student).Build();
+        user.AccessFailedCount = 2;
+        _users.Add(user);
+
+        var link = new ExternalLoginEntity
+        {
+            Id = Guid.NewGuid(),
+            UserId = user.Id,
+            Provider = ExternalAuthProvider.Google,
+            ProviderUserId = "sub-linked",
+            EmailAtLinkTime = "linked@example.com",
+            CreatedAt = DateTime.UtcNow.AddDays(-5),
+            LastLoginAt = DateTime.UtcNow.AddDays(-1)
+        };
+        _externalLogins.Add(link);
+
+        // Even if the Google email changed, matching by sub still resolves the linked account.
+        _verifierMock.Setup(v => v.VerifyAsync("id-token", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GoogleUserIdentity("sub-linked", "changed-email@example.com", true, "Linked User", null));
+
+        var result = await _handler.Handle(new GoogleLoginCommand("id-token"), CancellationToken.None);
+
+        result.User.Id.Should().Be(user.Id);
+        user.AccessFailedCount.Should().Be(0);
+        _users.Should().HaveCount(1);
+        _externalLogins.Should().HaveCount(1);
+    }
+
+    [Fact]
+    public async Task ExistingLocalEmail_DoesNotAutoLink_ReturnsAccountLinkRequiredConflict()
+    {
+        var localUser = new UserBuilder().WithEmail("local@example.com").WithRole(UserRole.Student).Build();
+        _users.Add(localUser);
+
+        _verifierMock.Setup(v => v.VerifyAsync("id-token", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GoogleUserIdentity("sub-new", "local@example.com", true, "Local User", null));
+
+        var act = () => _handler.Handle(new GoogleLoginCommand("id-token"), CancellationToken.None);
+
+        var ex = await act.Should().ThrowAsync<ConflictException>();
+        ex.Which.Errors.Should().ContainMatch($"*{GoogleLoginCommandHandler.AccountLinkRequiredCode}*");
+        _externalLogins.Should().BeEmpty();
+        _refreshTokens.Should().BeEmpty();
+        _contextMock.Verify(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ExistingAdminEmail_IsForbiddenFromGoogleLinking()
+    {
+        var admin = new UserBuilder().WithEmail("admin@example.com").WithRole(UserRole.Admin).Build();
+        _users.Add(admin);
+
+        _verifierMock.Setup(v => v.VerifyAsync("id-token", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GoogleUserIdentity("sub-admin", "admin@example.com", true, "Admin", null));
+
+        var act = () => _handler.Handle(new GoogleLoginCommand("id-token"), CancellationToken.None);
+
+        await act.Should().ThrowAsync<ForbiddenException>();
+        _externalLogins.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(AccountStatus.Suspended)]
+    [InlineData(AccountStatus.Banned)]
+    public async Task LinkedDisabledAccount_IsRejectedWithoutIssuingTokens(AccountStatus status)
+    {
+        var user = new UserBuilder().WithEmail("disabled@example.com").WithStatus(status).Build();
+        _users.Add(user);
+        _externalLogins.Add(new ExternalLoginEntity
+        {
+            Id = Guid.NewGuid(),
+            UserId = user.Id,
+            Provider = ExternalAuthProvider.Google,
+            ProviderUserId = "sub-disabled"
+        });
+
+        _verifierMock.Setup(v => v.VerifyAsync("id-token", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GoogleUserIdentity("sub-disabled", "disabled@example.com", true, "Disabled", null));
+
+        var act = () => _handler.Handle(new GoogleLoginCommand("id-token"), CancellationToken.None);
+
+        await act.Should().ThrowAsync<UnauthorizedException>();
+        _refreshTokens.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task UnverifiedEmail_IsRejected()
+    {
+        _verifierMock.Setup(v => v.VerifyAsync("id-token", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GoogleUserIdentity("sub-unverified", "u@example.com", false, "Unverified", null));
+
+        var act = () => _handler.Handle(new GoogleLoginCommand("id-token"), CancellationToken.None);
+
+        await act.Should().ThrowAsync<UnauthorizedException>();
+    }
+
+    [Fact]
+    public async Task ConcurrentFirstLogin_UniqueConstraintViolationMapsToConflict()
+    {
+        _verifierMock.Setup(v => v.VerifyAsync("id-token", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GoogleUserIdentity("sub-race", "race@example.com", true, "Race User", null));
+        _contextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new DbUpdateException(
+                "duplicate",
+                new Npgsql.PostgresException("duplicate", "ERROR", "ERROR", "23505", constraintName: DbUpdateExceptionExtensions.ExternalLoginsProviderUserIndex)));
+
+        var act = () => _handler.Handle(new GoogleLoginCommand("id-token"), CancellationToken.None);
+
+        await act.Should().ThrowAsync<ConflictException>();
+    }
+}
