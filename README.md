@@ -9,7 +9,18 @@
 
 [Live demo](https://tutorhub.id.vn/) · [Engineering highlights](#engineering-highlights) · [Architecture](#architecture) · [Quick start](#quick-start) · [Documentation](docs/README.md)
 
-TutorHub connects students with tutors through learning packages. Students purchase a package, tutors schedule lessons, and tuition is held through a post-lesson review window before settlement. This full-stack project focuses on financial consistency, concurrent workflows, and asynchronous delivery.
+TutorHub connects students with tutors through learning packages. Students purchase a package, tutors schedule lessons, and tuition is held through a post-lesson review window before settlement. This personal full-stack project focuses on financial consistency, concurrent workflows, and asynchronous delivery.
+
+## Try it now
+
+Explore **[tutorhub.id.vn](https://tutorhub.id.vn/)** with these shared demo accounts. The password for all three is `Test@123`.
+
+| Workspace | Email | What to explore |
+| --- | --- | --- |
+| Student | `hocvien.baokhanh@tutorhub.vn` | Package checkout, lesson schedules, chat, reviews, and disputes. |
+| Tutor | `tutor.bao@tutorhub.vn` | Package management, scheduling, lesson records, and earnings. |
+| Administrator | `admin@tutorhub.vn` | Tutor approval, dispute resolution, withdrawal review, and audit logs. |
+
 
 ## Engineering highlights
 
