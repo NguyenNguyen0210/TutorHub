@@ -155,8 +155,8 @@ public class PayBookingFromWalletCommandHandler : IRequestHandler<PayBookingFrom
 
             await tx.CommitAsync(cancellationToken);
 
-            _logger.LogInformation("Student Wallet payment successful: Booking #{BookingId}, Transaction #{TxId}, Paid={Amount}, Remaining={Balance}",
-                booking.Id, paymentTx.Id, booking.TotalPrice, wallet.AvailableBalance);
+            _logger.LogInformation("Wallet payment {Outcome} | BookingId={BookingId} TransactionId={TransactionId}",
+                "Succeeded", booking.Id, paymentTx.Id);
 
             return new PayBookingFromWalletResultDto
             {

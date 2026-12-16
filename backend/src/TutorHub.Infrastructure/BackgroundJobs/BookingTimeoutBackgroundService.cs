@@ -22,6 +22,8 @@ public class BookingTimeoutBackgroundService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var run = new JobRunLog(_logger, TimeProvider.System);
+        using var logScope = _logger.BeginScope(new Dictionary<string, object> { ["JobName"] = GetType().Name });
         _logger.LogInformation("BookingTimeoutBackgroundService has started.");
 
         using var timer = new PeriodicTimer(_checkInterval);
@@ -33,7 +35,9 @@ public class BookingTimeoutBackgroundService : BackgroundService
                 {
                     using var scope = _scopeFactory.CreateScope();
                     var sender = scope.ServiceProvider.GetRequiredService<ISender>();
-                    await sender.Send(new ProcessBookingTimeoutsCommand(), stoppingToken);
+                    run.Start();
+                    var processedCount = await sender.Send(new ProcessBookingTimeoutsCommand(), stoppingToken);
+                    run.Completed(processedCount);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
@@ -41,7 +45,7 @@ public class BookingTimeoutBackgroundService : BackgroundService
                 }
                 catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
                 {
-                    _logger.LogError(ex, "An error occurred while dispatching ProcessBookingTimeoutsCommand.");
+                    run.Failed(ex);
                 }
             }
             while (await timer.WaitForNextTickAsync(stoppingToken));

@@ -31,6 +31,8 @@ public class RefreshTokenCleanupJob : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var run = new JobRunLog(_logger, TimeProvider.System);
+        using var logScope = _logger.BeginScope(new Dictionary<string, object> { ["JobName"] = GetType().Name });
         _logger.LogInformation("RefreshTokenCleanupJob has started.");
 
         using var timer = new PeriodicTimer(_checkInterval);
@@ -40,11 +42,9 @@ public class RefreshTokenCleanupJob : BackgroundService
             {
                 try
                 {
+                    run.Start();
                     var totalDeleted = await PurgeExpiredTokensAsync(stoppingToken);
-                    if (totalDeleted > 0)
-                    {
-                        _logger.LogInformation("RefreshTokenCleanupJob purged {Count} expired refresh tokens.", totalDeleted);
-                    }
+                    run.Completed(totalDeleted);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
@@ -52,7 +52,7 @@ public class RefreshTokenCleanupJob : BackgroundService
                 }
                 catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
                 {
-                    _logger.LogError(ex, "An error occurred while cleaning up expired refresh tokens.");
+                    run.Failed(ex);
                 }
             }
             while (await timer.WaitForNextTickAsync(stoppingToken));

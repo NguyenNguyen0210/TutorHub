@@ -266,10 +266,8 @@ public sealed class SessionPayoutService : ISessionPayoutService
                     if (tx is not null) await tx.CommitAsync(cancellationToken);
 
                     _logger.LogWarning(
-                        "Auto-payout blocked for session {SessionId}: pending balance {PendingBalance} is below session price {SessionPrice}. Session marked PayoutBlockedReason for admin reconciliation.",
-                        session.Id,
-                        wallet?.PendingBalance,
-                        gross);
+                        "Payout {Outcome} | SessionId={SessionId} insufficient pending balance",
+                        "ManualReviewRequired", session.Id);
                     continue;
                 }
 
@@ -330,6 +328,8 @@ public sealed class SessionPayoutService : ISessionPayoutService
 
                 await sessionContext.SaveChangesAsync(cancellationToken);
                 if (tx is not null) await tx.CommitAsync(cancellationToken);
+                _logger.LogInformation("Payout {Outcome} | SessionId={SessionId} TransactionId={TransactionId}",
+                    "Succeeded", session.Id, payoutTx.Id);
                 count++;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

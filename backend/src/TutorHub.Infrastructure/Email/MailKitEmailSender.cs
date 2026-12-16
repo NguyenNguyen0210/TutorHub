@@ -103,15 +103,12 @@ public class MailKitEmailSender : IEmailSender
         {
             _logger.LogWarning(
                 disconnectEx,
-                "SMTP disconnect failed after successful SendAsync for To={ToEmail}, CorrelationId={CorrelationId}",
-                toEmail,
+                "SMTP disconnect failed after successful SendAsync | CorrelationId={CorrelationId}",
                 correlationId);
         }
 
         _logger.LogInformation(
-            "Sent email through MailKit SMTP: To={ToEmail}, Subject=\"{Subject}\", CorrelationId={CorrelationId}",
-            toEmail,
-            subject,
+            "SMTP accepted email | CorrelationId={CorrelationId}",
             correlationId);
     }
 }

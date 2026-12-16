@@ -26,4 +26,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="TutorHub.Infrastructure.UnitTests" />
+  </ItemGroup>
 </Project>

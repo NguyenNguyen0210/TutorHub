@@ -74,19 +74,12 @@ public class GlobalExceptionHandler : IExceptionHandler
 
         if ((int)statusCode >= 500)
         {
-            _logger.LogError(
-                exception,
-                "Unhandled exception occurred. TraceId: {TraceId}, Message: {Message}",
-                traceId,
-                exception.Message);
+            _logger.LogError(exception, "Unhandled request failure {ExceptionType}", exception.GetType().Name);
         }
         else
         {
-            _logger.LogWarning(
-                "Request failed with {StatusCode}. TraceId: {TraceId}, Message: {Message}",
-                (int)statusCode,
-                traceId,
-                message);
+            _logger.LogWarning("Request rejected with {StatusCode} | {ExceptionType}",
+                (int)statusCode, exception.GetType().Name);
         }
 
         if (!string.IsNullOrWhiteSpace(traceId))
