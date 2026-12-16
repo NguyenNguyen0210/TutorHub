@@ -1,0 +1,350 @@
+using MediatR;
+using Microsoft.EntityFrameworkCore;
+using TutorHub.Application.Abstractions.Auditing;
+using TutorHub.Application.Abstractions.Authentication;
+using TutorHub.Application.Abstractions.Concurrency;
+using TutorHub.Application.Abstractions.Persistence;
+using TutorHub.Application.Abstractions.Time;
+using TutorHub.Application.Common.Events;
+using TutorHub.Application.Common.Exceptions;
+using TutorHub.Application.Features.Disputes.DTOs;
+using TutorHub.Application.Features.StudentWallets.Services;
+using TutorHub.Application.Features.Wallets.Common;
+using TutorHub.Domain.Entities;
+using TutorHub.Domain.Enums;
+using TutorHub.Domain.Services;
+
+namespace TutorHub.Application.Features.Disputes.AdminResolveDispute;
+
+public class AdminResolveDisputeCommandHandler : IRequestHandler<AdminResolveDisputeCommand, DisputeDto>
+{
+    private readonly ITransactionLock _transactionLock;
+    private readonly IAppDbContext _context;
+    private readonly IClock _clock;
+    private readonly IAuditLogService _auditLogService;
+    private readonly ICurrentUserService _currentUserService;
+    private readonly IStudentWalletService _studentWalletService;
+
+    public AdminResolveDisputeCommandHandler(
+        IAppDbContext context,
+        IClock clock,
+        IAuditLogService auditLogService,
+        ICurrentUserService currentUserService,
+        IStudentWalletService studentWalletService,
+        ITransactionLock? transactionLock = null)
+    {
+        _transactionLock = transactionLock ?? NoOpTransactionLock.Instance;
+        _context = context;
+        _clock = clock;
+        _auditLogService = auditLogService;
+        _currentUserService = currentUserService;
+        _studentWalletService = studentWalletService;
+    }
+
+    public async Task<DisputeDto> Handle(AdminResolveDisputeCommand request, CancellationToken cancellationToken)
+    {
+        var adminId = _currentUserService.UserIdOrThrow();
+
+        await using var tx = await _context.Database.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            var dispute = await LoadAndLockDisputeAsync(request.DisputeId, cancellationToken);
+            var previousStatus = dispute.Status;
+            var session = dispute.Session;
+            var enrollment = session.Enrollment;
+            var now = _clock.UtcNow;
+
+            ValidateResolution(dispute, session, request);
+
+            if (request.Decision == DisputeResolutionDecision.DismissedNoFinancialChange)
+            {
+                DismissDispute(dispute, session, adminId, request.AdminNotes, now);
+            }
+            else
+            {
+                await ResolveFinanciallyAsync(dispute, session, enrollment, request, adminId, now, cancellationToken);
+            }
+
+            await RecordResolutionAsync(dispute, enrollment, previousStatus, request, adminId, cancellationToken);
+
+            await _context.SaveChangesAsync(cancellationToken);
+            await tx.CommitAsync(cancellationToken);
+
+            return MapToDto(dispute, session);
+        }
+        catch
+        {
+            await tx.RollbackAsync(CancellationToken.None);
+            throw;
+        }
+    }
+
+    private async Task<Dispute> LoadAndLockDisputeAsync(Guid disputeId, CancellationToken cancellationToken)
+    {
+        // Global lock order: Session -> Enrollment -> Dispute (-> Wallet when financial).
+        var sessionId = await _context.Disputes.AsNoTracking()
+            .Where(d => d.Id == disputeId)
+            .Select(d => (Guid?)d.SessionId)
+            .FirstOrDefaultAsync(cancellationToken)
+            ?? throw new NotFoundException(nameof(Dispute), disputeId);
+
+        var lockedSession = await _context.Sessions
+            .FromSqlInterpolated($"SELECT * FROM \"Sessions\" WHERE \"Id\" = {sessionId} FOR UPDATE")
+            .FirstOrDefaultAsync(cancellationToken)
+            ?? throw new NotFoundException(nameof(Session), sessionId);
+
+        await _transactionLock.LockEnrollmentForSessionAsync(_context, lockedSession.Id, cancellationToken);
+
+        // Separate SELECT 1 ... FOR UPDATE because Disputes xmin breaks FromSql+Include on Npgsql.
+        await _context.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT 1 FROM \"Disputes\" WHERE \"Id\" = {disputeId} FOR UPDATE",
+            cancellationToken);
+
+        // Load full Enrollment.Sessions so EvaluateCompletion sees every sibling session.
+        return await _context.Disputes
+            .Include(d => d.Session).ThenInclude(s => s.Enrollment).ThenInclude(e => e.Sessions)
+            .Include(d => d.Session).ThenInclude(s => s.Enrollment).ThenInclude(e => e.StudentProfile).ThenInclude(sp => sp.User)
+            .Include(d => d.Session).ThenInclude(s => s.Enrollment).ThenInclude(e => e.TutorProfile).ThenInclude(tp => tp.User)
+            .Include(d => d.InitiatorUser)
+            .Include(d => d.RespondentUser)
+            .Include(d => d.Evidences)
+            .FirstOrDefaultAsync(d => d.Id == disputeId, cancellationToken)
+            ?? throw new NotFoundException(nameof(Dispute), disputeId);
+    }
+
+    private static void ValidateResolution(Dispute dispute, Session session, AdminResolveDisputeCommand request)
+    {
+        if (!dispute.CanResolve())
+        {
+            throw new ConflictException($"Dispute is already closed in status '{dispute.Status}'.");
+        }
+
+        // Anti-spam guard (Q3): financial resolutions require at least one uploaded evidence.
+        if (request.Decision != DisputeResolutionDecision.DismissedNoFinancialChange &&
+            (dispute.Evidences == null || dispute.Evidences.Count == 0))
+        {
+            throw new ConflictException("Cannot resolve a dispute with financial consequences before at least one evidence is uploaded.");
+        }
+
+        // Pre-release only: a session that already exited AwaitingPayout or released payout cannot be resolved.
+        if (session.Status != SessionStatus.AwaitingPayout || session.IsPayoutReleased)
+        {
+            throw new ConflictException("The session is no longer awaiting payout and its dispute cannot be resolved financially.");
+        }
+    }
+
+    private static void DismissDispute(Dispute dispute, Session session, Guid adminId, string adminNotes, DateTime now)
+    {
+        // Dismissal requires no wallet lock: clearing the issue report lets normal auto-payout resume.
+        session.ClearIssueReport(now);
+        dispute.DismissByAdmin(adminId, adminNotes, now);
+        dispute.ReleaseFinancialHold(adminId, now);
+    }
+
+    private async Task ResolveFinanciallyAsync(
+        Dispute dispute,
+        Session session,
+        Enrollment enrollment,
+        AdminResolveDisputeCommand request,
+        Guid adminId,
+        DateTime now,
+        CancellationToken cancellationToken)
+    {
+        var gross = session.SessionPrice;
+        var feeRate = enrollment.PlatformFeeRate;
+
+        DisputeAllocation allocation;
+        try
+        {
+            allocation = DisputeFinancialCalculator.CalculateAllocation(
+                gross,
+                feeRate,
+                request.Decision,
+                request.CustomRefundAmount);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new BadRequestException(ex.Message);
+        }
+
+        // Lock only the wallets actually mutated by this verdict in deterministic ORDER BY Id order:
+        // TutorWins locks only Tutor wallet; refund verdicts lock Tutor + Student wallets together.
+        var lockStudentWallet = allocation.StudentRefund > 0;
+        var secondUserIdToLock = lockStudentWallet
+            ? enrollment.StudentProfile.UserId
+            : enrollment.TutorProfile.UserId;
+        var lockedWallets = await WalletLockHelper.LockByUserIdsAsync(
+            _context,
+            _transactionLock,
+            enrollment.TutorProfile.UserId,
+            secondUserIdToLock,
+            cancellationToken);
+
+        var tutorWallet = lockedWallets.FirstOrDefault(w =>
+                w.UserId == enrollment.TutorProfile.UserId || w.TutorProfileId == enrollment.TutorProfileId)
+            ?? await _context.Wallets
+                .FromSqlInterpolated($"SELECT * FROM \"Wallets\" WHERE \"TutorProfileId\" = {enrollment.TutorProfileId} FOR UPDATE")
+                .FirstOrDefaultAsync(cancellationToken)
+            ?? throw new NotFoundException(nameof(Wallet), enrollment.TutorProfileId);
+
+        var lockedStudentWallet = lockStudentWallet
+            ? lockedWallets.FirstOrDefault(w =>
+                w.UserId == enrollment.StudentProfile.UserId || w.StudentProfileId == enrollment.StudentProfileId)
+            : null;
+
+        // Remove the session's gross slice from Pending escrow before crediting either party.
+        if (allocation.StudentRefund > 0 || allocation.TutorGross > 0)
+        {
+            var escrowLedger = tutorWallet.DebitPending(
+                gross,
+                now,
+                new WalletLedgerEntry(
+                    WalletTransactionType.EscrowReleaseDebit,
+                    ReferenceType: "Dispute",
+                    ReferenceId: dispute.Id,
+                    Description: $"Escrow release for dispute resolution on Session #{session.SessionNumber}",
+                    CreatedByUserId: adminId,
+                    DisputeId: dispute.Id));
+            _context.WalletTransactions.Add(escrowLedger);
+        }
+
+        // Record payout Transaction whenever TutorGross > 0 (even if PlatformFee consumes 100% due to rounding),
+        // and credit Tutor AvailableBalance only when TutorNet > 0.
+        if (allocation.TutorGross > 0)
+        {
+            var payoutTx = Transaction.CreatePayout(
+                bookingId: enrollment.BookingId,
+                sessionId: session.Id,
+                disputeId: dispute.Id,
+                gross: allocation.TutorGross,
+                feeRate: feeRate,
+                feeAmount: allocation.PlatformFee,
+                netPayout: allocation.TutorNet,
+                paymentGatewayRef: $"DisputeEscrowRelease-{session.Id:N}",
+                now: now);
+            _context.Transactions.Add(payoutTx);
+        }
+
+        if (allocation.TutorNet > 0)
+        {
+            var tutorLedger = tutorWallet.CreditAvailable(
+                allocation.TutorNet,
+                now,
+                new WalletLedgerEntry(
+                    WalletTransactionType.SessionPayoutCredit,
+                    ReferenceType: "Dispute",
+                    ReferenceId: dispute.Id,
+                    Description: $"Dispute resolution payout for Session #{session.SessionNumber}",
+                    CreatedByUserId: adminId,
+                    DisputeId: dispute.Id));
+            _context.WalletTransactions.Add(tutorLedger);
+        }
+
+        if (allocation.StudentRefund > 0)
+        {
+            await _studentWalletService.CreditRefundAsync(
+                lockedStudentWallet,
+                enrollment.StudentProfileId,
+                enrollment.StudentProfile.UserId,
+                allocation.StudentRefund,
+                "DisputeResolution",
+                dispute.Id,
+                $"Hoàn tiền giải quyết tranh chấp Buổi #{session.SessionNumber}",
+                now,
+                reason: null,
+                disputeId: dispute.Id,
+                createdByUserId: adminId,
+                cancellationToken: cancellationToken);
+
+            var refundTx = Transaction.CreateRefund(
+                bookingId: enrollment.BookingId,
+                sessionId: session.Id,
+                disputeId: dispute.Id,
+                originalPayout: null,
+                amount: allocation.StudentRefund,
+                paymentGatewayRef: $"DisputeEscrowRefund-{dispute.Id:N}",
+                description: $"Pre-release escrow refund for Session #{session.SessionNumber}",
+                now: now);
+            refundTx.Status = TransactionStatus.Succeeded;
+            refundTx.RefundedAt = now;
+            refundTx.SettlementRequired = false;
+            _context.Transactions.Add(refundTx);
+
+            _context.AddOutboxMessage(new RefundCreatedEvent(
+                enrollment.Id,
+                enrollment.StudentProfile.UserId,
+                new MoneyDto(allocation.StudentRefund),
+                refundTx.Id,
+                Guid.NewGuid(),
+                1,
+                now));
+
+            _context.AddOutboxMessage(new RefundCompletedEvent(
+                enrollment.Id,
+                enrollment.StudentProfile.UserId,
+                new MoneyDto(allocation.StudentRefund),
+                refundTx.Id,
+                Guid.NewGuid(),
+                1,
+                now));
+        }
+
+        session.CompleteByAdmin(adminId, request.AdminNotes, "DisputeAdminResolution", now, releasePayout: allocation.TutorGross > 0);
+        enrollment.EvaluateCompletion(now);
+
+        dispute.ResolveByAdmin(adminId, request.Decision, request.AdminNotes, now, affectsFinancial: true);
+        dispute.ReleaseFinancialHold(adminId, now);
+    }
+
+    private async Task RecordResolutionAsync(
+        Dispute dispute,
+        Enrollment enrollment,
+        DisputeStatus previousStatus,
+        AdminResolveDisputeCommand request,
+        Guid adminId,
+        CancellationToken cancellationToken)
+    {
+        _context.AddOutboxMessage(new DisputeResolvedEvent(
+            dispute.Id,
+            enrollment.Id,
+            enrollment.StudentProfile.UserId,
+            enrollment.TutorProfile.UserId,
+            request.Decision.ToString()));
+
+        await _auditLogService.LogAsync(
+            action: "DisputeResolved",
+            entityName: "Dispute",
+            entityId: dispute.Id.ToString(),
+            userId: adminId,
+            oldValues: new { Status = previousStatus.ToString() },
+            newValues: new { Status = dispute.Status.ToString(), Decision = request.Decision.ToString(), request.AdminNotes },
+            cancellationToken: cancellationToken);
+    }
+
+    private static DisputeDto MapToDto(Dispute dispute, Session session)
+    {
+        return new DisputeDto
+        {
+            Id = dispute.Id,
+            SessionId = session.Id,
+            SessionNumber = session.SessionNumber,
+            EnrollmentId = session.EnrollmentId,
+            InitiatorUserId = dispute.InitiatorUserId,
+            InitiatorName = dispute.InitiatorUser?.FullName ?? "Unknown",
+            RespondentUserId = dispute.RespondentUserId,
+            RespondentName = dispute.RespondentUser?.FullName ?? "Unknown",
+            Reason = dispute.Reason,
+            Description = dispute.Description,
+            Status = dispute.Status,
+            ResolutionDecision = dispute.ResolutionDecision,
+            AdminNotes = dispute.AdminNotes,
+            ResolvedByAdminId = dispute.ResolvedByAdminId,
+            ResolvedAt = dispute.ResolvedAt,
+            HeldAmount = dispute.HeldAmount,
+            HoldType = dispute.HoldType,
+            HoldStatus = dispute.HoldStatus,
+            HeldAt = dispute.HeldAt,
+            CreatedAt = dispute.CreatedAt
+        };
+    }
+}

@@ -1,0 +1,42 @@
+using Serilog;
+using TutorHub.Api;
+using TutorHub.Application;
+using TutorHub.Infrastructure;
+using TutorHub.Infrastructure.Persistence;
+
+Log.Logger = new LoggerConfiguration()
+    .WriteTo.Console()
+    .CreateBootstrapLogger();
+
+try
+{
+    Log.Information("Starting TutorHub API");
+
+    var builder = WebApplication.CreateBuilder(args);
+
+    builder.AddPresentation();
+    builder.Services.AddApplication();
+    builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
+
+    var app = builder.Build();
+
+    await app.Services.MigrateDatabaseOnStartupAsync(app.Configuration);
+    app.UsePresentation();
+
+    app.Run();
+}
+catch (HostAbortedException)
+{
+    // Thrown intentionally by EF Core design-time tooling (dotnet ef); do not treat as fatal.
+}
+catch (Exception ex)
+{
+    Log.Fatal(ex, "TutorHub API terminated unexpectedly");
+    Environment.ExitCode = 1;
+}
+finally
+{
+    Log.CloseAndFlush();
+}
+
+public partial class Program { }
