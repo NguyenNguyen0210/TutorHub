@@ -4,13 +4,36 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, develop]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  secret-scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan tracked files and incoming commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          scan() {
+            docker run --rm --network none -v "$PWD:/repo:ro" -w /repo \
+              zricethezav/gitleaks@sha256:cdbb7c955abce02001a9f6c9f602fb195b7fadc1e812065883f695d1eeaba854 \
+              "$@" --redact=100 --config /repo/.gitleaks.toml
+          }
+          scan dir .
+          if [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$BASE" != 0000000000000000000000000000000000000000 ]]; then
+            scan git . --log-opts="$BASE..HEAD"
+          fi
+
   backend-build-test:
     name: Backend Build & All Tests
     runs-on: ubuntu-latest
@@ -50,23 +73,23 @@ jobs:
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          global-json-file: global.json
 
       - name: Restore Backend
-        run: dotnet restore src/backend/TutorHub.sln
+        run: dotnet restore backend/TutorHub.sln
 
       - name: Build Solution (TreatWarningsAsErrors=true)
-        run: dotnet build src/backend/TutorHub.sln --no-restore --configuration Release /p:TreatWarningsAsErrors=true
+        run: dotnet build backend/TutorHub.sln --no-restore --configuration Release /p:TreatWarningsAsErrors=true
 
       - name: Run All Backend Tests
-        run: dotnet test src/backend/TutorHub.sln --configuration Release --no-build
+        run: dotnet test backend/TutorHub.sln --configuration Release --no-build
 
   frontend-build-lint:
     name: Frontend Lint & Build
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: src/frontend
+        working-directory: frontend
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -74,9 +97,9 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
-          cache-dependency-path: src/frontend/package-lock.json
+          cache-dependency-path: frontend/package-lock.json
 
       - name: Install Frontend Dependencies
         run: npm ci
@@ -87,5 +110,58 @@ jobs:
       - name: Test Frontend
         run: npm test
 
+      - name: Setup Python for browser tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Test shared UI and dispute decisions in Chrome
+        run: |
+          python -m pip install playwright==1.64.1
+          google-chrome --version
+          python -B test/shared_ui_browser.py
+
       - name: Build Frontend
         run: npm run build
+
+  docker-validate:
+    name: Docker Build & Compose Validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Validate Compose Configurations
+        env:
+          POSTGRES_USER: tutorhub
+          POSTGRES_PASSWORD: ci-password
+          REDIS_PASSWORD: ci-redis-password
+          ALLOWED_HOSTS: api.example.com;localhost
+          CORS_ORIGIN: https://app.example.com
+          JWT_SECRET: ci-jwt-secret-placeholder-minimum-32-chars
+          REFRESH_TOKEN_PEPPER: ci-pepper-placeholder-minimum-32-chars
+          PASSWORD_RESET_HMAC_SECRET: ci-hmac-placeholder-minimum-32-chars
+          VNPAY_TMNCODE: CITEST
+          VNPAY_HASHSECRET: ci-vnpay-hash-secret
+          VNPAY_RETURNURL: https://app.example.com/payment/return
+          R2_ACCOUNT_ID: ci-account
+          CloudflareR2__BucketName: tutorhub
+          R2_ACCESS_KEY_ID: ci-key
+          R2_SECRET_ACCESS_KEY: ci-secret
+          SMTP_PASSWORD: ci-smtp-password
+          SMTP_FROM_ADDRESS: no-reply@example.com
+          EMAIL_SITE_URL: https://app.example.com
+          Jwt__Secret: ci-jwt-secret-placeholder-minimum-32-chars
+          RefreshToken__Pepper: ci-pepper-placeholder-minimum-32-chars
+          PasswordReset__HmacSecret: ci-hmac-placeholder-minimum-32-chars
+          VnPay__HashSecret: ci-vnpay-hash-secret
+          CloudflareR2__AccountId: ci-account
+          CloudflareR2__AccessKeyId: ci-key
+          CloudflareR2__SecretAccessKey: ci-secret
+          Cors__AllowedOrigins: https://app.example.com
+        run: |
+          docker compose -f docker-compose.yml config --quiet
+          docker compose -f docker-compose.prod.yml config --quiet
+
+      - name: Build API Docker Image
+        run: docker build -t tutorhub-api:ci ./backend
