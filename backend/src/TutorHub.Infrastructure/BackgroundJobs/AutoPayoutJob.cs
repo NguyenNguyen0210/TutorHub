@@ -23,13 +23,17 @@ public class AutoPayoutJob : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var run = new JobRunLog(_logger, TimeProvider.System);
+        using var logScope = _logger.BeginScope(new Dictionary<string, object> { ["JobName"] = GetType().Name });
         _logger.LogInformation("AutoPayoutJob started");
 
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                await ProcessAutoPayoutAsync(stoppingToken);
+                run.Start();
+                var processedCount = await ProcessAutoPayoutAsync(stoppingToken);
+                run.Completed(processedCount);
                 await Task.Delay(PollInterval, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -38,7 +42,7 @@ public class AutoPayoutJob : BackgroundService
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error executing AutoPayoutJob loop");
+                run.Failed(ex, ErrorRetryDelay);
                 await Task.Delay(ErrorRetryDelay, stoppingToken);
             }
         }

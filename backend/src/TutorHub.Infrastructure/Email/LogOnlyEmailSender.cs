@@ -25,9 +25,7 @@ public class LogOnlyEmailSender : IEmailSender
         CancellationToken cancellationToken = default)
     {
         _logger.LogInformation(
-            "[DEV EMAIL LOG-ONLY] To={ToEmail} | Subject=\"{Subject}\" | CorrelationId={CorrelationId} | BodyLength={BodyLength}",
-            toEmail,
-            subject,
+            "Development email suppressed | CorrelationId={CorrelationId} BodyLength={BodyLength}",
             correlationId,
             body?.Length ?? 0);
 

@@ -1,3 +1,4 @@
+using TutorHub.Infrastructure.BackgroundJobs;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -47,6 +48,8 @@ public class EmailDeliveryJob : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var run = new JobRunLog(_logger, TimeProvider.System);
+        using var logScope = _logger.BeginScope(new Dictionary<string, object> { ["JobName"] = GetType().Name });
         _logger.LogInformation("EmailDeliveryJob started on worker {WorkerId}", _workerId);
 
         var idleDelay = MinIdleDelay;
@@ -55,7 +58,9 @@ public class EmailDeliveryJob : BackgroundService
         {
             try
             {
+                run.Start();
                 var processedCount = await ProcessPendingEmailsBatchAsync(stoppingToken);
+                run.Completed(processedCount);
 
                 if (processedCount > 0)
                 {
@@ -74,7 +79,7 @@ public class EmailDeliveryJob : BackgroundService
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Unexpected error in EmailDeliveryJob loop on worker {WorkerId}", _workerId);
+                run.Failed(ex, MaxIdleDelay);
                 await Task.Delay(MaxIdleDelay, stoppingToken);
             }
         }
@@ -194,7 +199,7 @@ public class EmailDeliveryJob : BackgroundService
         catch (Exception ex)
         {
             sendError = ex;
-            _logger.LogError(ex, "Failed sending email delivery {DeliveryId} to {ToEmail}", delivery.Id, delivery.ToEmail);
+            _logger.LogError(ex, "Failed sending email delivery {DeliveryId}", delivery.Id);
         }
 
         if (delivery.LockedBy != _workerId || delivery.Status != EmailDeliveryStatus.Processing)

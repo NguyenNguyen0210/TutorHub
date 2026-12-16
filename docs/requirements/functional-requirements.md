@@ -1559,7 +1559,7 @@ System SHALL provide asynchronous email notifications for all applicable busines
 - **Direct Dispatch with Background Retry Fallback:** Generating a notification creates an `EmailDelivery` record and dispatches email immediately via `IEmailSender`. Upon success, status transitions immediately to `Sent`.
 - **Background Fallback (`EmailDeliveryJob`):** If immediate dispatch fails, status remains `Pending` and a background hosted service periodically claims batches of pending/expired email deliveries using lease-locking (`LockedUntil`, `LockedBy`), executes delivery through `IEmailSender`, handles exponential backoff retries (up to 5 attempts), and transitions status to `Sent` or `Failed`.
 - **Dual Transport Sender:**
-  - *Development / Personal-first mode:* Handled by `LogOnlyEmailSender`, logging full recipient, subject, idempotency key, and body to the console for inspection without external cloud credentials.
+  - *Development / Personal-first mode:* Handled by `LogOnlyEmailSender`, logging only the correlation ID and body length without exposing the recipient, subject, OTP or message body.
   - *Production mode:* Handled by `MailKitEmailSender` integrating with MailKit SMTP (Gmail, custom SMTP, etc.).
 
 ---

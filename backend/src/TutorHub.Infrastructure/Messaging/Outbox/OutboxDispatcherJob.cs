@@ -1,3 +1,4 @@
+using TutorHub.Infrastructure.BackgroundJobs;
 using System.Text.Json;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -103,6 +104,8 @@ public class OutboxDispatcherJob : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var run = new JobRunLog(_logger, TimeProvider.System);
+        using var logScope = _logger.BeginScope(new Dictionary<string, object> { ["JobName"] = GetType().Name });
         _logger.LogInformation("OutboxDispatcherJob started on worker {WorkerId}", _workerId);
 
         var idleDelay = MinIdleDelay;
@@ -111,7 +114,9 @@ public class OutboxDispatcherJob : BackgroundService
         {
             try
             {
+                run.Start();
                 var processedCount = await ProcessPendingMessagesBatchAsync(stoppingToken);
+                run.Completed(processedCount);
 
                 if (processedCount > 0)
                 {
@@ -130,7 +135,7 @@ public class OutboxDispatcherJob : BackgroundService
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Unexpected error in OutboxDispatcherJob loop on worker {WorkerId}", _workerId);
+                run.Failed(ex, MaxIdleDelay);
                 await Task.Delay(MaxIdleDelay, stoppingToken);
             }
         }

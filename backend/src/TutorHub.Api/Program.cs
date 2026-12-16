@@ -1,11 +1,14 @@
 using Serilog;
 using TutorHub.Api;
+using TutorHub.Api.Logging;
 using TutorHub.Application;
 using TutorHub.Infrastructure;
 using TutorHub.Infrastructure.Persistence;
 
 Log.Logger = new LoggerConfiguration()
-    .WriteTo.Console()
+    .WriteTo.Console(new ConsoleLogFormatter(new ConfigurationBuilder().AddEnvironmentVariables().Build(),
+        string.Equals(Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT"), "Development",
+            StringComparison.OrdinalIgnoreCase)))
     .CreateBootstrapLogger();
 
 try

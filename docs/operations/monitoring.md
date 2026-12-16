@@ -4,26 +4,33 @@
 
 ## Structured Logging (Serilog)
 
-TutorHub writes all logs to **stdout (Console)** following the 12-factor container model:
-* **Development**: Human-readable ANSI colored output (`[{Timestamp:HH:mm:ss} {Level:u3}] [{CorrelationId}] {Message:lj}`). `TutorHub.*` logs at `Debug`; framework namespaces (`Microsoft`, `Microsoft.EntityFrameworkCore`, `System`) are capped at `Warning` (with `Microsoft.Hosting.Lifetime` at `Information`).
-* **Production / Staging**: Compact JSON (**CLEF** via `RenderedCompactJsonFormatter`) enriched with `Application`, `EnvironmentName`, `MachineName`, `CorrelationId`, and `Activity.Current` `@tr`/`@sp` trace IDs.
+The API writes one event per line to stdout. Text is the default on Render and locally. Timestamps use UTC. Only interactive development terminals use ANSI colors. Set environment variables on the API process and restart it to change the output.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `Logging__ConsoleFormat` | `Text` | Choose `Json` for structured log ingestion. |
+| `Logging__MinimumLevel` | `Information` (TutorHub uses `Debug` in Development) | Override application verbosity with a Serilog level. Framework overrides remain in effect. |
+| `Logging__IncludeStackTrace` | `true` in Development, otherwise `false` | Show up to 32 application frames instead of the first location. |
+| `Logging__SlowRequestThresholdMs` | `1000` | Positive HTTP duration threshold in milliseconds. |
+
+Text includes level, category, component, message and available context. JSON includes `@t`, `@l`, `@m`, `Category`, `Component`, `SourceContext` and selected scalar fields. Use `CorrelationId` for HTTP requests, `JobName` for workers and business IDs for financial operations. Never put user input in template literals. The console formatter omits raw exception messages, SQL and unapproved property values.
+
+### Startup and background workers
+
+After host startup the API checks database and Redis connectivity and reads EF migration history. A pending migration warning names the next migration. This diagnostic has a 15-second cancellation budget and never applies migrations. It does not change readiness. Applied IDs alone cannot detect manual schema drift.
+
+Worker batches report processed counts and duration. Empty batches use Debug. A failed loop reports the initial exception, then summarizes consecutive identical failures at most once per five minutes and reports recovery on the next completed batch. Individual item failures keep their own logs. SQLSTATE `42703` indicates an undefined column. Check the connected database, schema and migration history.
 
 ### End-to-End Correlation
 1. Frontend `frontend/src/shared/api/api.js` attaches `X-Correlation-ID: corr-<uuid>` on every Axios request.
 2. `CorrelationIdMiddleware` reads or generates `X-Correlation-ID`, sets `HttpContext.TraceIdentifier`, echoes the header in CORS-exposed responses, and pushes `CorrelationId` into Serilog `LogContext` **before** request logging and `GlobalExceptionHandler`.
 3. `AuditLogService` and `MailKitEmailSender` propagate the same `CorrelationId` to `AuditLogs` and outbound email headers.
 
-### Request & Use-Case Log Levels
-* **HTTP Request Logging** (`RequestLoggingExtensions.cs`):
-  * `5xx` or unhandled exception -> `Error`
-  * `/health*` with `< 400` -> `Debug`
-  * Elapsed `> 1000 ms` -> `Warning`
-  * Normal requests -> `Information` (enriched with `CorrelationId`, `Endpoint`, `UserId`, `UserRole`)
-* **MediatR `LoggingBehavior<,>`**:
-  * Adds `UseCase` scope, logs `Debug` on start/completion, and logs `Warning` if execution exceeds `1000 ms`.
-* **Exception Classification** (`GlobalExceptionHandler.cs`):
-  * `5xx` -> `LogError` with exception stack trace.
-  * `4xx` (`AppException`, `Domain` `InvalidOperationException`, `ArgumentException`) -> `LogWarning` without stack trace.
+### Request and use-case levels
+
+- HTTP summaries use the route template or `(unmatched)`. Successful probes use Debug, failed probes and server errors use Error. HTTP 401, 403, 429 and slow requests use Warning. Other responses use Information.
+- The exception handler records handled client exceptions at Warning without their message or stack and server exceptions at Error. The response contract is unchanged.
+- MediatR records the use case at Debug and warns after 1,000 ms.
 
 ## Health Probes
 
