@@ -309,7 +309,7 @@ public class BusinessEventNotificationHandlerTests
 
         var duplicateException = new DbUpdateException(
             "An error occurred while saving the entity changes.",
-            new Exception($"23505: duplicate key value violates unique constraint \"{DbUpdateExceptionExtensions.NotificationsDedupIndex}\""));
+            new Npgsql.PostgresException("duplicate", "ERROR", "ERROR", "23505", constraintName: DbUpdateExceptionExtensions.NotificationsDedupIndex));
 
         _dbContextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()))
             .Callback(() => notifications.Add(new Notification
@@ -354,7 +354,7 @@ public class BusinessEventNotificationHandlerTests
 
         var duplicateException = new DbUpdateException(
             "An error occurred while saving the entity changes.",
-            new Exception($"23505: duplicate key value violates unique constraint \"{DbUpdateExceptionExtensions.NotificationsDedupIndex}\""));
+            new Npgsql.PostgresException("duplicate", "ERROR", "ERROR", "23505", constraintName: DbUpdateExceptionExtensions.NotificationsDedupIndex));
 
         // Only reporter's notification exists; reported's is missing -> must rethrow so Outbox retries in a fresh scope
         _dbContextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()))

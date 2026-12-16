@@ -35,23 +35,10 @@ public static class DbUpdateExceptionExtensions
         }
 
         var sqlState = inner.GetType().GetProperty("SqlState")?.GetValue(inner) as string;
+        if (sqlState != "23505") return false;
+        if (constraintNames.Length == 0) return true;
+
         var constraint = inner.GetType().GetProperty("ConstraintName")?.GetValue(inner) as string;
-        var message = inner.Message;
-
-        var isUnique = sqlState == "23505"
-            || message.Contains("23505", StringComparison.OrdinalIgnoreCase);
-        if (!isUnique)
-        {
-            return false;
-        }
-
-        if (constraintNames.Length == 0)
-        {
-            return true;
-        }
-
-        return constraintNames.Any(name =>
-            string.Equals(constraint, name, StringComparison.OrdinalIgnoreCase)
-            || message.Contains(name, StringComparison.OrdinalIgnoreCase));
+        return constraint != null && constraintNames.Contains(constraint, StringComparer.Ordinal);
     }
 }

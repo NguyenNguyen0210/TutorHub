@@ -24,11 +24,11 @@ public class SendMessageCommandHandler : IRequestHandler<SendMessageCommand, Mes
         IAppDbContext dbContext,
         IClock clock,
         ICurrentUserService currentUserService,
+        ITransactionLock transactionLock,
         IChatNotificationService? chatNotificationService = null,
-        ITransactionLock? transactionLock = null,
         INotificationService? notificationService = null)
     {
-        _transactionLock = transactionLock ?? NoOpTransactionLock.Instance;
+        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
         _dbContext = dbContext;
         _clock = clock;
         _currentUserService = currentUserService;

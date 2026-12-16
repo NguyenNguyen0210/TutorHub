@@ -26,10 +26,10 @@ public class ApproveTutorApplicationCommandHandler
         IAppDbContext context,
         IClock clock,
         ICurrentUserService currentUserService,
-        IAuditLogService? auditLogService = null,
-        ITransactionLock? transactionLock = null)
+        ITransactionLock transactionLock,
+        IAuditLogService? auditLogService = null)
     {
-        _transactionLock = transactionLock ?? NoOpTransactionLock.Instance;
+        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
         _context = context;
         _clock = clock;
         _currentUserService = currentUserService;

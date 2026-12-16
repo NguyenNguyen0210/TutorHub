@@ -45,7 +45,7 @@ public class LinkGoogleAccountCommandHandlerTests
             new StubRefreshTokenHasher(),
             _verifierMock.Object,
             Microsoft.Extensions.Options.Options.Create(new AuthTokenLifetimeOptions()),
-            Microsoft.Extensions.Options.Options.Create(new AuthLockoutOptions()));
+            Microsoft.Extensions.Options.Options.Create(new AuthLockoutOptions()), NoOpTransactionLock.Instance);
     }
 
     [Fact]

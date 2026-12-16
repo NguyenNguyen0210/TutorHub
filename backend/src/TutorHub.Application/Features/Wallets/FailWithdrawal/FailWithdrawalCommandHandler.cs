@@ -26,13 +26,13 @@ public class FailWithdrawalCommandHandler : IRequestHandler<FailWithdrawalComman
         IClock clock,
         IAuditLogService auditLogService,
         ICurrentUserService currentUserService,
-        ITransactionLock? transactionLock = null)
+        ITransactionLock transactionLock)
     {
         _context = context;
         _clock = clock;
         _auditLogService = auditLogService;
         _currentUserService = currentUserService;
-        _transactionLock = transactionLock ?? NoOpTransactionLock.Instance;
+        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
     }
 
     public async Task<WithdrawalDto> Handle(FailWithdrawalCommand request, CancellationToken cancellationToken)

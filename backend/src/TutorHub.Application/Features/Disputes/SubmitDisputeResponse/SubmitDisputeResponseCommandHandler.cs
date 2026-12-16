@@ -15,10 +15,10 @@ public class SubmitDisputeResponseCommandHandler(
     IAppDbContext context,
     ICurrentUserService currentUser,
     IClock clock,
-    ITransactionLock? transactionLock = null)
+    ITransactionLock transactionLock)
     : IRequestHandler<SubmitDisputeResponseCommand, DisputeResponseDto>
 {
-    private readonly ITransactionLock _transactionLock = transactionLock ?? NoOpTransactionLock.Instance;
+    private readonly ITransactionLock _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
 
     public async Task<DisputeResponseDto> Handle(SubmitDisputeResponseCommand request, CancellationToken cancellationToken)
     {

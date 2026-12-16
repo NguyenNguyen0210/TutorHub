@@ -21,10 +21,10 @@ public class RejectTutorApplicationCommandHandler
     public RejectTutorApplicationCommandHandler(
         IAppDbContext context,
         ICurrentUserService currentUserService,
-        IAuditLogService? auditLogService = null,
-        ITransactionLock? transactionLock = null)
+        ITransactionLock transactionLock,
+        IAuditLogService? auditLogService = null)
     {
-        _transactionLock = transactionLock ?? NoOpTransactionLock.Instance;
+        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
         _context = context;
         _currentUserService = currentUserService;
         _auditLogService = auditLogService;

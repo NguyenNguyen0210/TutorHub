@@ -30,7 +30,7 @@ public class CancelBookingCommandHandlerTests
 
     public CancelBookingCommandHandlerTests()
     {
-        _handler = new CancelBookingCommandHandler(_contextMock.Object, StubClock.Instance, _currentUser);
+        _handler = new CancelBookingCommandHandler(_contextMock.Object, StubClock.Instance, _currentUser, NoOpTransactionLock.Instance);
     }
 
     [Fact]

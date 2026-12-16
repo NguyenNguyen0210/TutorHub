@@ -24,13 +24,13 @@ public class AdminUnblockSessionPayoutCommandHandler : IRequestHandler<AdminUnbl
         IClock clock,
         ICurrentUserService currentUserService,
         IAuditLogService auditLogService,
-        ITransactionLock? transactionLock = null)
+        ITransactionLock transactionLock)
     {
         _context = context;
         _clock = clock;
         _currentUserService = currentUserService;
         _auditLogService = auditLogService;
-        _transactionLock = transactionLock ?? NoOpTransactionLock.Instance;
+        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
     }
 
     public async Task<SessionDto> Handle(AdminUnblockSessionPayoutCommand request, CancellationToken cancellationToken)

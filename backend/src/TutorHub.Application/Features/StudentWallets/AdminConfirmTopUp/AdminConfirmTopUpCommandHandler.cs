@@ -26,13 +26,13 @@ public class AdminConfirmTopUpCommandHandler : IRequestHandler<AdminConfirmTopUp
         ICurrentUserService currentUserService,
         IClock clock,
         IAuditLogService auditLogService,
-        ITransactionLock? transactionLock = null)
+        ITransactionLock transactionLock)
     {
         _context = context;
         _currentUserService = currentUserService;
         _clock = clock;
         _auditLogService = auditLogService;
-        _transactionLock = transactionLock ?? NoOpTransactionLock.Instance;
+        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
     }
 
     public async Task<TopUpRequestDto> Handle(AdminConfirmTopUpCommand request, CancellationToken cancellationToken)

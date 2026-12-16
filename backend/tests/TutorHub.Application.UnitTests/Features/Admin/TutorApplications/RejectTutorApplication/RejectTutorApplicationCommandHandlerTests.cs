@@ -30,7 +30,7 @@ public class RejectTutorApplicationCommandHandlerTests
 
     public RejectTutorApplicationCommandHandlerTests()
     {
-        _handler = new RejectTutorApplicationCommandHandler(_contextMock.Object, _currentUser, _auditLogMock.Object);
+        _handler = new RejectTutorApplicationCommandHandler(_contextMock.Object, _currentUser, NoOpTransactionLock.Instance, _auditLogMock.Object);
     }
 
     [Fact]

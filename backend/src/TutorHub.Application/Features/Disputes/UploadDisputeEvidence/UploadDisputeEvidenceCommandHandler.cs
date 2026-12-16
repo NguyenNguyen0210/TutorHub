@@ -30,9 +30,9 @@ public class UploadDisputeEvidenceCommandHandler : IRequestHandler<UploadDispute
         ICurrentUserService currentUserService,
         IObjectStorageService storage,
         ILogger<UploadDisputeEvidenceCommandHandler> logger,
-        ITransactionLock? transactionLock = null)
+        ITransactionLock transactionLock)
     {
-        _transactionLock = transactionLock ?? NoOpTransactionLock.Instance;
+        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
         _context = context;
         _clock = clock;
         _storage = storage;

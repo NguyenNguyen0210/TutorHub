@@ -115,11 +115,11 @@ public class ReportReviewCommandHandlerTests
     }
 
     [Theory]
-    [InlineData("23505 IX_Reports_BookingId_ReporterUserId", true)]
-    [InlineData("23505 IX_Reports_ReporterUserId_ReportedUserId_Direct", false)]
-    [InlineData("23505", false)]
-    [InlineData("23503 IX_Reports_BookingId_ReporterUserId", false)]
-    public async Task Handle_OnlyOpenBookingConstraintMapsToConflict(string databaseError, bool conflict)
+    [InlineData("23505", "IX_Reports_BookingId_ReporterUserId", true)]
+    [InlineData("23505", "IX_Reports_ReporterUserId_ReportedUserId_Direct", false)]
+    [InlineData("23505", null, false)]
+    [InlineData("23503", "IX_Reports_BookingId_ReporterUserId", false)]
+    public async Task Handle_OnlyOpenBookingConstraintMapsToConflict(string state, string? constraint, bool conflict)
     {
         var tutor = new User { Id = Guid.NewGuid(), FullName = "Tutor", Role = UserRole.Tutor };
         _users.Add(tutor);
@@ -132,7 +132,8 @@ public class ReportReviewCommandHandlerTests
         var review = Review.Create(enrollment.Id, 1, "Offensive review");
         review.Enrollment = enrollment;
         _reviews.Add(review);
-        var error = new DbUpdateException("Save failed", new Exception(databaseError));
+        var error = new DbUpdateException("Save failed", new Npgsql.PostgresException(
+            "23505 IX_Reports_BookingId_ReporterUserId", "ERROR", "ERROR", state, constraintName: constraint));
         _contextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>())).ThrowsAsync(error);
 
         var act = () => _handler.Handle(

@@ -23,7 +23,7 @@ public class ApproveTutorApplicationCommandHandlerTests
     public ApproveTutorApplicationCommandHandlerTests()
     {
         var clock = Mock.Of<IClock>(c => c.UtcNow == new DateTime(2026, 12, 15, 10, 0, 0, DateTimeKind.Utc));
-        _handler = new ApproveTutorApplicationCommandHandler(_contextMock.Object, clock, _currentUser, _auditLogMock.Object);
+        _handler = new ApproveTutorApplicationCommandHandler(_contextMock.Object, clock, _currentUser, NoOpTransactionLock.Instance, _auditLogMock.Object);
     }
 
     [Fact]

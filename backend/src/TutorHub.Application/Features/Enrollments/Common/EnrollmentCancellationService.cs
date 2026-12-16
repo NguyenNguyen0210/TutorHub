@@ -49,14 +49,14 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
         IAuditLogService auditLogService,
         IStudentWalletService studentWalletService,
         ISessionSchedulePolicy policy,
-        ITransactionLock? transactionLock = null)
+        ITransactionLock transactionLock)
     {
         _context = context;
         _clock = clock;
         _auditLogService = auditLogService;
         _studentWalletService = studentWalletService;
         _policy = policy;
-        _transactionLock = transactionLock ?? NoOpTransactionLock.Instance;
+        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
     }
 
     public async Task<EnrollmentDto> CancelAsync(EnrollmentCancellationRequest request, CancellationToken cancellationToken)

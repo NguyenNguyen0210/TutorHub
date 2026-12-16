@@ -25,9 +25,9 @@ public class ScheduleSessionCommandHandler : IRequestHandler<ScheduleSessionComm
         ICurrentUserService currentUserService,
         IClock clock,
         ISessionSchedulePolicy policy,
-        ITransactionLock? transactionLock = null)
+        ITransactionLock transactionLock)
     {
-        _transactionLock = transactionLock ?? NoOpTransactionLock.Instance;
+        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
         _context = context;
         _currentUserService = currentUserService;
         _clock = clock;

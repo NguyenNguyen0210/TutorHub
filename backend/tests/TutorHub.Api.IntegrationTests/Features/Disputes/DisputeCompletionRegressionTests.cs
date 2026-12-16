@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection;
+using TutorHub.Application.Abstractions.Concurrency;
 ﻿using Microsoft.EntityFrameworkCore;
 using Moq;
 using TutorHub.Application.Abstractions.Auditing;
@@ -59,7 +61,8 @@ public class DisputeCompletionRegressionTests : IntegrationTestBase
         await using var requestContext = new AppDbContext(options);
         var user = new TestCurrentUserService();
         user.Set(admin.Id, UserRole.Admin);
-        var handler = new AdminResolveDisputeCommandHandler(requestContext, new SystemClock(), new Mock<IAuditLogService>().Object, user, new TutorHub.Application.Features.StudentWallets.Services.StudentWalletService(requestContext));
+        var transactionLock = Scope.ServiceProvider.GetRequiredService<ITransactionLock>();
+        var handler = new AdminResolveDisputeCommandHandler(requestContext, new SystemClock(), new Mock<IAuditLogService>().Object, user, new TutorHub.Application.Features.StudentWallets.Services.StudentWalletService(requestContext, transactionLock), transactionLock);
         await handler.Handle(new AdminResolveDisputeCommand(dispute.Id, decision, decision == DisputeResolutionDecision.StudentWinsPartialRefund ? 50_000m : null, "Audit resolution"), CancellationToken.None);
 
         await using var verify = new AppDbContext(options);
@@ -108,12 +111,13 @@ public class DisputeCompletionRegressionTests : IntegrationTestBase
         await using var requestContext = new AppDbContext(options);
         var user = new TestCurrentUserService();
         user.Set(admin.Id, UserRole.Admin);
+        var transactionLock = Scope.ServiceProvider.GetRequiredService<ITransactionLock>();
         var handler = new AdminResolveDisputeCommandHandler(
             requestContext,
             new SystemClock(),
             new Mock<IAuditLogService>().Object,
             user,
-            new StudentWalletService(requestContext));
+            new StudentWalletService(requestContext, transactionLock), transactionLock);
 
         await handler.Handle(
             new AdminResolveDisputeCommand(dispute.Id, DisputeResolutionDecision.StudentWinsFullRefund, null, "Refund session 1 while session 2 stays scheduled."),

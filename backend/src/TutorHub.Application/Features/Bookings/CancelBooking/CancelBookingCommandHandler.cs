@@ -21,12 +21,12 @@ public class CancelBookingCommandHandler : IRequestHandler<CancelBookingCommand,
         IAppDbContext context,
         IClock clock,
         ICurrentUserService currentUserService,
-        ITransactionLock? transactionLock = null)
+        ITransactionLock transactionLock)
     {
         _context = context;
         _clock = clock;
         _currentUserService = currentUserService;
-        _transactionLock = transactionLock ?? NoOpTransactionLock.Instance;
+        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
     }
 
     public async Task<BookingDto> Handle(CancelBookingCommand request, CancellationToken cancellationToken)

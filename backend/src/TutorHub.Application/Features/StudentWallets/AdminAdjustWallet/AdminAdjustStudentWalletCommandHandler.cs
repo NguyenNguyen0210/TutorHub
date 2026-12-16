@@ -23,12 +23,12 @@ public class AdminAdjustStudentWalletCommandHandler : IRequestHandler<AdminAdjus
         IAppDbContext context,
         ICurrentUserService currentUserService,
         IClock clock,
-        ITransactionLock? transactionLock = null)
+        ITransactionLock transactionLock)
     {
         _context = context;
         _currentUserService = currentUserService;
         _clock = clock;
-        _transactionLock = transactionLock ?? NoOpTransactionLock.Instance;
+        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
     }
 
     public async Task<StudentWalletDto> Handle(AdminAdjustStudentWalletCommand request, CancellationToken cancellationToken)

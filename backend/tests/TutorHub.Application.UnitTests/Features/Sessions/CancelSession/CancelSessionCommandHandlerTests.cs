@@ -50,7 +50,7 @@ public class CancelSessionCommandHandlerTests : IDisposable
 
     private CancelSessionCommandHandler CreateHandler() =>
         new(_context, _clock, _auditLogService.Object, _currentUserService,
-            _studentWalletService.Object, new SessionSchedulePolicy(_schedulingOptions, _clock));
+            _studentWalletService.Object, new SessionSchedulePolicy(_schedulingOptions, _clock), NoOpTransactionLock.Instance);
 
     private async Task<(Session session, User studentUser, User tutorUser)> SeedAggregateAsync(
         DateTime? scheduledStart = null)

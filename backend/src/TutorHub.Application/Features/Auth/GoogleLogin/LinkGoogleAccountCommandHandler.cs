@@ -41,7 +41,7 @@ public sealed class LinkGoogleAccountCommandHandler : IRequestHandler<LinkGoogle
         IGoogleTokenVerifier googleTokenVerifier,
         IOptions<AuthTokenLifetimeOptions> lifetimeOptions,
         IOptions<AuthLockoutOptions> lockoutOptions,
-        ITransactionLock? transactionLock = null)
+        ITransactionLock transactionLock)
     {
         _context = context;
         _clock = clock;
@@ -51,7 +51,7 @@ public sealed class LinkGoogleAccountCommandHandler : IRequestHandler<LinkGoogle
         _googleTokenVerifier = googleTokenVerifier;
         _lifetimes = lifetimeOptions.Value;
         _lockout = lockoutOptions.Value;
-        _transactionLock = transactionLock ?? NoOpTransactionLock.Instance;
+        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
     }
 
     public async Task<AuthResponseDto> Handle(LinkGoogleAccountCommand request, CancellationToken cancellationToken)

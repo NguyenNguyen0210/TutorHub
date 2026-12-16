@@ -214,7 +214,7 @@ public class RegisterCommandHandlerTests
         _contextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()))
             .ThrowsAsync(new Microsoft.EntityFrameworkCore.DbUpdateException(
                 "duplicate",
-                new Exception($"23505: duplicate key value violates unique constraint \"{DbUpdateExceptionExtensions.UsersNormalizedEmailIndex}\"")));
+                new Npgsql.PostgresException("duplicate", "ERROR", "ERROR", "23505", constraintName: DbUpdateExceptionExtensions.UsersNormalizedEmailIndex)));
 
         var act = () => _handler.Handle(
             new RegisterCommand("Mixed.Case@Example.COM", "Password123!", "Nguyen Van E", null, UserRole.Student),

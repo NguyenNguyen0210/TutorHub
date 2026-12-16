@@ -24,13 +24,13 @@ public class ProcessWithdrawalCommandHandler : IRequestHandler<ProcessWithdrawal
         IAuditLogService auditLogService,
         ICurrentUserService currentUserService,
         IClock clock,
-        ITransactionLock? transactionLock = null)
+        ITransactionLock transactionLock)
     {
         _context = context;
         _auditLogService = auditLogService;
         _currentUserService = currentUserService;
         _clock = clock;
-        _transactionLock = transactionLock ?? NoOpTransactionLock.Instance;
+        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
     }
 
     public async Task<WithdrawalDto> Handle(ProcessWithdrawalCommand request, CancellationToken cancellationToken)

@@ -35,7 +35,7 @@ public class ScheduleSessionsBatchHandlerTests : IDisposable
     public void Dispose() => _context.Dispose();
 
     private ScheduleSessionsBatchHandler CreateHandler() =>
-        new(_context, _currentUserService, _clock, new SessionSchedulePolicy(_schedulingOptions, _clock));
+        new(_context, _currentUserService, _clock, new SessionSchedulePolicy(_schedulingOptions, _clock), NoOpTransactionLock.Instance);
 
     private async Task<(Session s1, Session s2, Enrollment enrollment, User studentUser, User tutorUser)> SeedAggregateAsync()
     {

@@ -322,7 +322,7 @@ public class CreateEnrollmentReviewCommandHandlerTests
             .Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()))
             .ThrowsAsync(new Microsoft.EntityFrameworkCore.DbUpdateException(
                 "duplicate",
-                new Exception("23505: duplicate key value violates unique constraint \"IX_Reviews_EnrollmentId\"")));
+                new Npgsql.PostgresException("duplicate", "ERROR", "ERROR", "23505", constraintName: "IX_Reviews_EnrollmentId")));
 
         _currentUser.Set(studentUser.Id, UserRole.Student);
         var act = () => _handler.Handle(new CreateEnrollmentReviewCommand(enrollment.Id, 5, "Great"), CancellationToken.None);

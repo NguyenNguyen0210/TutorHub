@@ -27,14 +27,14 @@ public class CreateVnPayTopUpCommandHandler : IRequestHandler<CreateVnPayTopUpCo
         IPaymentGateway paymentGateway,
         IClock clock,
         IStudentWalletService studentWalletService,
-        ITransactionLock? transactionLock = null)
+        ITransactionLock transactionLock)
     {
         _context = context;
         _currentUserService = currentUserService;
         _paymentGateway = paymentGateway;
         _clock = clock;
         _studentWalletService = studentWalletService;
-        _transactionLock = transactionLock ?? NoOpTransactionLock.Instance;
+        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
     }
 
     public async Task<VnPayTopUpRedirectDto> Handle(CreateVnPayTopUpCommand request, CancellationToken cancellationToken)

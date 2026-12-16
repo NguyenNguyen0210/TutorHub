@@ -36,9 +36,9 @@ public class LoginCommandHandler : IRequestHandler<LoginCommand, AuthResponseDto
         IRefreshTokenHasher refreshTokenHasher,
         IOptions<AuthTokenLifetimeOptions> lifetimeOptions,
         IOptions<AuthLockoutOptions> lockoutOptions,
-        ITransactionLock? transactionLock = null)
+        ITransactionLock transactionLock)
     {
-        _transactionLock = transactionLock ?? NoOpTransactionLock.Instance;
+        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
         _context = context;
         _clock = clock;
         _passwordHasher = passwordHasher;

@@ -12,10 +12,10 @@ public class StudentWalletService : IStudentWalletService
     private readonly IAppDbContext _context;
     private readonly ITransactionLock _transactionLock;
 
-    public StudentWalletService(IAppDbContext context, ITransactionLock? transactionLock = null)
+    public StudentWalletService(IAppDbContext context, ITransactionLock transactionLock)
     {
         _context = context;
-        _transactionLock = transactionLock ?? NoOpTransactionLock.Instance;
+        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
     }
 
     public async Task<Wallet> GetOrCreateWalletAsync(

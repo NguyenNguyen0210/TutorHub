@@ -153,8 +153,8 @@ public class ConversationPipelineIntegrationTests : IntegrationTestBase
             Db,
             StubIntegrationClock.Instance,
             Factory.CurrentUser,
-            chatNotifMock.Object,
             Scope.ServiceProvider.GetRequiredService<TutorHub.Application.Abstractions.Concurrency.ITransactionLock>(),
+            chatNotifMock.Object,
             notifMock.Object);
 
         var m1 = await sendHandler.Handle(new SendMessageCommand(conv1.Id, "Msg 1"), CancellationToken.None);

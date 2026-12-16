@@ -37,11 +37,11 @@ public class ResolveReportCommandHandler : IRequestHandler<ResolveReportCommand,
         IClock clock,
         IAuditLogService auditLogService,
         ICurrentUserService currentUserService,
+        ITransactionLock transactionLock,
         IServiceDetailCacheService? serviceCache = null,
-        ITutorProfileCacheService? tutorCache = null,
-        ITransactionLock? transactionLock = null)
+        ITutorProfileCacheService? tutorCache = null)
     {
-        _transactionLock = transactionLock ?? NoOpTransactionLock.Instance;
+        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
         _context = context;
         _clock = clock;
         _auditLogService = auditLogService;

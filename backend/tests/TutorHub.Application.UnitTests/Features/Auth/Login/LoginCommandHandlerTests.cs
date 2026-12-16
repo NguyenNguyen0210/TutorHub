@@ -42,7 +42,7 @@ public class LoginCommandHandlerTests
             _jwtServiceMock.Object,
             new StubRefreshTokenHasher(),
             Microsoft.Extensions.Options.Options.Create(new AuthTokenLifetimeOptions()),
-            Microsoft.Extensions.Options.Options.Create(new AuthLockoutOptions()));
+            Microsoft.Extensions.Options.Options.Create(new AuthLockoutOptions()), NoOpTransactionLock.Instance);
     }
 
     [Fact]

@@ -203,7 +203,7 @@ public class GoogleLoginCommandHandlerTests
         _contextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()))
             .ThrowsAsync(new DbUpdateException(
                 "duplicate",
-                new Exception($"23505: duplicate key value violates unique constraint \"{DbUpdateExceptionExtensions.ExternalLoginsProviderUserIndex}\"")));
+                new Npgsql.PostgresException("duplicate", "ERROR", "ERROR", "23505", constraintName: DbUpdateExceptionExtensions.ExternalLoginsProviderUserIndex)));
 
         var act = () => _handler.Handle(new GoogleLoginCommand("id-token"), CancellationToken.None);
 

@@ -35,7 +35,7 @@ public class ScheduleSessionCommandHandlerTests : IDisposable
     public void Dispose() => _context.Dispose();
 
     private ScheduleSessionCommandHandler CreateHandler() =>
-        new(_context, _currentUserService, _clock, new SessionSchedulePolicy(_schedulingOptions, _clock));
+        new(_context, _currentUserService, _clock, new SessionSchedulePolicy(_schedulingOptions, _clock), NoOpTransactionLock.Instance);
 
     private async Task<(Session session, Enrollment enrollment, User studentUser, User tutorUser)> SeedAggregateAsync(
         DateTime? preScheduleStart = null)

@@ -89,7 +89,7 @@ public class AdminWithdrawalCommandHandlerTests
         _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { admin }).Object);
 
         _currentUser.Set(admin.Id, UserRole.Admin);
-        var handler = new ProcessWithdrawalCommandHandler(_contextMock.Object, _auditLogServiceMock.Object, _currentUser, StubClock.Instance);
+        var handler = new ProcessWithdrawalCommandHandler(_contextMock.Object, _auditLogServiceMock.Object, _currentUser, StubClock.Instance, NoOpTransactionLock.Instance);
         var command = new ProcessWithdrawalCommand(withdrawal.Id);
 
         // Act
@@ -110,7 +110,7 @@ public class AdminWithdrawalCommandHandlerTests
         _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { admin }).Object);
 
         _currentUser.Set(admin.Id, UserRole.Admin);
-        var handler = new CompleteWithdrawalCommandHandler(_contextMock.Object, _auditLogServiceMock.Object, _currentUser, StubClock.Instance);
+        var handler = new CompleteWithdrawalCommandHandler(_contextMock.Object, _auditLogServiceMock.Object, _currentUser, StubClock.Instance, NoOpTransactionLock.Instance);
         var command = new CompleteWithdrawalCommand(withdrawal.Id);
 
         // Act
@@ -131,7 +131,7 @@ public class AdminWithdrawalCommandHandlerTests
         _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { admin }).Object);
 
         _currentUser.Set(admin.Id, UserRole.Admin);
-        var handler = new FailWithdrawalCommandHandler(_contextMock.Object, StubClock.Instance, _auditLogServiceMock.Object, _currentUser);
+        var handler = new FailWithdrawalCommandHandler(_contextMock.Object, StubClock.Instance, _auditLogServiceMock.Object, _currentUser, NoOpTransactionLock.Instance);
         var command = new FailWithdrawalCommand(withdrawal.Id, "Reason");
 
         // Act

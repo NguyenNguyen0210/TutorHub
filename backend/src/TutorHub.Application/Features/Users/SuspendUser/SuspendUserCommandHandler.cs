@@ -35,11 +35,11 @@ public class SuspendUserCommandHandler : IRequestHandler<SuspendUserCommand, Adm
         IClock clock,
         IAuditLogService auditLogService,
         ICurrentUserService currentUserService,
+        ITransactionLock transactionLock,
         ITutorProfileCacheService? tutorCache = null,
-        IServiceDetailCacheService? serviceCache = null,
-        ITransactionLock? transactionLock = null)
+        IServiceDetailCacheService? serviceCache = null)
     {
-        _transactionLock = transactionLock ?? NoOpTransactionLock.Instance;
+        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
         _context = context;
         _clock = clock;
         _auditLogService = auditLogService;

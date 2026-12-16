@@ -271,7 +271,7 @@ public class SubmitTutorApplicationCommandHandlerTests
         _contextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()))
             .ThrowsAsync(new Microsoft.EntityFrameworkCore.DbUpdateException(
                 "duplicate",
-                new Exception($"23505: duplicate key value violates unique constraint \"{DbUpdateExceptionExtensions.TutorApplicationsActivePerUserIndex}\"")));
+                new Npgsql.PostgresException("duplicate", "ERROR", "ERROR", "23505", constraintName: DbUpdateExceptionExtensions.TutorApplicationsActivePerUserIndex)));
 
         _currentUser.Set(user.Id, UserRole.Tutor);
         var command = new SubmitTutorApplicationCommand("Bio", "Edu", 3);
@@ -294,7 +294,7 @@ public class SubmitTutorApplicationCommandHandlerTests
         _contextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()))
             .ThrowsAsync(new Microsoft.EntityFrameworkCore.DbUpdateException(
                 "duplicate",
-                new Exception("23505: duplicate key value violates unique constraint \"IX_SomeOtherConstraint\"")));
+                new Npgsql.PostgresException("duplicate", "ERROR", "ERROR", "23505", constraintName: "IX_SomeOtherConstraint")));
 
         _currentUser.Set(user.Id, UserRole.Tutor);
         var command = new SubmitTutorApplicationCommand("Bio", "Edu", 3);

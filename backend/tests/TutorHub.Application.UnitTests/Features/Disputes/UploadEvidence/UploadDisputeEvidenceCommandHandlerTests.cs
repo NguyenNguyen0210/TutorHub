@@ -24,7 +24,7 @@ public class UploadDisputeEvidenceCommandHandlerTests
 
     public UploadDisputeEvidenceCommandHandlerTests()
     {
-        _handler = new UploadDisputeEvidenceCommandHandler(_contextMock.Object, StubClock.Instance, _currentUser, _storage.Object, NullLogger<UploadDisputeEvidenceCommandHandler>.Instance);
+        _handler = new UploadDisputeEvidenceCommandHandler(_contextMock.Object, StubClock.Instance, _currentUser, _storage.Object, NullLogger<UploadDisputeEvidenceCommandHandler>.Instance, NoOpTransactionLock.Instance);
     }
 
     [Fact]

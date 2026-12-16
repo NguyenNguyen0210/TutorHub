@@ -1,13 +1,10 @@
 using Microsoft.EntityFrameworkCore.Storage;
+using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Abstractions.Persistence;
 
-namespace TutorHub.Application.Abstractions.Concurrency;
+namespace TutorHub.Application.UnitTests.TestHelpers;
 
-/// <summary>
-/// Default no-op lock used when handlers are instantiated directly in unit tests
-/// without a relational database provider.
-/// </summary>
-public sealed class NoOpTransactionLock : ITransactionLock
+internal sealed class NoOpTransactionLock : ITransactionLock
 {
     public static readonly NoOpTransactionLock Instance = new();
 

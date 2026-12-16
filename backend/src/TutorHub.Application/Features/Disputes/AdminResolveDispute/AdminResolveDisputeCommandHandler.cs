@@ -31,9 +31,9 @@ public class AdminResolveDisputeCommandHandler : IRequestHandler<AdminResolveDis
         IAuditLogService auditLogService,
         ICurrentUserService currentUserService,
         IStudentWalletService studentWalletService,
-        ITransactionLock? transactionLock = null)
+        ITransactionLock transactionLock)
     {
-        _transactionLock = transactionLock ?? NoOpTransactionLock.Instance;
+        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
         _context = context;
         _clock = clock;
         _auditLogService = auditLogService;
