@@ -21,8 +21,8 @@ export function historyAllowsRetry(history, amount, startedAt) {
   let oldest = Infinity;
   for (const item of items) {
     if (!Number.isFinite(item?.amount) || item.amount <= 0 || typeof item.requestedAt !== 'string') return false;
-    // Date.parse alone accepts ambiguous strings such as "1" as an old date.
-    if (!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(item.requestedAt)) return false;
+    // Npgsql timestamptz reads as UTC DateTime. System.Text.Json emits Z and at most seven fractional digits.
+    if (!/^(?!0000)\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,7})?Z$/.test(item.requestedAt)) return false;
     const date = item.requestedAt.slice(0, 10);
     const calendar = new Date(date);
     if (!Number.isFinite(calendar.getTime()) || calendar.toISOString().slice(0, 10) !== date) return false;

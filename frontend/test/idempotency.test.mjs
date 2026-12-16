@@ -95,6 +95,7 @@ function page(items = [], totalCount = items.length) {
 
 test('history with a possible committed withdrawal never authorizes a new key', () => {
   const start = Date.now();
+  assert.equal(historyAllowsRetry(page([{ amount: 100, requestedAt: '2024-02-29T12:00:00.1234567Z' }]), 200, start), true);
   const row = (amount, age) => ({ amount, requestedAt: new Date(start - age).toISOString() });
   assert.equal(historyAllowsRetry(page([row(200, 0)]), 200, start), false);
   assert.equal(historyAllowsRetry(page([row(200, 60000)]), 200, start), false);
@@ -123,6 +124,9 @@ test('a failed key survives unverified wallet history without confirmation or an
       { ...page(), pageNumber: 2 }, { ...page(), totalCount: -1 }, { ...page(), totalPages: 1 },
       { ...page(), hasNextPage: true }, page([null]), page([{ ...old, amount: '100' }]),
       page([{ ...old, requestedAt: 'invalid' }]), page([{ ...old, requestedAt: '1' }]),
+      ...['0000-01-01T00:00:00Z', '2025-01-01T00:00:00+23:59', '2025-01-01T00:00:00-14:01',
+        '2025-01-01T00:00:00+07:00', '2025-01-01T00:00:00', '2025-01-01T00:00:00.12345678Z',
+        '2025-01-01T00:60:00Z', '2025-01-01T00:00:60Z'].map(requestedAt => page([{ ...old, requestedAt }])),
       page([{ ...old, requestedAt: '2025-02-30T00:00:00Z' }]),
       page([{ ...old, requestedAt: '2025-02-20T24:00:00Z' }]),
       page([old, { ...old, requestedAt: '2021-01-01T00:00:00Z' }]),
