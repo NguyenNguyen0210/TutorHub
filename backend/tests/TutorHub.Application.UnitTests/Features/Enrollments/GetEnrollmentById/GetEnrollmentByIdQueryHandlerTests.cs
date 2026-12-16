@@ -29,6 +29,7 @@ public class GetEnrollmentByIdQueryHandlerTests
 
     public GetEnrollmentByIdQueryHandlerTests()
     {
+        _contextMock.Setup(c => c.AuditLogs).Returns(MockDbSetHelper.CreateMockDbSet(new List<AuditLog>()).Object);
         _contextMock.Setup(c => c.Transactions).Returns(MockDbSetHelper.CreateMockDbSet(new List<Transaction>()).Object);
         _handler = new GetEnrollmentByIdQueryHandler(_contextMock.Object, _currentUser);
     }

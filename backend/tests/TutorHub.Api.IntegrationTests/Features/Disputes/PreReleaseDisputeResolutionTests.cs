@@ -1,3 +1,5 @@
+using TutorHub.Application.Features.Enrollments.GetEnrollmentById;
+using TutorHub.Application.Features.Enrollments.GetMyEnrollments;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -114,6 +116,13 @@ public class PreReleaseDisputeResolutionTests : IntegrationTestBase
             Decision: DisputeResolutionDecision.StudentWinsFullRefund,
             CustomRefundAmount: null,
             AdminNotes: "Full refund granted to student."));
+        SetCurrentUser(studentUserId, UserRole.Student);
+        var detail = await SendAsync(new GetEnrollmentByIdQuery(session.EnrollmentId));
+        var summary = (await SendAsync(new GetMyEnrollmentsQuery())).Items.Single(e => e.Id == session.EnrollmentId);
+        Assert.Equal((0m, 300000m), (detail.ReleasedAmount, detail.RefundedAmount));
+        Assert.Equal((0m, 300000m), (summary.ReleasedAmount, summary.RefundedAmount));
+        Assert.Equal(600_000m, detail.TotalPrice - detail.ReleasedAmount - detail.RefundedAmount);
+
 
         // Assert
         var wallet = await Db.Wallets.AsNoTracking().FirstAsync(w => w.TutorProfileId == session.Enrollment.TutorProfileId);
@@ -154,6 +163,13 @@ public class PreReleaseDisputeResolutionTests : IntegrationTestBase
             Decision: DisputeResolutionDecision.TutorWinsReleaseEarning,
             CustomRefundAmount: null,
             AdminNotes: "Tutor fulfilled all requirements; full earning released."));
+        SetCurrentUser(studentUserId, UserRole.Student);
+        var detail = await SendAsync(new GetEnrollmentByIdQuery(session.EnrollmentId));
+        var summary = (await SendAsync(new GetMyEnrollmentsQuery())).Items.Single(e => e.Id == session.EnrollmentId);
+        Assert.Equal((300000m, 0m), (detail.ReleasedAmount, detail.RefundedAmount));
+        Assert.Equal((300000m, 0m), (summary.ReleasedAmount, summary.RefundedAmount));
+        Assert.Equal(600_000m, detail.TotalPrice - detail.ReleasedAmount - detail.RefundedAmount);
+
 
         // Assert
         var wallet = await Db.Wallets.AsNoTracking().FirstAsync(w => w.TutorProfileId == session.Enrollment.TutorProfileId);
@@ -195,6 +211,13 @@ public class PreReleaseDisputeResolutionTests : IntegrationTestBase
             Decision: DisputeResolutionDecision.StudentWinsPartialRefund,
             CustomRefundAmount: 100_000m,
             AdminNotes: "Partial refund granted based on submitted evidence."));
+        SetCurrentUser(studentUserId, UserRole.Student);
+        var detail = await SendAsync(new GetEnrollmentByIdQuery(session.EnrollmentId));
+        var summary = (await SendAsync(new GetMyEnrollmentsQuery())).Items.Single(e => e.Id == session.EnrollmentId);
+        Assert.Equal((200000m, 100000m), (detail.ReleasedAmount, detail.RefundedAmount));
+        Assert.Equal((200000m, 100000m), (summary.ReleasedAmount, summary.RefundedAmount));
+        Assert.Equal(600_000m, detail.TotalPrice - detail.ReleasedAmount - detail.RefundedAmount);
+
 
         // Assert
         var wallet = await Db.Wallets.AsNoTracking().FirstAsync(w => w.TutorProfileId == session.Enrollment.TutorProfileId);

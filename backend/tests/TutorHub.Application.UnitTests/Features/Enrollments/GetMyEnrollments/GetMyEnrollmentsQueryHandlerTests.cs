@@ -28,6 +28,7 @@ public class GetMyEnrollmentsQueryHandlerTests
 
     public GetMyEnrollmentsQueryHandlerTests()
     {
+        _contextMock.Setup(c => c.AuditLogs).Returns(MockDbSetHelper.CreateMockDbSet(new List<AuditLog>()).Object);
         _contextMock.Setup(c => c.Transactions).Returns(MockDbSetHelper.CreateMockDbSet(new List<Transaction>()).Object);
         _handler = new GetMyEnrollmentsQueryHandler(_contextMock.Object, _currentUser);
     }

@@ -1,3 +1,4 @@
+using TutorHub.Application.Features.Enrollments.Common;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Abstractions.Auditing;
@@ -70,6 +71,7 @@ public class GetMyEnrollmentsQueryHandler : IRequestHandler<GetMyEnrollmentsQuer
         var pageNumber = request.PageNumber < 1 ? 1 : request.PageNumber;
         var pageSize = request.PageSize < 1 ? 10 : (request.PageSize > 100 ? 100 : request.PageSize);
 
+        var tuition = TuitionEntry.From(_context);
         var items = await query.OrderByDescending(e => e.CreatedAt)
             .ThenByDescending(e => e.Id)
             .Skip((pageNumber - 1) * pageSize)
@@ -97,11 +99,8 @@ public class GetMyEnrollmentsQueryHandler : IRequestHandler<GetMyEnrollmentsQuer
                 e.CancelledAt,
                 e.TutorProfile.User.AvatarUrl,
                 e.TutorProfile.UserId,
-                e.Sessions.Where(s => s.IsPayoutReleased).Sum(s => (decimal?)s.SessionPrice) ?? 0,
-                _context.Transactions.Where(t => t.BookingId == e.BookingId
-                    && t.Type == TransactionType.StudentRefund
-                    && (t.Status == TransactionStatus.Succeeded || t.Status == TransactionStatus.Refunded))
-                    .Sum(t => (decimal?)t.Amount) ?? 0,
+                tuition.Where(t => t.BookingId == e.BookingId).Sum(t => t.Released),
+                tuition.Where(t => t.BookingId == e.BookingId).Sum(t => t.Refunded),
                 e.StudentProfile.UserId,
                 e.StudentProfile.User.AvatarUrl
             ))

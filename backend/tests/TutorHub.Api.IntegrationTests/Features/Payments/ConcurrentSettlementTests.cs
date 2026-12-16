@@ -1,3 +1,5 @@
+using TutorHub.Application.Features.Enrollments.GetEnrollmentById;
+using TutorHub.Application.Features.Enrollments.GetMyEnrollments;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
@@ -322,6 +324,38 @@ public class ConcurrentSettlementTests : IntegrationTestBase
 
     [Fact]
     [Trait("Category", "CriticalFlow")]
+    public async Task LegacyExternalReference_ExcludesOnlyTheAuditedExcessRefund()
+    {
+        var (_, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
+        var (student, profile, service) = await SeedHelper.SeedMarketplaceAsync(Db, tutor, admin.Id);
+        await SeedFundedStudentWalletAsync(student.Id, profile.Id, 1_000_000m);
+        SetCurrentUser(student.Id, UserRole.Student);
+        var booking = await SendAsync(new CreateBookingCommand(service.Id));
+        await SendAsync(new PayBookingFromWalletCommand(booking.Id));
+
+        // Earlier bank settlement replaced LateIpnRefund-* with the provider's reference.
+        var now = DateTime.UtcNow;
+        var excess = Transaction.CreateRefund(booking.Id, null, null, null, 900_000m,
+            $"BANK-{Guid.NewGuid():N}", null, now);
+        excess.Status = TransactionStatus.Succeeded;
+        excess.RefundedAt = now;
+        Db.Transactions.Add(excess);
+        Db.AuditLogs.Add(new AuditLog
+        {
+            Id = Guid.NewGuid(), Action = "LateIpnRefundRequired", EntityName = "Transaction",
+            EntityId = excess.Id.ToString(), CorrelationId = Guid.NewGuid().ToString()
+        });
+        await Db.SaveChangesAsync();
+
+        var summary = (await SendAsync(new GetMyEnrollmentsQuery())).Items.Single(e => e.BookingId == booking.Id);
+        Assert.Equal(0m, summary.RefundedAmount);
+        Assert.Equal(0m, (await SendAsync(new GetEnrollmentByIdQuery(summary.Id))).RefundedAmount);
+        await SendAsync(new CancelEnrollmentCommand(summary.Id, "Changed study plans"));
+        Assert.Equal(900_000m, (await SendAsync(new GetEnrollmentByIdQuery(summary.Id))).RefundedAmount);
+    }
+
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
     public async Task LateIpnRefund_FullLifecycle_PreservesLinkageAfterAdminSettlement_AndUpdatesReturnStatusToRefunded()
     {
         var (_, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
@@ -374,6 +408,12 @@ public class ConcurrentSettlementTests : IntegrationTestBase
         var afterSettlement = await CallReturnAsync(client, returnUrl);
         afterSettlement.GetProperty("success").GetBoolean().Should().BeFalse();
         afterSettlement.GetProperty("status").GetString().Should().Be("Refunded");
+        SetCurrentUser(studentUser.Id, UserRole.Student);
+        var summary = (await SendAsync(new GetMyEnrollmentsQuery())).Items.Single(e => e.BookingId == booking.Id);
+        var detail = await SendAsync(new GetEnrollmentByIdQuery(summary.Id));
+        Assert.Equal((0m, 0m), (summary.ReleasedAmount, summary.RefundedAmount));
+        Assert.Equal((0m, 0m), (detail.ReleasedAmount, detail.RefundedAmount));
+        Assert.Equal(900_000m, detail.TotalPrice - detail.ReleasedAmount - detail.RefundedAmount);
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using TutorHub.Application.Features.Enrollments.Common;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Common.Exceptions;
@@ -48,10 +49,11 @@ public class GetEnrollmentByIdQueryHandler : IRequestHandler<GetEnrollmentByIdQu
             throw new ForbiddenException("You do not have permission to view this enrollment.");
         }
 
-        var refunded = await _context.Transactions
-            .Where(t => t.BookingId == enrollment.BookingId && t.Type == TransactionType.StudentRefund
-                && (t.Status == TransactionStatus.Succeeded || t.Status == TransactionStatus.Refunded))
-            .SumAsync(t => t.Amount, cancellationToken);
+        var totals = await TuitionEntry.From(_context)
+            .Where(t => t.BookingId == enrollment.BookingId)
+            .GroupBy(t => t.BookingId)
+            .Select(g => new { Released = g.Sum(t => t.Released), Refunded = g.Sum(t => t.Refunded) })
+            .SingleOrDefaultAsync(cancellationToken);
 
         return new EnrollmentDetailDto(EnrollmentMapper.ToDto(enrollment, enrollment.Subject?.Name))
         {
@@ -59,8 +61,8 @@ public class GetEnrollmentByIdQueryHandler : IRequestHandler<GetEnrollmentByIdQu
             StudentAvatarUrl = enrollment.StudentProfile.User.AvatarUrl,
             TutorName = enrollment.TutorProfile.User.FullName,
             TutorAvatarUrl = enrollment.TutorProfile.User.AvatarUrl,
-            ReleasedAmount = enrollment.Sessions.Where(s => s.IsPayoutReleased).Sum(s => s.SessionPrice),
-            RefundedAmount = refunded
+            ReleasedAmount = totals?.Released ?? 0m,
+            RefundedAmount = totals?.Refunded ?? 0m
         };
     }
 }
