@@ -11,6 +11,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  secret-scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan tracked files and incoming commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          scan() {
+            docker run --rm --network none -v "$PWD:/repo:ro" -w /repo \
+              zricethezav/gitleaks@sha256:cdbb7c955abce02001a9f6c9f602fb195b7fadc1e812065883f695d1eeaba854 \
+              "$@" --redact=100 --config /repo/.gitleaks.toml
+          }
+          scan dir .
+          if [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$BASE" != 0000000000000000000000000000000000000000 ]]; then
+            scan git . --log-opts="$BASE..HEAD"
+          fi
+
   backend-build-test:
     name: Backend Build & All Tests
     runs-on: ubuntu-latest
