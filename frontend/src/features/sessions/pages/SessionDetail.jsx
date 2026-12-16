@@ -29,6 +29,12 @@ import TutorSessionActions from '@/features/sessions/components/TutorSessionActi
 
 /** Chi tiết một buổi học; hành động theo trạng thái và quyền hiện có. */
 export default function SessionDetail() {
+  const { id } = useParams();
+  return <SessionDetailPage key={id} id={id} />;
+}
+
+function SessionDetailPage({ id }) {
+  const active = useRef(true);
   const toast = useToast();
   const navigate = useNavigate();
   const location = useLocation();
@@ -43,7 +49,6 @@ export default function SessionDetail() {
     return () => window.clearInterval(timer);
   }, []);
   const confirm = useConfirm();
-  const { id } = useParams();
   const { user } = useAuthStore();
 
   const [session, setSession] = useState(null);
@@ -144,12 +149,9 @@ export default function SessionDetail() {
   }, [id]);
 
   useEffect(() => {
-    setShowRescheduleModal(false);
-    setRecordInput('');
-    setRecordEditorOpen(false);
-    setRecordSaveError('');
+    active.current = true;
     loadSessionData();
-    return () => { loadVersion.current += 1; };
+    return () => { active.current = false; loadVersion.current += 1; };
   }, [loadSessionData]);
 
   const messageParticipant = async () => {
@@ -160,11 +162,14 @@ export default function SessionDetail() {
       const contract = knownTarget ? enrollment : await enrollmentService.getEnrollmentById(session.enrollmentId);
       const targetUserId = isTutor ? contract.studentUserId : contract.tutorUserId
         || (await tutorService.getTutorById(contract.tutorProfileId)).userId;
+      if (!active.current) return;
       if (!targetUserId) throw new Error();
       const conversation = await chatService.getOrCreateConversation(targetUserId);
+      if (!active.current) return;
       if (!conversation?.id) throw new Error('Không thể mở cuộc trò chuyện với gia sư.');
       navigate(`/app/messages?conversationId=${conversation.id}`);
     } catch {
+      if (!active.current) return;
       toast.error('Chưa thể mở cuộc trò chuyện. Vui lòng thử lại.');
     } finally { setOpeningChat(false); }
   };
@@ -240,6 +245,7 @@ export default function SessionDetail() {
       setRescheduleEndTime('');
       await loadSessionData();
     } catch (err) {
+      if (!active.current) return;
       toast.error(err?.status === 409 ? 'Khung giờ này không khả dụng hoặc buổi học vừa được cập nhật. Vui lòng kiểm tra và chọn lại.' : 'Chưa thể cập nhật lịch học. Vui lòng thử lại.');
     } finally {
       rescheduleSubmitting.current = false;
@@ -283,15 +289,16 @@ export default function SessionDetail() {
       },
     });
 
-    if (!ok || !cancelReason) return;
+    if (!active.current || !ok || !cancelReason) return;
 
     try {
       setActionLoading(true);
-      const updated = await sessionService.cancelSession(id, cancelReason);
-      setSession(updated);
+      await sessionService.cancelSession(id, cancelReason);
+      if (!active.current) return;
       toast.success('Đã hủy buổi học và thực hiện hoàn tiền ký quỹ thành công.');
       await loadSessionData();
     } catch (err) {
+      if (!active.current) return;
       toast.error(userFacingError(err, 'Chưa hủy được buổi học. Vui lòng tải lại lịch học rồi thử lại.'));
     } finally {
       setActionLoading(false);

@@ -102,6 +102,105 @@ class SharedUI(unittest.TestCase):
         expect(submit).to_be_enabled()
         self.assertEqual(self.posts, ['https://fixture.test/api/v1/admin/disputes/test-case/allocation-preview'] * 5)
 
+    def begin_cancel(self, kind):
+        self.pending = []
+        self.gets = []
+        self.cancelled = False
+        self.refresh_error = False
+
+        def respond(route):
+            path = route.request.url.split('/api/v1/')[-1]
+            if route.request.method == 'POST':
+                self.pending.append(route)
+                return
+            self.gets.append(path)
+            key = path.split('/')[-1]
+            if self.refresh_error and path == 'enrollments/A':
+                return route.fulfill(status=500, json={'success': False})
+            status = 'Cancelled' if self.cancelled and key == 'A' else 'Active'
+            session = dict(id=key, enrollmentId=key, sessionNumber=1, sessionPrice=300000,
+                           status='Cancelled' if status == 'Cancelled' else 'Unscheduled')
+            if path.startswith('enrollments/'):
+                data = dict(id=key, serviceTitle='Course ' + key, status=status, totalPrice=300000,
+                            totalSessions=1, sessionDurationMinutes=60, sessions=[session],
+                            studentName='Student', tutorName='Tutor', studentAvatarUrl=None,
+                            tutorAvatarUrl=None, releasedAmount=0, refundedAmount=300000 if self.cancelled else 0)
+            elif path == 'disputes/my':
+                data = []
+            elif path.endswith('/learning-record'):
+                data = None
+            else:
+                data = session
+            route.fulfill(json={'success': True, 'data': data})
+
+        self.page.route('**/api/v1/**', respond)
+        self.page.evaluate("kind => location.hash = '/' + kind + '/A'", kind)
+        if kind == 'sessions':
+            self.button('Thêm thao tác').click()
+            self.page.get_by_text('Hủy buổi học', exact=True).click()
+        else:
+            self.button('Dừng khóa học').click()
+        self.page.get_by_role('dialog').locator('textarea').fill('Changed study schedule')
+        submit = 'Xác nhận dừng' if kind == 'enrollments' else 'Xác nhận hủy buổi học'
+        with self.page.expect_request(lambda req: req.method == 'POST'):
+            self.button(submit).click()
+        self.assertEqual(len(self.pending), 1)
+        self.assertTrue(self.pending[0].request.url.endswith(f'/{kind}/A/cancel'))
+
+    def finish_cancel(self, success=True):
+        self.cancelled = success
+        with self.page.expect_request_finished(lambda req: req.method == 'POST'):
+            self.pending[0].fulfill(status=200 if success else 409, json={
+                'success': success, 'message': 'Old cancellation failed',
+                'data': {'id': 'A', 'serviceTitle': 'Course A', 'status': 'Cancelled'}})
+        self.page.evaluate('() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
+
+    def test_cancel_refreshes_tuition(self):
+        self.begin_cancel('enrollments')
+        self.finish_cancel()
+        expect(self.page.get_by_text('Đã hoàn tiền', exact=True)).to_be_visible()
+        self.assertEqual(self.gets.count('enrollments/A'), 3)  # initial, preflight, refresh
+        self.assertNotIn('enrollments', self.gets)
+
+    def test_cancel_session_reloads_session_and_enrollment(self):
+        self.begin_cancel('sessions')
+        self.finish_cancel()
+        expect(self.page.get_by_text('Course A', exact=True).first).to_be_visible()
+        self.assertEqual(self.gets.count('sessions/A'), 2)
+        self.assertEqual(self.gets.count('enrollments/A'), 2)
+        self.assertNotIn('enrollments', self.gets)
+
+    def test_cancel_refresh_failure_hides_old_balance(self):
+        self.begin_cancel('enrollments')
+        self.refresh_error = True
+        self.finish_cancel()
+        expect(self.page.get_by_text('Đang giữ học phí', exact=True)).to_have_count(0)
+        self.assertEqual(self.gets.count('enrollments/A'), 3)
+
+    def assert_route_change(self, kind, success):
+        self.begin_cancel(kind)
+        self.page.evaluate("kind => location.hash = '/' + kind + '/B'", kind)
+        title = self.page.get_by_text('Course B', exact=True).first
+        expect(title).to_be_visible()
+        before = self.gets.copy()
+        self.finish_cancel(success)
+        expect(title).to_be_visible()
+        self.assertEqual(self.gets, before)
+        expect(self.page.get_by_text('Old cancellation failed')).to_have_count(0)
+        expect(self.page.get_by_text('Trạng thái lớp học vừa thay đổi.', exact=False)).to_have_count(0)
+
+    def test_enrollment_late_success(self):
+        self.assert_route_change('enrollments', True)
+
+    def test_enrollment_late_failure(self):
+        self.assert_route_change('enrollments', False)
+
+    def test_session_late_success(self):
+        self.assert_route_change('sessions', True)
+
+    def test_session_late_failure(self):
+        self.assert_route_change('sessions', False)
+
     def test_tabs(self):
         for index in (0, 1):
             tabs = self.page.get_by_role('tablist').nth(index).get_by_role('tab')

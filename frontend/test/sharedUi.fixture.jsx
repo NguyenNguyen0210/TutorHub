@@ -7,6 +7,12 @@ import Callout from '@/shared/components/ui/Callout';
 import ToastProvider from '@/shared/components/ui/Toast';
 import DisputeDecisionPanel from '@/features/admin/components/DisputeDecisionPanel';
 
+import { HashRouter, Route, Routes } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import EnrollmentDetail from '@/features/enrollments/pages/EnrollmentDetail';
+import SessionDetail from '@/features/sessions/pages/SessionDetail';
+import { useAuthStore } from '@/features/auth/store/authStore';
+
 const tabs = ['One', 'Two', 'Three'].map(label => ({ label, key: label, content: label + ' panel' }));
 
 function Fixture() {
@@ -32,4 +38,17 @@ function Fixture() {
   </>;
 }
 
-createRoot(document.getElementById('root')).render(<DialogProvider><Fixture /></DialogProvider>);
+useAuthStore.setState({ user: { id: 'student', role: 'Student' }, role: 'Student' });
+createRoot(document.getElementById('root')).render(
+  <DialogProvider>
+    <QueryClientProvider client={new QueryClient()}>
+      <HashRouter>
+        <Routes>
+          <Route path="/" element={<Fixture />} />
+          <Route path="/enrollments/:id" element={<ToastProvider><EnrollmentDetail /></ToastProvider>} />
+          <Route path="/sessions/:id" element={<ToastProvider><SessionDetail /></ToastProvider>} />
+        </Routes>
+      </HashRouter>
+    </QueryClientProvider>
+  </DialogProvider>
+);

@@ -68,6 +68,12 @@ function sessionTone(session) {
 }
 
 export default function EnrollmentDetail() {
+  const { id } = useParams();
+  return <EnrollmentDetailPage key={id} id={id} />;
+}
+
+function EnrollmentDetailPage({ id }) {
+  const active = useRef(true);
   const toast = useToast();
   const confirm = useConfirm();
   const client = useQueryClient();
@@ -85,7 +91,6 @@ export default function EnrollmentDetail() {
     return () => window.clearTimeout(timeout);
   }, [copied]);
 
-  const { id } = useParams();
   const { role } = useAuthStore();
   const isTutor = role === 'Tutor';
   const location = useLocation();
@@ -165,6 +170,7 @@ export default function EnrollmentDetail() {
         enrollmentService.getEnrollmentById(id),
         disputeService.getMyDisputes(),
       ]);
+      if (!active.current) return;
       if (current.status !== 'Active') {
         toast.info('Lớp học không còn ở trạng thái có thể dừng.');
         await loadEnrollment();
@@ -200,27 +206,26 @@ export default function EnrollmentDetail() {
         onConfirmReason: value => { reason = value; },
         content: <div className="space-y-3"><p>{remaining.length} buổi học còn lại sẽ bị hủy. Các buổi đã hoàn thành được giữ nguyên.</p><p>Học phí dự kiến hoàn về Ví học viên: <strong className="text-success-strong"><Money value={refund} /></strong>.</p><p>Số tiền cuối cùng được xác định theo trạng thái hợp đồng khi xác nhận. Thao tác này không thể hoàn tác.</p></div>,
       });
-      if (!accepted) return;
-      const updated = isTutor ? await enrollmentService.tutorCannotContinue(id, reason) : await enrollmentService.cancelEnrollment(id, reason);
-      setEnrollment(previous => ({ ...previous, ...updated }));
+      if (!accepted || !active.current) return;
+      if (isTutor) await enrollmentService.tutorCannotContinue(id, reason);
+      else await enrollmentService.cancelEnrollment(id, reason);
+      // The mutation DTO omits settlement totals. Only the detail GET can refresh them.
+      if (active.current) await loadEnrollment();
       await Promise.all([
         client.invalidateQueries({ queryKey: ['student-schedule'] }),
         client.invalidateQueries({ queryKey: ['booking-enrollments'] }),
       ]);
-      toast.success(isTutor ? 'Đã ngừng giảng dạy hợp đồng. Học phí còn lại được xử lý về Ví học viên.' : 'Đã dừng khóa học. Bạn có thể xem khoản hoàn tiền trong Ví học viên.');
+      if (active.current) toast.success(isTutor ? 'Đã ngừng giảng dạy hợp đồng. Học phí còn lại được xử lý về Ví học viên.' : 'Đã dừng khóa học. Bạn có thể xem khoản hoàn tiền trong Ví học viên.');
     } catch (err) {
+      if (!active.current) return;
       toast.error(err?.status === 409 ? 'Trạng thái lớp học vừa thay đổi. Vui lòng tải lại lộ trình trước khi dừng.' : userFacingError(err, 'Chưa thể dừng khóa học. Vui lòng thử lại.'));
     } finally { setCancelling(false); cancellingRef.current = false; }
   };
 
   useEffect(() => {
-    if (id) {
-      setSessionFilter('all');
-      setVisibleCount(5);
-      setCopied(false);
-      loadEnrollment();
-    }
-    return () => { loadVersion.current += 1; };
+    active.current = true;
+    if (id) loadEnrollment();
+    return () => { active.current = false; loadVersion.current += 1; };
   }, [id, loadEnrollment]);
 
   const handleScheduleInline = async (e, session) => {
@@ -248,11 +253,13 @@ export default function EnrollmentDetail() {
         endAtDate.toDate().toISOString()
       );
 
+      if (!active.current) return;
       toast.success(`Đã xếp lịch buổi học #${session.sessionNumber} thành công.`);
       setSchedulingSessionId(null);
       setScheduleDatetime('');
       await loadEnrollment();
     } catch (err) {
+      if (!active.current) return;
       toast.error(userFacingError(err, 'Chưa xếp được lịch. Vui lòng kiểm tra ngày giờ và thử lại.'));
     } finally {
       setSubmittingSchedule(false);
@@ -269,9 +276,11 @@ export default function EnrollmentDetail() {
     try {
       setSubmittingReview(true);
       const res = await enrollmentService.createReview(id, rating, comment.trim());
+      if (!active.current) return;
       setReview(res);
       toast.success('Đã gửi đánh giá khóa học thành công! Cảm ơn bạn đã phản hồi.');
     } catch (err) {
+      if (!active.current) return;
       toast.error(userFacingError(err, 'Không thể gửi đánh giá. Vui lòng thử lại.'));
     } finally {
       setSubmittingReview(false);
@@ -314,7 +323,8 @@ export default function EnrollmentDetail() {
         </Link>
         <ErrorState
           error={error}
-          title="Không tìm thấy hợp đồng học tập"
+          title={error ? 'Chưa tải được hợp đồng học tập' : 'Không tìm thấy hợp đồng học tập'}
+          onRetry={loadEnrollment}
           backPath={backPath}
           backLabel={backLabel}
         />
@@ -356,11 +366,14 @@ export default function EnrollmentDetail() {
     try {
       const tutorUserId = enrollment.tutorUserId
         || (await tutorService.getTutorById(enrollment.tutorProfileId)).userId;
+      if (!active.current) return;
       if (!tutorUserId) throw new Error('Không thể mở cuộc trò chuyện với gia sư.');
       const conversation = await chatService.getOrCreateConversation(tutorUserId);
+      if (!active.current) return;
       if (!conversation?.id) throw new Error('Không thể mở cuộc trò chuyện với gia sư.');
       navigate(`/app/messages?conversationId=${conversation.id}`);
     } catch (err) {
+      if (!active.current) return;
       toast.error(userFacingError(err, 'Không thể mở tin nhắn. Vui lòng thử lại.'));
     } finally {
       setOpeningChat(false);
@@ -370,8 +383,10 @@ export default function EnrollmentDetail() {
   const copyContractId = async () => {
     try {
       await navigator.clipboard.writeText(String(enrollment.id));
+      if (!active.current) return;
       setCopied(true);
     } catch {
+      if (!active.current) return;
       toast.error('Không thể sao chép. Bạn có thể chọn và sao chép mã trong thông tin hợp đồng.');
     }
   };
