@@ -4,7 +4,6 @@ using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Conversations.MarkConversationAsRead;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using Xunit;
 

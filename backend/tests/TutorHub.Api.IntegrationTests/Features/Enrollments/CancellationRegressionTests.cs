@@ -11,7 +11,7 @@ using Microsoft.Extensions.Logging;
 using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Events;
+using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Common.Models;
 using TutorHub.Application.Features.Bookings.CreateBooking;
 using TutorHub.Application.Features.Bookings.DTOs;
@@ -20,6 +20,7 @@ using TutorHub.Application.Features.Enrollments.Common;
 using TutorHub.Application.Features.Enrollments.TutorCannotContinue;
 using TutorHub.Application.Features.Payments.PayBookingFromWallet;
 using TutorHub.Application.Features.Sessions.CancelSession;
+using TutorHub.Application.Features.Sessions.ScheduleSessionsBatch;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Infrastructure.Persistence;
@@ -278,6 +279,7 @@ public class CancellationRegressionTests : IntegrationTestBase
                 var studentActor = new TestCurrentUserService();
                 studentActor.Set(fx.StudentUser.Id, UserRole.Student);
                 var handler = new PayBookingFromWalletCommandHandler(
+                    new RecordingEmailSender().CreateService(sp.GetRequiredService<AppDbContext>()),
                     sp.GetRequiredService<AppDbContext>(),
                     sp.GetRequiredService<IClock>(),
                     studentActor,
@@ -494,7 +496,7 @@ public class CancellationRegressionTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task TutorCannotContinue_BatchCancelsPendingReminders_AndProcessingWorkerSkipsGhostReminder()
+    public async Task TutorCannotContinue_BatchCancelsPendingReminders()
     {
         var fx = await SetupActiveEnrollmentAsync();
         var sessions = await Db.Sessions
@@ -502,80 +504,30 @@ public class CancellationRegressionTests : IntegrationTestBase
             .OrderBy(s => s.SessionNumber)
             .ToListAsync();
 
+        SetCurrentUser(fx.TutorUser.Id, UserRole.Tutor);
         var now = DateTime.UtcNow;
-        var reminderEvents = new List<SessionReminderDueEvent>();
-        for (var i = 0; i < sessions.Count; i++)
+        var items = sessions.Select((s, i) =>
         {
             var start = now.AddDays(2 + i);
-            sessions[i].Schedule(start, start.AddHours(1), now);
+            return new SessionScheduleItem(s.Id, start, start.AddMinutes(fx.Enrollment.SessionDurationMinutes));
+        }).ToList();
+        await SendAsync(new ScheduleSessionsBatchCommand(items));
+        var reminders = Db.Reminders.AsNoTracking().Where(r => r.Session.EnrollmentId == fx.Enrollment.Id);
+        (await reminders.CountAsync(r => r.Status == ReminderStatus.Pending)).Should().Be(sessions.Count);
 
-            var evt = new SessionReminderDueEvent(
-                sessions[i].Id, fx.Enrollment.Id, fx.StudentUser.Id, fx.TutorUser.Id, start);
-            reminderEvents.Add(evt);
-
-            Db.OutboxMessages.Add(new OutboxMessage
-            {
-                Id = Guid.NewGuid(),
-                EventId = evt.EventId,
-                EventType = BusinessEventTypes.SessionReminderDue,
-                AggregateType = "Session",
-                AggregateId = sessions[i].Id,
-                Payload = JsonSerializer.Serialize(evt),
-                Status = OutboxMessageStatus.Pending,
-                OccurredAt = now,
-                NextAttemptAt = start.AddHours(-24),
-                CreatedAt = now
-            });
-        }
-
-        // Simulate a worker that already claimed a reminder into Processing right before cancel
-        var claimedReminderEvent = new SessionReminderDueEvent(
-            sessions[0].Id, fx.Enrollment.Id, fx.StudentUser.Id, fx.TutorUser.Id, sessions[0].StartAt!.Value);
-        Db.OutboxMessages.Add(new OutboxMessage
-        {
-            Id = Guid.NewGuid(),
-            EventId = claimedReminderEvent.EventId,
-            EventType = BusinessEventTypes.SessionReminderDue,
-            AggregateType = "Session",
-            AggregateId = sessions[0].Id,
-            Payload = JsonSerializer.Serialize(claimedReminderEvent),
-            Status = OutboxMessageStatus.Processing,
-            OccurredAt = now,
-            NextAttemptAt = now,
-            CreatedAt = now
-        });
-        await Db.SaveChangesAsync();
-        Db.ChangeTracker.Clear();
-
-        SetCurrentUser(fx.TutorUser.Id, UserRole.Tutor);
         await SendAsync(new TutorCannotContinueCommand(fx.Enrollment.Id, "Tutor relocating abroad"));
 
-        var sessionIds = sessions.Select(s => s.Id).ToList();
-        var pendingRemaining = await Db.OutboxMessages.AsNoTracking()
-            .CountAsync(m => sessionIds.Contains(m.AggregateId)
-                && m.EventType == BusinessEventTypes.SessionReminderDue
-                && m.Status == OutboxMessageStatus.Pending);
-        pendingRemaining.Should().Be(0);
-
-        var cancelledCount = await Db.OutboxMessages.AsNoTracking()
-            .CountAsync(m => sessionIds.Contains(m.AggregateId)
-                && m.EventType == BusinessEventTypes.SessionReminderDue
-                && m.Status == OutboxMessageStatus.Cancelled);
-        cancelledCount.Should().Be(3);
-
-        // Now dispatch the already-claimed Processing reminder event through MediatR IPublisher
-        using var dispatchScope = Factory.Services.CreateScope();
-        var publisher = dispatchScope.ServiceProvider.GetRequiredService<IPublisher>();
-        await publisher.Publish(claimedReminderEvent, CancellationToken.None);
+        (await reminders.ToListAsync()).Should().HaveCount(sessions.Count)
+            .And.OnlyContain(r => r.Status == ReminderStatus.Cancelled);
 
         var ghostNotifications = await Db.Notifications.AsNoTracking()
             .CountAsync(n => (n.UserId == fx.StudentUser.Id || n.UserId == fx.TutorUser.Id)
-                && n.Type == BusinessEventTypes.SessionReminderDue);
+                && n.Type == NotificationTypes.SessionReminderDue);
         ghostNotifications.Should().Be(0);
     }
 
     [Fact]
-    public async Task RollbackIntegrity_WhenEscrowInsufficient_LeavesBalancesLedgerAuditAndOutboxUnchanged()
+    public async Task RollbackIntegrity_WhenEscrowInsufficient_LeavesBalancesLedgerAuditAndNotificationsUnchanged()
     {
         var fx = await SetupActiveEnrollmentAsync();
 
@@ -588,7 +540,7 @@ public class CancellationRegressionTests : IntegrationTestBase
         var walletTxBefore = await Db.WalletTransactions.AsNoTracking().CountAsync();
         var txBefore = await Db.Transactions.AsNoTracking().CountAsync();
         var auditBefore = await Db.AuditLogs.AsNoTracking().CountAsync();
-        var outboxBefore = await Db.OutboxMessages.AsNoTracking().CountAsync();
+        var notificationsBefore = await Db.Notifications.AsNoTracking().CountAsync();
 
         using var client = CreateAuthenticatedClient(fx.StudentUser);
         var response = await client.PostAsJsonAsync(
@@ -605,7 +557,7 @@ public class CancellationRegressionTests : IntegrationTestBase
         (await Db.WalletTransactions.AsNoTracking().CountAsync()).Should().Be(walletTxBefore);
         (await Db.Transactions.AsNoTracking().CountAsync()).Should().Be(txBefore);
         (await Db.AuditLogs.AsNoTracking().CountAsync()).Should().Be(auditBefore);
-        (await Db.OutboxMessages.AsNoTracking().CountAsync()).Should().Be(outboxBefore);
+        (await Db.Notifications.AsNoTracking().CountAsync()).Should().Be(notificationsBefore);
     }
 
     [Fact]
@@ -640,7 +592,7 @@ public class CancellationRegressionTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task InstantWalletRefund_EmitsBothOutboxEvents_AndDeliversSingleCompletedNotificationAndEmail()
+    public async Task InstantWalletRefund_DeliversSingleCompletedNotificationAndEmail()
     {
         var fx = await SetupActiveEnrollmentAsync();
 
@@ -650,39 +602,16 @@ public class CancellationRegressionTests : IntegrationTestBase
         var refundTx = await Db.Transactions.AsNoTracking()
             .SingleAsync(t => t.BookingId == fx.Booking.Id && t.Type == TransactionType.StudentRefund);
 
-        var outboxEvents = await Db.OutboxMessages.AsNoTracking()
-            .Where(m => m.AggregateId == refundTx.Id)
-            .ToListAsync();
-        outboxEvents.Select(m => m.EventType).Should().BeEquivalentTo(new[]
-        {
-            BusinessEventTypes.RefundCreated,
-            BusinessEventTypes.RefundCompleted
-        });
-
-        // Dispatch both Outbox events through MediatR IPublisher (same path as OutboxDispatcherJob)
-        using var dispatchScope = Factory.Services.CreateScope();
-        var publisher = dispatchScope.ServiceProvider.GetRequiredService<IPublisher>();
-
-        var createdPayload = JsonSerializer.Deserialize<RefundCreatedEvent>(
-            outboxEvents.Single(m => m.EventType == BusinessEventTypes.RefundCreated).Payload,
-            JsonOptions)!;
-        var completedPayload = JsonSerializer.Deserialize<RefundCompletedEvent>(
-            outboxEvents.Single(m => m.EventType == BusinessEventTypes.RefundCompleted).Payload,
-            JsonOptions)!;
-
-        await publisher.Publish(createdPayload, CancellationToken.None);
-        await publisher.Publish(completedPayload, CancellationToken.None);
+        refundTx.SettlementRequired.Should().BeFalse();
 
         var studentNotifications = await Db.Notifications.AsNoTracking()
             .Where(n => n.UserId == fx.StudentUser.Id &&
-                (n.Type == BusinessEventTypes.RefundCreated || n.Type == BusinessEventTypes.RefundCompleted))
+                (n.Type == NotificationTypes.RefundCreated || n.Type == NotificationTypes.RefundCompleted))
             .ToListAsync();
         studentNotifications.Should().ContainSingle()
-            .Which.Type.Should().Be(BusinessEventTypes.RefundCompleted);
+            .Which.Type.Should().Be(NotificationTypes.RefundCompleted);
 
-        var studentEmails = await Db.EmailDeliveries.AsNoTracking()
-            .Where(e => e.ToEmail == fx.StudentUser.Email)
-            .ToListAsync();
-        studentEmails.Should().ContainSingle();
+        var id = studentNotifications.Single().Id;
+        Emails.Sent.Should().ContainSingle(e => e.ToEmail == fx.StudentUser.Email && e.CorrelationId == $"email:{id}");
     }
 }

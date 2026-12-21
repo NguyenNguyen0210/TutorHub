@@ -5,7 +5,6 @@ using Microsoft.Extensions.Options;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Sessions.ScheduleSessionsBatch;
 using TutorHub.Application.Features.Sessions.Scheduling;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Domain.UnitTests.Common.Builders;
@@ -35,7 +34,7 @@ public class ScheduleSessionsBatchHandlerTests : IDisposable
     public void Dispose() => _context.Dispose();
 
     private ScheduleSessionsBatchHandler CreateHandler() =>
-        new(_context, _currentUserService, _clock, new SessionSchedulePolicy(_schedulingOptions, _clock), NoOpTransactionLock.Instance);
+        new(new RecordingEmailSender().CreateService(_context), _context, _currentUserService, _clock, new SessionSchedulePolicy(_schedulingOptions, _clock), NoOpTransactionLock.Instance);
 
     private async Task<(Session s1, Session s2, Enrollment enrollment, User studentUser, User tutorUser)> SeedAggregateAsync()
     {
@@ -147,6 +146,10 @@ public class ScheduleSessionsBatchHandlerTests : IDisposable
 
         result.Should().HaveCount(2);
         result.Should().OnlyContain(d => d.Status == SessionStatus.Scheduled);
+        var reminders = await _context.Reminders.AsNoTracking().ToListAsync();
+        reminders.Should().HaveCount(2).And.OnlyContain(r => r.Status == ReminderStatus.Pending);
+        reminders.Should().ContainSingle(r => r.SessionId == s1.Id && r.DueAt == start1.AddHours(-24));
+        reminders.Should().ContainSingle(r => r.SessionId == s2.Id && r.DueAt == start2.AddHours(-24));
         (await _context.Sessions.FindAsync(s1.Id))!.Status.Should().Be(SessionStatus.Scheduled);
         (await _context.Sessions.FindAsync(s2.Id))!.Status.Should().Be(SessionStatus.Scheduled);
     }

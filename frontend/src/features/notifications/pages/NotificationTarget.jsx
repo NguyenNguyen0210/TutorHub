@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import notificationService from '@/features/notifications/api/notification.service';
+import { applyNotificationRead } from '@/features/notifications/utils/applyNotificationRead';
 import { presentNotification } from '@/features/notifications/utils/notificationPresentation';
 import { formatDateTime } from '@/shared/utils/formatters';
 import { useAuthStore } from '@/features/auth/store/authStore';
@@ -11,6 +13,8 @@ import Icon from '@/shared/components/ui/Icon';
 export default function NotificationTarget() {
   const { id } = useParams();
   const { user, role } = useAuthStore();
+  const userId = user?.id || user?.userId;
+  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [state, setState] = useState({ loading: true });
   const [retry, setRetry] = useState(0);
@@ -21,7 +25,11 @@ export default function NotificationTarget() {
       try {
         const item = await notificationService.getById(id);
         if (cancelled) return;
-        if (!item.isRead && !await notificationService.markAsRead(id)) throw new Error('Chưa thể cập nhật thông báo. Vui lòng thử lại.');
+        if (!item.isRead) {
+          const success = await notificationService.markAsRead(id);
+          if (!success) throw new Error('Chưa thể cập nhật thông báo. Vui lòng thử lại.');
+          await applyNotificationRead(queryClient, userId, item.id ?? id);
+        }
         if (cancelled) return;
         const content = presentNotification(item, user?.role || role);
         // An old wallet-only link has no record identity: keep the exact notice visible
@@ -35,7 +43,7 @@ export default function NotificationTarget() {
       } catch (error) { if (!cancelled) setState({ loading: false, error }); }
     })();
     return () => { cancelled = true; };
-  }, [id, user?.role, role, navigate, retry]);
+  }, [id, userId, user?.role, role, navigate, retry, queryClient]);
   if (state.loading) return <div role="status" aria-label="Đang mở thông báo" className="mx-auto max-w-3xl space-y-4"><div className="h-8 w-1/2 rounded bg-neutral-100 motion-safe:animate-pulse" /><div className="h-44 rounded-2xl bg-neutral-100 motion-safe:animate-pulse" /></div>;
   if (state.error) {
     const unavailable = [403, 404].includes(state.error.status);

@@ -2,19 +2,8 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Moq;
 using TutorHub.Application.Common.Exceptions;
-using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
 using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.Reviews.ReportReview;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using Xunit;
@@ -30,16 +19,16 @@ public class ReportReviewCommandHandlerTests
     private readonly List<Review> _reviews = new();
     private readonly List<User> _users = new();
     private readonly List<Report> _reports = new();
-    private readonly List<OutboxMessage> _outboxMessages = new();
+    private readonly List<Notification> _notifications = new();
 
     public ReportReviewCommandHandlerTests()
     {
         _contextMock.Setup(c => c.Reviews).Returns(MockDbSetHelper.CreateMockDbSet(_reviews).Object);
         _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(_users).Object);
         _contextMock.Setup(c => c.Reports).Returns(MockDbSetHelper.CreateMockDbSet(_reports).Object);
-        _contextMock.Setup(c => c.OutboxMessages).Returns(MockDbSetHelper.CreateMockDbSet(_outboxMessages).Object);
+        _contextMock.Setup(c => c.Notifications).Returns(MockDbSetHelper.CreateMockDbSet(_notifications).Object);
 
-        _handler = new ReportReviewCommandHandler(_contextMock.Object, _currentUser);
+        _handler = new ReportReviewCommandHandler(new RecordingEmailSender().CreateService(_contextMock.Object), _contextMock.Object, _currentUser);
     }
 
     [Fact]
@@ -146,7 +135,7 @@ public class ReportReviewCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_WhenValidReport_ShouldCreateReportAndOutboxEvent()
+    public async Task Handle_WhenValidReport_ShouldCreateReportAndNotification()
     {
         // Arrange
         var studentUserId = Guid.NewGuid();

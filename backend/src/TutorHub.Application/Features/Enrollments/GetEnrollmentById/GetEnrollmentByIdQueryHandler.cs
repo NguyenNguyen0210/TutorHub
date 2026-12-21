@@ -1,9 +1,6 @@
 using TutorHub.Application.Features.Enrollments.Common;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Common.Exceptions;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Features.Bookings.DTOs;
 using TutorHub.Application.Features.Enrollments.DTOs;
 using TutorHub.Domain.Enums;

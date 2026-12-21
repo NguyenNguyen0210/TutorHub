@@ -74,6 +74,7 @@ export function normalizeServiceSummary(raw = {}) {
 export function normalizeTutorProfile(raw = {}) {
   return {
     ...normalizeTutorSummary(raw),
+    experiences: Array.isArray(raw.experiences) ? raw.experiences : [],
     credentials: Array.isArray(raw.credentials) ? raw.credentials : [],
     ratingDistribution: raw.ratingDistribution || [0, 0, 0, 0, 0],
     latitude: toNullableNumber(raw.latitude),

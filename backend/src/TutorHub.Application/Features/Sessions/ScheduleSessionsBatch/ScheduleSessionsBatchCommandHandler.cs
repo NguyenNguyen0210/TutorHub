@@ -1,12 +1,10 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Concurrency;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Events;
-using TutorHub.Application.Common.Exceptions;
+using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Features.Bookings.DTOs;
+using TutorHub.Application.Features.Notifications;
+using TutorHub.Application.Features.Reminders;
 using TutorHub.Application.Features.Sessions.Scheduling;
 using TutorHub.Domain.Enums;
 
@@ -14,6 +12,7 @@ namespace TutorHub.Application.Features.Sessions.ScheduleSessionsBatch;
 
 public class ScheduleSessionsBatchHandler : IRequestHandler<ScheduleSessionsBatchCommand, IReadOnlyList<SessionDto>>
 {
+    private readonly NotificationService _notifications;
     private readonly ITransactionLock _transactionLock;
     private readonly IAppDbContext _context;
     private readonly ICurrentUserService _currentUserService;
@@ -21,6 +20,7 @@ public class ScheduleSessionsBatchHandler : IRequestHandler<ScheduleSessionsBatc
     private readonly IClock _clock;
 
     public ScheduleSessionsBatchHandler(
+        NotificationService notifications,
         IAppDbContext context,
         ICurrentUserService currentUserService,
         IClock clock,
@@ -28,6 +28,7 @@ public class ScheduleSessionsBatchHandler : IRequestHandler<ScheduleSessionsBatc
         ITransactionLock transactionLock)
     {
         _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
+        _notifications = notifications;
         _context = context;
         _currentUserService = currentUserService;
         _policy = policy;
@@ -170,30 +171,24 @@ public class ScheduleSessionsBatchHandler : IRequestHandler<ScheduleSessionsBatc
 
             // Pass 2: apply everything, then persist once — no partial save.
             var now = _clock.UtcNow;
+            var messages = new List<NotificationMessage>();
             foreach (var item in request.Items)
             {
                 var session = byId[item.SessionId];
                 session.Schedule(item.StartAt, item.EndAt, now);
-                _context.AddOutboxMessage(new SessionScheduledEvent(
+                ReminderSchedulingService.ScheduleClass(_context, session.Id, item.StartAt, now);
+                messages.AddRange(await _notifications.CreateAsync(new SessionScheduledNotice(
                     session.Id,
                     session.EnrollmentId,
                     session.Enrollment.StudentProfile.UserId,
                     session.Enrollment.TutorProfile.UserId,
                     item.StartAt,
-                    item.EndAt));
-                if (item.StartAt > now.AddHours(24))
-                {
-                    _context.AddOutboxMessage(new SessionReminderDueEvent(
-                        session.Id,
-                        session.EnrollmentId,
-                        session.Enrollment.StudentProfile.UserId,
-                        session.Enrollment.TutorProfile.UserId,
-                        item.StartAt), scheduledAt: item.StartAt.AddHours(-24));
-                }
+                    item.EndAt), cancellationToken));
             }
 
             await _context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
+            await _notifications.SendAsync(messages, cancellationToken);
         }
         catch
         {

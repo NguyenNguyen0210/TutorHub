@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '../../auth/store/authStore';
 import { createNotificationHubConnection } from '../api/notification.service';
+import { chatKeys, notificationKeys } from '../../../shared/utils/workspaceActivity';
+import { shouldClearQueryCacheOnUserChange } from '../utils/notificationSession.js';
 import { startHubConnection } from '../../../shared/api/signalrConnection';
 
 let notificationHubConnected = false;
@@ -22,8 +24,6 @@ export function subscribeNotificationHubStatus(listener) {
 export function getNotificationHubConnected() {
   return notificationHubConnected;
 }
-
-import { shouldClearQueryCacheOnUserChange } from '../utils/notificationSession.js';
 
 export { shouldClearQueryCacheOnUserChange };
 
@@ -51,11 +51,11 @@ export default function NotificationListener() {
     const connection = createNotificationHubConnection();
 
     const invalidateNotifications = () => {
-      queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      queryClient.invalidateQueries({ queryKey: notificationKeys.all(userId) });
     };
     const invalidateInbox = () => {
-      queryClient.invalidateQueries({ queryKey: ['chat', 'unread-count'] });
-      queryClient.invalidateQueries({ queryKey: ['chat', 'conversations'] });
+      queryClient.invalidateQueries({ queryKey: chatKeys.unreadCount(userId) });
+      queryClient.invalidateQueries({ queryKey: chatKeys.conversations(userId) });
     };
 
     connection.on('ReceiveNotification', invalidateNotifications);

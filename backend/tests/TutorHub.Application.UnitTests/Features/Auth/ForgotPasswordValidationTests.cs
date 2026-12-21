@@ -6,7 +6,6 @@ using TutorHub.Application.Abstractions.Email;
 using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Auth.ForgotPassword;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 

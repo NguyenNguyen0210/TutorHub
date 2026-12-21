@@ -1,6 +1,5 @@
 using FluentValidation;
 using MediatR;
-using TutorHub.Application.Common.Exceptions;
 namespace TutorHub.Application.Common.Behaviors;
 
 public class ValidationBehavior<TRequest, TResponse> : IPipelineBehavior<TRequest, TResponse>

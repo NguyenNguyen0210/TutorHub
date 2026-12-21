@@ -1,4 +1,3 @@
-using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Domain.Enums;
 
 namespace TutorHub.Application.Features.Enrollments.Common;

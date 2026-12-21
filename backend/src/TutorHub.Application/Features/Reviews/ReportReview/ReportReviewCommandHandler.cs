@@ -1,18 +1,7 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Common.Events;
-using TutorHub.Application.Common.Exceptions;
-using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
+using TutorHub.Application.Common.Notifications;
+using TutorHub.Application.Features.Notifications;
 using TutorHub.Application.Features.Reports.DTOs;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
@@ -21,11 +10,15 @@ namespace TutorHub.Application.Features.Reviews.ReportReview;
 
 public class ReportReviewCommandHandler : IRequestHandler<ReportReviewCommand, ReportSummaryDto>
 {
+    private readonly NotificationService _notifications;
     private readonly IAppDbContext _context;
     private readonly ICurrentUserService _currentUserService;
 
-    public ReportReviewCommandHandler(IAppDbContext context, ICurrentUserService currentUserService)
+    public ReportReviewCommandHandler(
+        NotificationService notifications,
+        IAppDbContext context, ICurrentUserService currentUserService)
     {
+        _notifications = notifications;
         _context = context;
         _currentUserService = currentUserService;
     }
@@ -93,18 +86,20 @@ public class ReportReviewCommandHandler : IRequestHandler<ReportReviewCommand, R
 
         _context.Reports.Add(report);
 
+        IReadOnlyList<NotificationMessage> messages = [];
         if (reportedUserId.HasValue)
         {
-            _context.AddOutboxMessage(new TutorHub.Application.Common.Events.ReportCreatedEvent(
+            messages = await _notifications.CreateAsync(new TutorHub.Application.Common.Notifications.ReportCreatedNotice(
                 report.Id,
                 reporter.Id,
                 reportedUserId.Value,
-                report.Description));
+                report.Description), cancellationToken);
         }
 
         try
         {
             await _context.SaveChangesAsync(cancellationToken);
+            await _notifications.SendAsync(messages, cancellationToken);
         }
         catch (DbUpdateException ex) when (ex.IsUniqueViolation(DbUpdateExceptionExtensions.ReportsBookingReporterIndex))
         {

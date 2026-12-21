@@ -1,50 +1,36 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Common.Events;
-using TutorHub.Application.Common.Exceptions;
-using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
+using TutorHub.Application.Common.Notifications;
+using TutorHub.Application.Features.Notifications;
 using TutorHub.Application.Features.Reviews.DTOs;
+using TutorHub.Application.Options;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
-using TutorHub.Application.Options;
 
 namespace TutorHub.Application.Features.Reviews.CreateEnrollmentReview;
 
 public class CreateEnrollmentReviewCommandHandler : IRequestHandler<CreateEnrollmentReviewCommand, ReviewDto>
 {
+    private readonly NotificationService _notifications;
     private const int DefaultReviewWindowDays = 30;
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly ICurrentUserService _currentUserService;
     private readonly IOptions<ReviewOptions>? _reviewOptions;
-    private readonly IServiceDetailCacheService _serviceCache;
-    private readonly ITutorProfileCacheService _tutorCache;
 
     public CreateEnrollmentReviewCommandHandler(
+        NotificationService notifications,
         IAppDbContext context,
         IClock clock,
         ICurrentUserService currentUserService,
-        IOptions<ReviewOptions>? reviewOptions = null,
-        IServiceDetailCacheService? serviceCache = null,
-        ITutorProfileCacheService? tutorCache = null)
+        IOptions<ReviewOptions>? reviewOptions = null)
     {
+        _notifications = notifications;
         _context = context;
         _clock = clock;
         _currentUserService = currentUserService;
         _reviewOptions = reviewOptions;
-        _serviceCache = serviceCache ?? NoOpServiceDetailCacheService.Instance;
-        _tutorCache = tutorCache ?? NoOpTutorProfileCacheService.Instance;
     }
 
     public async Task<ReviewDto> Handle(CreateEnrollmentReviewCommand request, CancellationToken cancellationToken)
@@ -109,20 +95,18 @@ public class CreateEnrollmentReviewCommandHandler : IRequestHandler<CreateEnroll
         review.Enrollment = enrollment;
         _context.Reviews.Add(review);
 
-        // Enqueue ReviewCreated Outbox Message
-        _context.AddOutboxMessage(new ReviewCreatedEvent(
+        var messages = await _notifications.CreateAsync(new ReviewCreatedNotice(
             review.Id,
             enrollment.Id,
             enrollment.TutorProfileId,
             enrollment.TutorProfile.UserId,
             enrollment.StudentProfile.UserId,
-            review.Rating));
+            review.Rating), cancellationToken);
 
         try
         {
             await _context.SaveChangesAsync(cancellationToken);
-            await _serviceCache.InvalidateServiceDetailAsync(enrollment.ServiceId, cancellationToken);
-            await _tutorCache.InvalidateTutorProfileAsync(enrollment.TutorProfileId, cancellationToken);
+            await _notifications.SendAsync(messages, cancellationToken);
         }
         catch (DbUpdateException ex) when (ex.IsUniqueViolation(DbUpdateExceptionExtensions.ReviewsEnrollmentIdIndex))
         {

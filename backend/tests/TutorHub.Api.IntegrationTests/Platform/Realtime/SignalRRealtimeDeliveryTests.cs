@@ -4,6 +4,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection;
+using TutorHub.Api.Realtime;
 using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Realtime;
 using TutorHub.Application.Features.Conversations.DTOs;
@@ -17,13 +18,22 @@ public class SignalRRealtimeDeliveryTests : IntegrationTestBase
     public SignalRRealtimeDeliveryTests(IntegrationWebApplicationFactory factory) : base(factory) { }
 
     [Fact]
+    public void Hubs_UseLocalConnections()
+    {
+        Scope.ServiceProvider.GetRequiredService<HubLifetimeManager<ChatHub>>()
+            .Should().BeOfType<DefaultHubLifetimeManager<ChatHub>>();
+        Scope.ServiceProvider.GetRequiredService<HubLifetimeManager<NotificationHub>>()
+            .Should().BeOfType<DefaultHubLifetimeManager<NotificationHub>>();
+    }
+
+    [Fact]
     public async Task NotificationHub_DeliversToAllTabsOfTargetUser_AndNeverToOtherUsers()
     {
         var (userA, tutorA, _) = await SeedHelper.SeedTutorWithWalletAsync(Db);
         var (userB, tutorB, _) = await SeedHelper.SeedTutorWithWalletAsync(Db);
 
         var jwt = Scope.ServiceProvider.GetRequiredService<IJwtService>();
-        var notificationService = Scope.ServiceProvider.GetRequiredService<INotificationService>();
+        var notificationService = Scope.ServiceProvider.GetRequiredService<IRealtimeNotifier>();
 
         var tokenA = jwt.GenerateAccessToken(userA, tutorA.Id);
         var tokenB = jwt.GenerateAccessToken(userB, tutorB.Id);
@@ -79,7 +89,7 @@ public class SignalRRealtimeDeliveryTests : IntegrationTestBase
     {
         var (user, tutor, _) = await SeedHelper.SeedTutorWithWalletAsync(Db);
         var jwt = Scope.ServiceProvider.GetRequiredService<IJwtService>();
-        var notificationService = Scope.ServiceProvider.GetRequiredService<INotificationService>();
+        var notificationService = Scope.ServiceProvider.GetRequiredService<IRealtimeNotifier>();
         var token = jwt.GenerateAccessToken(user, tutor.Id);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -193,7 +203,7 @@ public class SignalRRealtimeDeliveryTests : IntegrationTestBase
         reconnectedMsg.RootElement.GetProperty("arguments")[0].GetProperty("id").GetGuid().Should().Be(secondMessage.Id);
     }
 
-    private sealed class TestSignalRClient : IAsyncDisposable
+    internal sealed class TestSignalRClient : IAsyncDisposable
     {
         private const char RecordSeparator = '\u001e';
         private readonly WebSocket _socket;

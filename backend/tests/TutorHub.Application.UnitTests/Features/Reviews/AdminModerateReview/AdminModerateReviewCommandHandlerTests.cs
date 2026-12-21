@@ -2,18 +2,8 @@ using FluentAssertions;
 using Moq;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
 using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.Reviews.AdminModerateReview;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Domain.UnitTests.Common.Builders;
@@ -105,7 +95,7 @@ public class AdminModerateReviewCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_WhenValidAdmin_ShouldMarkRemovedWriteAuditAndInvalidateCaches()
+    public async Task Handle_WhenValidAdmin_ShouldMarkRemovedWriteAudit()
     {
         // Arrange
         var studentUser = new UserBuilder().WithRole(UserRole.Student).WithFullName("Bob Green").Build();
@@ -150,14 +140,10 @@ public class AdminModerateReviewCommandHandlerTests
         review2.Enrollment = enrollment2;
         _reviews.Add(review2);
 
-        var serviceCacheMock = new Mock<IServiceDetailCacheService>();
-        var tutorCacheMock = new Mock<ITutorProfileCacheService>();
         var handler = new AdminModerateReviewCommandHandler(
             _contextMock.Object,
             _currentUser,
-            _auditLogServiceMock.Object,
-            serviceCacheMock.Object,
-            tutorCacheMock.Object);
+            _auditLogServiceMock.Object);
 
         var adminId = Guid.NewGuid();
         _currentUser.Set(adminId, UserRole.Admin);
@@ -187,12 +173,10 @@ public class AdminModerateReviewCommandHandlerTests
             It.IsAny<CancellationToken>()), Times.Once);
 
         _contextMock.Verify(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
-        serviceCacheMock.Verify(c => c.InvalidateServiceDetailAsync(enrollment2.ServiceId, It.IsAny<CancellationToken>()), Times.Once);
-        tutorCacheMock.Verify(c => c.InvalidateTutorProfileAsync(tutorProfile.Id, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task Handle_WhenConcurrentRemovalTriggersDbUpdateConcurrencyException_ShouldThrowConflictAndSkipCacheInvalidation()
+    public async Task Handle_WhenConcurrentRemovalTriggersDbUpdateConcurrencyException_ShouldThrowConflict()
     {
         var studentUser = new UserBuilder().WithRole(UserRole.Student).Build();
         var studentProfile = new StudentProfile { Id = Guid.NewGuid(), UserId = studentUser.Id, User = studentUser };
@@ -207,16 +191,12 @@ public class AdminModerateReviewCommandHandlerTests
         _contextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()))
             .ThrowsAsync(new Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException());
 
-        var serviceCacheMock = new Mock<IServiceDetailCacheService>();
-        var tutorCacheMock = new Mock<ITutorProfileCacheService>();
-        var handler = new AdminModerateReviewCommandHandler(_contextMock.Object, _currentUser, _auditLogServiceMock.Object, serviceCacheMock.Object, tutorCacheMock.Object);
+        var handler = new AdminModerateReviewCommandHandler(_contextMock.Object, _currentUser, _auditLogServiceMock.Object);
 
         _currentUser.Set(Guid.NewGuid(), UserRole.Admin);
 
         var act = () => handler.Handle(new AdminModerateReviewCommand(review.Id, "Concurrent moderation"), CancellationToken.None);
 
         await act.Should().ThrowAsync<ConflictException>();
-        serviceCacheMock.Verify(c => c.InvalidateServiceDetailAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
-        tutorCacheMock.Verify(c => c.InvalidateTutorProfileAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 }

@@ -45,7 +45,7 @@ public class WithdrawalFlowTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task CreateWithdrawal_DeductsWithdrawable_AndEnqueuesSingleOutboxEvent()
+    public async Task CreateWithdrawal_DeductsWithdrawable_AndCreatesSingleNotification()
     {
         var (tutorUser, _, _) = await SeedHelper.SeedTutorWithWalletAsync(Db);
 
@@ -69,10 +69,8 @@ public class WithdrawalFlowTests : IntegrationTestBase
         ledger.Should().ContainSingle()
             .Which.Type.Should().Be(WalletTransactionType.WithdrawalDebit);
 
-        var outboxCount = await Db.OutboxMessages
-            .AsNoTracking()
-            .CountAsync(m => m.AggregateId == result.Id);
-        outboxCount.Should().Be(1);
+        (await Db.Notifications.CountAsync(n => n.UserId == tutorUser.Id && n.Type == "WithdrawalRequested"
+            && n.DeepLink == $"/tutor/wallet?tab=withdrawals&recordId={result.Id}")).Should().Be(1);
     }
 
     [Fact]
@@ -286,7 +284,7 @@ public class WithdrawalFlowTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task RollbackIntegrity_WhenAuditFailsMidTransaction_LeavesBalanceStatusLedgerAndOutboxUnchanged()
+    public async Task RollbackIntegrity_WhenAuditFailsMidTransaction_LeavesBalanceStatusLedgerAndNotificationsUnchanged()
     {
         var (tutorUser, _, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
         SetCurrentUser(tutorUser.Id, UserRole.Tutor);
@@ -313,6 +311,7 @@ public class WithdrawalFlowTests : IntegrationTestBase
         actor.Set(admin.Id, UserRole.Admin);
 
         var handler = new CompleteWithdrawalCommandHandler(
+            new RecordingEmailSender().CreateService(sp.GetRequiredService<IAppDbContext>()),
             sp.GetRequiredService<IAppDbContext>(),
             failingAudit.Object,
             actor,
@@ -331,7 +330,7 @@ public class WithdrawalFlowTests : IntegrationTestBase
 
         (await Db.WalletTransactions.AsNoTracking().CountAsync(t =>
             t.WithdrawalId == created.Id && t.Type == WalletTransactionType.WithdrawalSuccessSettlement)).Should().Be(0);
-        (await Db.OutboxMessages.AsNoTracking().CountAsync(m =>
-            m.AggregateId == created.Id && m.EventType == "WithdrawalCompleted")).Should().Be(0);
+        (await Db.Notifications.CountAsync(n => n.Type == "WithdrawalCompleted" &&
+            n.DeepLink == $"/tutor/wallet?tab=withdrawals&recordId={created.Id}")).Should().Be(0);
     }
 }

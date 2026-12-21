@@ -1,60 +1,45 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Common.Events;
-using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
-using TutorHub.Application.Features.Reports.DTOs;
+using TutorHub.Application.Abstractions.Concurrency;
+using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Features.Bookings.DTOs;
+using TutorHub.Application.Features.Notifications;
+using TutorHub.Application.Features.Reports.DTOs;
 using TutorHub.Application.Features.Tutors.Common;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
-using TutorHub.Application.Abstractions.Concurrency;
 
 namespace TutorHub.Application.Features.Reports.ResolveReport;
 
 public class ResolveReportCommandHandler : IRequestHandler<ResolveReportCommand, AdminReportDetailDto>
 {
+    private readonly NotificationService _notifications;
     private readonly ITransactionLock _transactionLock;
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly IAuditLogService _auditLogService;
     private readonly ICurrentUserService _currentUserService;
-    private readonly IServiceDetailCacheService _serviceCache;
-    private readonly ITutorProfileCacheService _tutorCache;
 
     public ResolveReportCommandHandler(
+        NotificationService notifications,
         IAppDbContext context,
         IClock clock,
         IAuditLogService auditLogService,
         ICurrentUserService currentUserService,
-        ITransactionLock transactionLock,
-        IServiceDetailCacheService? serviceCache = null,
-        ITutorProfileCacheService? tutorCache = null)
+        ITransactionLock transactionLock)
     {
         _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
+        _notifications = notifications;
         _context = context;
         _clock = clock;
         _auditLogService = auditLogService;
         _currentUserService = currentUserService;
-        _serviceCache = serviceCache ?? NoOpServiceDetailCacheService.Instance;
-        _tutorCache = tutorCache ?? NoOpTutorProfileCacheService.Instance;
     }
 
     public async Task<AdminReportDetailDto> Handle(ResolveReportCommand request, CancellationToken cancellationToken)
     {
         var userId = _currentUserService.UserIdOrThrow();
-        Guid? cacheServiceId = null;
-        Guid? cacheTutorProfileId = null;
 
         await using var transaction = await _transactionLock.BeginTransactionAsync(_context, cancellationToken);
         await _transactionLock.LockRowAsync(_context,
@@ -193,8 +178,6 @@ public class ResolveReportCommandHandler : IRequestHandler<ResolveReportCommand,
 
                 if (review.Enrollment != null)
                 {
-                    cacheTutorProfileId = review.Enrollment.TutorProfileId;
-                    cacheServiceId = review.Enrollment.ServiceId;
                 }
             }
         }
@@ -211,8 +194,6 @@ public class ResolveReportCommandHandler : IRequestHandler<ResolveReportCommand,
             {
                 var previousServiceStatus = service.Status.ToString();
                 service.SuspendByAdmin();
-                cacheServiceId = service.Id;
-                cacheTutorProfileId = service.TutorProfileId;
 
                 await _auditLogService.LogAsync(
                     action: "SERVICE_FORCE_UNPUBLISHED",
@@ -242,12 +223,12 @@ public class ResolveReportCommandHandler : IRequestHandler<ResolveReportCommand,
         report.ResolvedByAdmin = admin;
 
         // Every decision is delivered to the reporter; warnings also notify the target.
-        _context.AddOutboxMessage(new ReportResolvedEvent(
+        var messages = await _notifications.CreateAsync(new ReportResolvedNotice(
                 report.Id,
                 report.ReportedUserId ?? Guid.Empty,
                 report.ReporterUserId,
                 request.Decision.ToString(),
-                request.Resolution));
+                request.Resolution), cancellationToken);
 
         // 5. Central Append-Only Audit Logging
         await _auditLogService.LogAsync(
@@ -263,6 +244,7 @@ public class ResolveReportCommandHandler : IRequestHandler<ResolveReportCommand,
             await _context.SaveChangesAsync(cancellationToken);
             if (transaction != null)
                 await transaction.CommitAsync(cancellationToken);
+            await _notifications.SendAsync(messages, cancellationToken);
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -270,25 +252,6 @@ public class ResolveReportCommandHandler : IRequestHandler<ResolveReportCommand,
                 await transaction.RollbackAsync(cancellationToken);
             throw new ConflictException("The reported review was already removed concurrently. Please retry.");
         }
-
-        if ((request.Decision == ReportDecision.SuspendUser || request.Decision == ReportDecision.BanUser) &&
-            report.ReportedUserId.HasValue)
-        {
-            var reportedTutorProfileId = await _context.TutorProfiles.AsNoTracking()
-                .Where(t => t.UserId == report.ReportedUserId.Value)
-                .Select(t => (Guid?)t.Id)
-                .FirstOrDefaultAsync(cancellationToken);
-            if (reportedTutorProfileId.HasValue)
-            {
-                await TutorCacheInvalidation.InvalidateTutorAndServicesAsync(
-                    _context, _tutorCache, _serviceCache, reportedTutorProfileId.Value, cancellationToken);
-            }
-        }
-
-        if (cacheServiceId.HasValue)
-            await _serviceCache.InvalidateServiceDetailAsync(cacheServiceId.Value, cancellationToken);
-        if (cacheTutorProfileId.HasValue)
-            await _tutorCache.InvalidateTutorProfileAsync(cacheTutorProfileId.Value, cancellationToken);
 
         var booking = report.Booking;
         var studentUser = booking?.StudentProfile?.User;

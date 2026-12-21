@@ -2,7 +2,6 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Moq;
 using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Features.Wishlist.DTOs;
 using TutorHub.Application.Features.Wishlist.GetWishlistIds;
 using TutorHub.Application.Features.Wishlist.GetWishlistItems;

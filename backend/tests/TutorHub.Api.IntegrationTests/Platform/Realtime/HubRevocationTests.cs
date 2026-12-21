@@ -34,6 +34,6 @@ public class HubRevocationTests : IntegrationTestBase
                 || Encoding.UTF8.GetString(buffer, 0, message.Count).Contains("\"type\":7", StringComparison.Ordinal);
         }
         Assert.True(closed);
-        Assert.False(await Db.Users.AsNoTracking().AnyAsync(u => u.Id == user.Id && u.TokenVersion == 0));
+        Assert.False(await Db.Users.AsNoTracking().AnyAsync(u => u.Id == user.Id && u.Status == TutorHub.Domain.Enums.AccountStatus.Active));
     }
 }

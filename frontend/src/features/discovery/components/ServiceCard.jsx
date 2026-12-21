@@ -1,3 +1,4 @@
+import HighlightText from './HighlightText';
 import React from 'react';
 import PropTypes from 'prop-types';
 import { Link, useLocation } from 'react-router-dom';
@@ -10,7 +11,7 @@ import { formatRating } from '@/features/discovery/utils/marketplaceHelpers';
 import WishlistButton from './WishlistButton';
 import StretchedCardLink from '@/shared/components/ui/StretchedCardLink';
 
-export default function ServiceCard({ service }) {
+export default function ServiceCard({ keyword = '', service }) {
   const location = useLocation();
   const serviceId = service.id || service.serviceId;
   const totalSessions = Number(service.totalSessions) > 0 ? Number(service.totalSessions) : null;
@@ -27,7 +28,7 @@ export default function ServiceCard({ service }) {
     <>
       <Avatar key={service.tutorAvatarUrl || service.tutorName} src={service.tutorAvatarUrl} name={service.tutorName} size="md" />
       <div className="min-w-0 flex-1">
-        <p className="truncate text-body-reg font-semibold text-fg">{service.tutorName || 'Gia sư'}</p>
+        <p className="truncate text-body-reg font-semibold text-fg"><HighlightText text={service.tutorName || 'Gia sư'} keyword={keyword} /></p>
         {hasRating && <p className="mt-1 inline-flex flex-wrap items-center gap-x-1.5 gap-y-1 text-caption"><span className="inline-flex items-center gap-1 font-semibold text-[rgb(var(--course-rating-strong))]"><Icon name="star" size="xs" filled />{formatRating(rating)}</span><span className="text-fg-secondary">({reviewsCount} đánh giá)</span></p>}
         {service.totalStudents > 0 && <p className="mt-1 text-caption text-fg-secondary">{service.totalStudents} học viên</p>}
       </div>
@@ -39,14 +40,14 @@ export default function ServiceCard({ service }) {
       <StretchedCardLink to={`/services/${serviceId}`} label={`Xem gói học ${service.title}`} />
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 flex-wrap gap-2">
-          {subjectLabel && <span className="max-w-full break-words rounded-lg border border-brand-primary-100 bg-brand-primary-50 px-2.5 py-1 text-caption font-medium text-brand-primary-700">{subjectLabel}</span>}
+          {subjectLabel && <span className="max-w-full break-words rounded-lg border border-brand-primary-100 bg-brand-primary-50 px-2.5 py-1 text-caption font-medium text-brand-primary-700"><HighlightText text={subjectLabel} keyword={keyword} /></span>}
           {hasTrial && <ServiceTrialBadge />}
         </div>
         <WishlistButton itemType="Service" itemId={serviceId} />
       </div>
 
       <h3 className="mt-4 text-[17px] font-semibold leading-snug text-fg">
-        <span className="line-clamp-2">{service.title}</span>
+        <span className="line-clamp-2"><HighlightText text={service.title} keyword={keyword} /></span>
       </h3>
       {description && <p className="mt-2 line-clamp-3 text-body-reg leading-relaxed text-fg-secondary">{description}</p>}
       {service.tutorProfileId ? (
@@ -67,6 +68,7 @@ export default function ServiceCard({ service }) {
 }
 
 ServiceCard.propTypes = {
+  keyword: PropTypes.string,
   service: PropTypes.shape({
     id: PropTypes.string.isRequired,
     serviceId: PropTypes.string,

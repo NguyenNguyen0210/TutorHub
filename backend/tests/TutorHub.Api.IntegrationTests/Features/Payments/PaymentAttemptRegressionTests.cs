@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Features.Bookings.CreateBooking;
 using TutorHub.Application.Features.Payments.InitiatePayment;
 using TutorHub.Application.Features.Payments.PayBookingFromWallet;
+using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 
 namespace TutorHub.Api.IntegrationTests;

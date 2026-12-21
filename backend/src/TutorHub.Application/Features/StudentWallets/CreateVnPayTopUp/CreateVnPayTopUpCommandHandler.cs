@@ -1,11 +1,7 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Abstractions.Payments;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.StudentWallets.DTOs;
 using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Domain.Entities;

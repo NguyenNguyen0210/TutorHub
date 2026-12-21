@@ -1,3 +1,4 @@
+import QualificationQueue from '@/features/tutor-resume/QualificationQueue';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -111,6 +112,7 @@ export default function AdminTutorApplications({ embedded = false }) {
   ];
   return <div className="space-y-6">
     {embedded ? <div className="flex justify-end"><Button variant="outline" loading={query.isFetching} disabled={processing} onClick={() => query.refetch()}>Làm mới</Button></div> : <WorkspacePageHeader title="Xét duyệt gia sư" description="Quản lý hồ sơ đăng ký và kết quả thẩm định." actions={<Button variant="outline" loading={query.isFetching} disabled={processing} onClick={() => query.refetch()}>Làm mới</Button>} />}
+    <QualificationQueue onPreview={preview} />
     {query.isPending ? <StatsSkeleton count={4} /> : <section aria-label="Thống kê hồ sơ" className="grid grid-cols-2 gap-3 lg:grid-cols-4">{metrics.map(([label, value, tone]) => <div key={label} className={cn('min-h-[104px] rounded-2xl border p-4', tone)}><h2 className="text-xs font-medium text-fg-secondary">{label}</h2><p className="mt-3 text-3xl font-semibold tabular-nums">{query.isError ? '—' : value}</p></div>)}</section>}
     <section aria-label="Lọc hồ sơ" className="space-y-4 rounded-2xl border border-border bg-surface p-4 sm:p-5">
       <label className="block"><span className="mb-2 block text-xs font-medium">Tìm hồ sơ</span><input aria-label="Tìm hồ sơ" className={cn(CONTROL, 'w-full')} value={filters.search} placeholder="Tên, email hoặc chuyên môn…" onChange={event => update({ search: event.target.value })} /></label>

@@ -116,7 +116,7 @@ public class MailKitEmailSenderTests
         _smtpClientMock.Verify(c => c.ConnectAsync("smtp.resend.com", port, transport, cancellation.Token), Times.Once);
         _smtpClientMock.Verify(c => c.AuthenticateAsync("resend", "re_test_key_with_underscores", cancellation.Token), Times.Once);
         _smtpClientMock.Verify(c => c.SendAsync(It.IsAny<MimeMessage>(), cancellation.Token, It.IsAny<ITransferProgress>()), Times.Once);
-        _smtpClientMock.Verify(c => c.DisconnectAsync(true, CancellationToken.None), Times.Once);
+        _smtpClientMock.Verify(c => c.DisconnectAsync(true, cancellation.Token), Times.Once);
         mechanisms.Should().NotContain("XOAUTH2");
         mechanisms.Should().Contain("PLAIN");
         message!.From.Mailboxes.Single().Name.Should().Be("TutorHub");

@@ -1,12 +1,9 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Concurrency;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Events;
-using TutorHub.Application.Common.Exceptions;
+using TutorHub.Application.Common.Notifications;
+using TutorHub.Application.Features.Notifications;
 using TutorHub.Application.Features.TutorApplications.DTOs;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
@@ -16,6 +13,7 @@ namespace TutorHub.Application.Features.TutorApplications.ApproveTutorApplicatio
 public class ApproveTutorApplicationCommandHandler
     : IRequestHandler<ApproveTutorApplicationCommand, AdminTutorApplicationDto>
 {
+    private readonly NotificationService _notifications;
     private readonly ITransactionLock _transactionLock;
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
@@ -23,6 +21,7 @@ public class ApproveTutorApplicationCommandHandler
     private readonly IAuditLogService? _auditLogService;
 
     public ApproveTutorApplicationCommandHandler(
+        NotificationService notifications,
         IAppDbContext context,
         IClock clock,
         ICurrentUserService currentUserService,
@@ -30,6 +29,7 @@ public class ApproveTutorApplicationCommandHandler
         IAuditLogService? auditLogService = null)
     {
         _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
+        _notifications = notifications;
         _context = context;
         _clock = clock;
         _currentUserService = currentUserService;
@@ -84,6 +84,27 @@ public class ApproveTutorApplicationCommandHandler
             ExperienceYears = application.ExperienceYears,
         };
 
+        // Keep application evidence and free-form text intact as one reviewed entry per section.
+        var reviewed = application.ReviewedAt ?? _clock.UtcNow;
+        if (!string.IsNullOrWhiteSpace(application.Education))
+        {
+            var degree = new TutorEducation
+            {
+                TutorProfileId = profile.Id, Title = application.Education, Institution = application.University,
+                Major = application.Major, DegreeLevel = application.DegreeLevel, SubmittedAt = application.SubmittedAt
+            };
+            degree.Review(userId, reviewed, true);
+            profile.Educations.Add(degree);
+        }
+        if (!string.IsNullOrWhiteSpace(application.Certifications))
+        {
+            var certificate = new TutorCertification
+            {
+                TutorProfileId = profile.Id, Title = application.Certifications, SubmittedAt = application.SubmittedAt
+            };
+            certificate.Review(userId, reviewed, true);
+            profile.Certifications.Add(certificate);
+        }
         _context.TutorProfiles.Add(profile);
 
         var wallet = await _context.Wallets
@@ -117,17 +138,17 @@ public class ApproveTutorApplicationCommandHandler
                 cancellationToken: cancellationToken);
         }
 
-        // Enqueue Outbox Message in same DB transaction
-        _context.AddOutboxMessage(new TutorApplicationApprovedEvent(
+        var messages = await _notifications.CreateAsync(new TutorApplicationApprovedNotice(
             application.Id,
             application.UserId,
-            userId));
+            userId), cancellationToken);
 
         try
         {
             await _context.SaveChangesAsync(cancellationToken);
             if (transaction != null)
                 await transaction.CommitAsync(cancellationToken);
+            await _notifications.SendAsync(messages, cancellationToken);
         }
         catch (DbUpdateException ex) when (ex.IsUniqueViolation(
             DbUpdateExceptionExtensions.TutorApplicationsActivePerUserIndex,

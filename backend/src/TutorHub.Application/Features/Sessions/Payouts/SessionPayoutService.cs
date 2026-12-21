@@ -1,11 +1,11 @@
+using TutorHub.Application.Features.Notifications;
+using TutorHub.Application.Features.Reminders;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using TutorHub.Application.Abstractions.Auditing;
 using TutorHub.Application.Abstractions.Concurrency;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Events;
+using TutorHub.Application.Common.Notifications;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Domain.Services;
@@ -103,25 +103,20 @@ public sealed class SessionPayoutService : ISessionPayoutService
                 var studentUserId = session.Enrollment?.StudentProfile?.UserId ?? Guid.Empty;
                 var tutorUserId = session.Enrollment?.TutorProfile?.UserId ?? Guid.Empty;
                 var graceEndsAt = session.GracePeriodEndsAt!.Value;
+                await ReminderSchedulingService.StartGracePeriodAsync(
+                    sessionContext, session.Id, graceEndsAt, now, cancellationToken);
 
-                sessionContext.AddOutboxMessage(new GracePeriodStartedEvent(
+                var notifications = sessionScope.ServiceProvider.GetRequiredService<NotificationService>();
+                var messages = await notifications.CreateAsync(new GracePeriodStartedNotice(
                     session.Id,
                     session.EnrollmentId,
                     studentUserId,
                     tutorUserId,
-                    graceEndsAt));
-
-                sessionContext.AddOutboxMessage(new GracePeriodClosingSoonEvent(
-                    session.Id,
-                    session.EnrollmentId,
-                    studentUserId,
-                    tutorUserId,
-                    session.SessionNumber,
-                    graceEndsAt),
-                    scheduledAt: graceEndsAt.AddHours(-2));
+                    graceEndsAt), cancellationToken);
 
                 await sessionContext.SaveChangesAsync(cancellationToken);
                 if (tx is not null) await tx.CommitAsync(cancellationToken);
+                await notifications.SendAsync(messages, cancellationToken);
                 count++;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -217,7 +212,8 @@ public sealed class SessionPayoutService : ISessionPayoutService
                     continue;
                 }
 
-                var gross = session!.SessionPrice;
+                await ReminderSchedulingService.CancelPendingAsync(sessionContext, [session!.Id], cancellationToken);
+                var gross = session.SessionPrice;
                 var commissionRate = session.Enrollment.PlatformFeeRate;
                 var (commissionAmount, netPayout) = PlatformFeeCalculator.SplitGross(gross, commissionRate);
 
@@ -239,8 +235,6 @@ public sealed class SessionPayoutService : ISessionPayoutService
                         : $"Auto-payout blocked: tutor pending balance ({wallet.PendingBalance:F2} VND) is below session price ({gross:F2} VND).";
 
                     session.BlockPayout(blockReason, now);
-                    await sessionContext.CancelPendingOutboxMessagesAsync(
-                        session.Id, BusinessEventTypes.GracePeriodClosingSoon, cancellationToken);
 
                     await auditLogService.LogAsync(
                         action: "SESSION_PAYOUT_BLOCKED",
@@ -307,27 +301,27 @@ public sealed class SessionPayoutService : ISessionPayoutService
                 sessionContext.WalletTransactions.Add(escrowLedger);
                 sessionContext.WalletTransactions.Add(ledgerEntry);
 
-                await sessionContext.CancelPendingOutboxMessagesAsync(
-                    session.Id, BusinessEventTypes.GracePeriodClosingSoon, cancellationToken);
 
-                sessionContext.AddOutboxMessage(new SessionCompletedEvent(
+                var notifications = sessionScope.ServiceProvider.GetRequiredService<NotificationService>();
+                var messages = await notifications.CreateAsync(new SessionCompletedNotice(
                     session.Id,
                     session.EnrollmentId,
                     session.Enrollment.StudentProfile.UserId,
                     session.Enrollment.TutorProfile.UserId,
-                    new MoneyDto(gross)));
+                    new MoneyDto(gross)), cancellationToken);
 
-                sessionContext.AddOutboxMessage(new EarningCreatedEvent(
+                var earnings = await notifications.CreateAsync(new EarningCreatedNotice(
                     session.Id,
                     session.Enrollment.TutorProfileId,
                     session.Enrollment.TutorProfile.UserId,
                     new MoneyDto(gross),
                     new MoneyDto(commissionAmount),
                     new MoneyDto(netPayout),
-                    payoutTx.Id));
+                    payoutTx.Id), cancellationToken);
 
                 await sessionContext.SaveChangesAsync(cancellationToken);
                 if (tx is not null) await tx.CommitAsync(cancellationToken);
+                await notifications.SendAsync([.. messages, .. earnings], cancellationToken);
                 _logger.LogInformation("Payout {Outcome} | SessionId={SessionId} TransactionId={TransactionId}",
                     "Succeeded", session.Id, payoutTx.Id);
                 count++;

@@ -7,7 +7,6 @@ using FluentAssertions;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using TutorHub.Api.Realtime;
 using TutorHub.Application.Abstractions.Authentication;
@@ -33,7 +32,7 @@ public class ConversationPipelineIntegrationTests : IntegrationTestBase
         Guid userId,
         UserRole role)
     {
-        var hub = new ChatHub(db, NullLogger<ChatHub>.Instance);
+        var hub = new ChatHub(db);
         var principal = new ClaimsPrincipal(new ClaimsIdentity(
             [
                 new Claim(ClaimTypes.NameIdentifier, userId.ToString()),
@@ -147,7 +146,7 @@ public class ConversationPipelineIntegrationTests : IntegrationTestBase
 
         // Verify SendMessage pushes both ReceiveMessage (group) and InboxChanged (recipient user)
         var chatNotifMock = new Mock<IChatNotificationService>();
-        var notifMock = new Mock<INotificationService>();
+        var notifMock = new Mock<IRealtimeNotifier>();
         SetCurrentUser(tutorUser.Id, UserRole.Tutor);
         var sendHandler = new SendMessageCommandHandler(
             Db,

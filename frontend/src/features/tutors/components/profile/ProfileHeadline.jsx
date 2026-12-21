@@ -101,7 +101,7 @@ export default function ProfileHeadline({ tutor }) {
           {tutor.education && (
             <p className="text-body-reg font-semibold text-brand-primary-700 flex items-center gap-1.5 m-0">
               <Icon name="school" size="sm" className="text-brand-primary-500 shrink-0" />
-              <span className="min-w-0 break-words">{tutor.education}</span>
+              <span className="min-w-0 break-words">{tutor.education}{!tutor.credentials?.some(c => c.kind === 'degree') && ' (tự khai)'}</span>
             </p>
           )}
 
@@ -175,6 +175,7 @@ ProfileHeadline.propTypes = {
     avatarUrl: PropTypes.string,
     isVerified: PropTypes.bool,
     education: PropTypes.string,
+    credentials: PropTypes.array,
     experienceYears: PropTypes.number,
     ratingAvg: PropTypes.number,
     totalReviews: PropTypes.number,

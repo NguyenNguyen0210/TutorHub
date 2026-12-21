@@ -13,7 +13,7 @@ internal static class RealtimeExtensions
             options.AddFilter<ActiveAccountHubFilter>();
         });
 
-        services.AddScoped<INotificationService, SignalRNotificationService>();
+        services.AddScoped<IRealtimeNotifier, SignalRNotifier>();
         services.AddScoped<IChatNotificationService, SignalRChatNotificationService>();
 
         return services;

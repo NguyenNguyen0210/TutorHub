@@ -1,19 +1,8 @@
 using FluentAssertions;
 using Moq;
 using TutorHub.Application.Common.Exceptions;
-using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
 using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.Reports.ReportUser;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using Xunit;
@@ -28,15 +17,15 @@ public class ReportUserCommandHandlerTests
 
     private readonly List<User> _users = new();
     private readonly List<Report> _reports = new();
-    private readonly List<OutboxMessage> _outboxMessages = new();
+    private readonly List<Notification> _notifications = new();
 
     public ReportUserCommandHandlerTests()
     {
         _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(_users).Object);
         _contextMock.Setup(c => c.Reports).Returns(MockDbSetHelper.CreateMockDbSet(_reports).Object);
-        _contextMock.Setup(c => c.OutboxMessages).Returns(MockDbSetHelper.CreateMockDbSet(_outboxMessages).Object);
+        _contextMock.Setup(c => c.Notifications).Returns(MockDbSetHelper.CreateMockDbSet(_notifications).Object);
 
-        _handler = new ReportUserCommandHandler(_contextMock.Object, _currentUser);
+        _handler = new ReportUserCommandHandler(new RecordingEmailSender().CreateService(_contextMock.Object), _contextMock.Object, _currentUser);
     }
 
     [Fact]
@@ -67,7 +56,7 @@ public class ReportUserCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_WhenValidUserReport_ShouldCreateReportAndEmitOutboxEvent()
+    public async Task Handle_WhenValidUserReport_ShouldCreateReportAndNotifyTarget()
     {
         var reporter = new User { Id = Guid.NewGuid(), FullName = "Student Reporter", Role = UserRole.Student };
         var targetUser = new User { Id = Guid.NewGuid(), FullName = "Bad Tutor", Role = UserRole.Tutor };
@@ -90,7 +79,7 @@ public class ReportUserCommandHandlerTests
         result.Status.Should().Be(ReportStatus.Open);
 
         _reports.Should().HaveCount(1);
-        _outboxMessages.Should().HaveCount(1);
+        _notifications.Should().HaveCount(1);
         _contextMock.Verify(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 }

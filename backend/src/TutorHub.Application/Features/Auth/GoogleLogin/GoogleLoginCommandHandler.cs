@@ -2,22 +2,19 @@ using System.Security.Cryptography;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Email;
-using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Auth.DTOs;
 using TutorHub.Application.Options;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using ExternalLoginEntity = TutorHub.Domain.Entities.ExternalLogin;
 using RefreshTokenEntity = TutorHub.Domain.Entities.RefreshToken;
+using TutorHub.Application.Features.Notifications;
 
 namespace TutorHub.Application.Features.Auth.GoogleLogin;
 
 public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginCommand, AuthResponseDto>
 {
+    private readonly NotificationService _notifications;
     public const string AccountLinkRequiredCode = "ACCOUNT_LINK_REQUIRED";
 
     private readonly IAppDbContext _context;
@@ -27,18 +24,18 @@ public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginComma
     private readonly IRefreshTokenHasher _refreshTokenHasher;
     private readonly IGoogleTokenVerifier _googleTokenVerifier;
     private readonly AuthTokenLifetimeOptions _lifetimes;
-    private readonly EmailOptions _emailOptions;
 
     public GoogleLoginCommandHandler(
+        NotificationService notifications,
         IAppDbContext context,
         IClock clock,
         IPasswordHasher passwordHasher,
         IJwtService jwtService,
         IRefreshTokenHasher refreshTokenHasher,
         IGoogleTokenVerifier googleTokenVerifier,
-        IOptions<AuthTokenLifetimeOptions> lifetimeOptions,
-        IOptions<EmailOptions>? emailOptions = null)
+        IOptions<AuthTokenLifetimeOptions> lifetimeOptions)
     {
+        _notifications = notifications;
         _context = context;
         _clock = clock;
         _passwordHasher = passwordHasher;
@@ -46,7 +43,6 @@ public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginComma
         _refreshTokenHasher = refreshTokenHasher;
         _googleTokenVerifier = googleTokenVerifier;
         _lifetimes = lifetimeOptions.Value;
-        _emailOptions = emailOptions?.Value ?? new EmailOptions { SiteUrl = "http://localhost:5173" };
     }
 
     public async Task<AuthResponseDto> Handle(GoogleLoginCommand request, CancellationToken cancellationToken)
@@ -68,6 +64,7 @@ public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginComma
                 cancellationToken);
 
         User user;
+        Notification? welcome = null;
 
         if (externalLogin is not null)
         {
@@ -123,7 +120,7 @@ public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginComma
                 LastLoginAt = now
             });
 
-            EnqueueWelcomeNotification(user, now);
+            welcome = AddWelcomeNotification(user, now);
         }
 
         if (user.AccessFailedCount > 0 || user.LockoutEndAt.HasValue)
@@ -167,6 +164,9 @@ public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginComma
             user.Role.ToString(),
             user.AvatarUrl,
             idProfile);
+
+        if (welcome != null)
+            await _notifications.SendAccountEmailAsync(user, welcome, cancellationToken);
 
         return new AuthResponseDto(
             AccessToken: accessToken,
@@ -263,7 +263,7 @@ public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginComma
         return user;
     }
 
-    private void EnqueueWelcomeNotification(User user, DateTime now)
+    private Notification AddWelcomeNotification(User user, DateTime now)
     {
         var welcomeNotif = new Notification
         {
@@ -277,20 +277,8 @@ public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginComma
             DeduplicationKey = $"account:welcome:{user.Id}",
             CreatedAt = now
         };
-        _context.Notifications?.Add(welcomeNotif);
+        _context.Notifications.Add(welcomeNotif);
 
-        var emailContent = EmailTemplates.Welcome(user.FullName, user.Email, user.Role, now, _emailOptions.NormalizedSiteUrl);
-        _context.EmailDeliveries?.Add(new EmailDelivery
-        {
-            Id = Guid.NewGuid(),
-            NotificationId = welcomeNotif.Id,
-            Notification = welcomeNotif,
-            UserId = user.Id,
-            ToEmail = user.Email,
-            Subject = emailContent.Subject,
-            Body = emailContent.Html,
-            Status = EmailDeliveryStatus.Pending,
-            CreatedAt = now
-        });
+        return welcomeNotif;
     }
 }

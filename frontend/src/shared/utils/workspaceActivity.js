@@ -1,8 +1,14 @@
-export const WORKSPACE_ACTIVITY_CHANGED = 'tutorhub:workspace-activity-changed';
+export const notificationKeys = {
+  all: userId => ['notifications', userId],
+  feeds: userId => [...notificationKeys.all(userId), 'feed'],
+  feed: (userId, unreadOnly) => [...notificationKeys.feeds(userId), unreadOnly],
+  unreadCount: userId => [...notificationKeys.all(userId), 'unread-count'],
+};
 
-export function notifyWorkspaceActivityChanged(detail) {
-  window.dispatchEvent(new CustomEvent(WORKSPACE_ACTIVITY_CHANGED, { detail }));
-}
+export const chatKeys = {
+  unreadCount: userId => ['chat', 'unread-count', userId],
+  conversations: userId => ['chat', 'conversations', userId],
+};
 
 export function notificationDestination(link, role) {
   if (!link || !link.startsWith('/') || /^\/[\\/]/.test(link) || /[\r\n\\]/.test(link)) return null;

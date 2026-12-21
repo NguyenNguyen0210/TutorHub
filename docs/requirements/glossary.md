@@ -14,6 +14,6 @@ Shared business and technical terms used across **TutorHub** code, database sche
 | **Platform Fee** | Commission split from gross session payout via `PlatformFeeCalculator.SplitGross(gross, rate)` using `MidpointRounding.AwayFromZero` to `numeric(12,2)`. |
 | **Dispute** | Formal conflict raised on a `Session` (`Open` -> `UnderReview` / `RequiresAdminFinancialIntervention` / `RequiresAdminRefundSettlement` -> `Resolved` / `Dismissed`). `DisputeFinancialCalculator` enforces `StudentRefund + TutorGrossRelease == grossAmount`. |
 | **Learning Record** | Write-once summary note (`<= 2000` chars) submitted by a tutor for a `Session` (`1:0..1`). |
-| **Outbox Message** | Transactional event row (`OutboxMessages`) persisted atomically with business state changes and dispatched asynchronously by `OutboxDispatcherJob` to `BusinessEventNotificationHandler`. |
+| **Session Reminder** | A deadline on the session for the next class reminder or grace period warning. |
 | **Idempotency Key** | Client-supplied `Idempotency-Key` header hashed with method, path, user ID, and body (`DbIdempotencyStore`) to guarantee safe retries on financial/booking mutations. |
-| **TokenVersion** | Integer counter on `User` incremented on `Suspend()` / `Ban()` to immediately invalidate active JWTs and SignalR connections (`ActiveAccountHubFilter`). |
+| **Access token** | Signed JWT with a default lifetime of five minutes. Revoking refresh tokens does not invalidate issued JWTs before expiry. |

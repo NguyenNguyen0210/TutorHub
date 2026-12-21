@@ -1,6 +1,4 @@
 using MediatR;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Bookings.DTOs;
 using TutorHub.Application.Features.Enrollments.Common;
 using TutorHub.Domain.Enums;

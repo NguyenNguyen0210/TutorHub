@@ -28,10 +28,10 @@ public class SignalRServiceTests
     }
 
     [Fact]
-    public async Task SignalRNotificationService_SendRealtimeNotificationAsync_PushesViaClientsUser()
+    public async Task SignalRNotifier_SendRealtimeNotificationAsync_PushesViaClientsUser()
     {
-        var loggerMock = new Mock<ILogger<SignalRNotificationService>>();
-        var service = new SignalRNotificationService(_notificationHubMock.Object, loggerMock.Object);
+        var loggerMock = new Mock<ILogger<SignalRNotifier>>();
+        var service = new SignalRNotifier(_notificationHubMock.Object, loggerMock.Object);
         var userId = Guid.NewGuid();
         var dto = new NotificationDto { Id = Guid.NewGuid(), UserId = userId, Title = "Test" };
 
@@ -43,10 +43,10 @@ public class SignalRServiceTests
     }
 
     [Fact]
-    public async Task SignalRNotificationService_SendInboxChangedAsync_PushesViaClientsUser()
+    public async Task SignalRNotifier_SendInboxChangedAsync_PushesViaClientsUser()
     {
-        var loggerMock = new Mock<ILogger<SignalRNotificationService>>();
-        var service = new SignalRNotificationService(_notificationHubMock.Object, loggerMock.Object);
+        var loggerMock = new Mock<ILogger<SignalRNotifier>>();
+        var service = new SignalRNotifier(_notificationHubMock.Object, loggerMock.Object);
         var userId = Guid.NewGuid();
         var conversationId = Guid.NewGuid();
 

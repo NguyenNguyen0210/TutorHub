@@ -1,11 +1,7 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Email;
-using TutorHub.Application.Common.Exceptions;
+using TutorHub.Application.Features.Notifications;
 using TutorHub.Application.Options;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
@@ -14,24 +10,24 @@ namespace TutorHub.Application.Features.Auth.ResetPassword;
 
 public class ResetPasswordCommandHandler : IRequestHandler<ResetPasswordCommand, bool>
 {
+    private readonly NotificationService _notifications;
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly IPasswordHasher _passwordHasher;
     private readonly IPasswordResetOtpStore _otpStore;
-    private readonly EmailOptions _emailOptions;
 
     public ResetPasswordCommandHandler(
+        NotificationService notifications,
         IAppDbContext context,
         IClock clock,
         IPasswordHasher passwordHasher,
-        IPasswordResetOtpStore otpStore,
-        IOptions<EmailOptions>? emailOptions = null)
+        IPasswordResetOtpStore otpStore)
     {
+        _notifications = notifications;
         _context = context;
         _clock = clock;
         _passwordHasher = passwordHasher;
         _otpStore = otpStore;
-        _emailOptions = emailOptions?.Value ?? new EmailOptions { SiteUrl = "http://localhost:5173" };
     }
 
     public async Task<bool> Handle(ResetPasswordCommand request, CancellationToken cancellationToken)
@@ -61,7 +57,6 @@ public class ResetPasswordCommandHandler : IRequestHandler<ResetPasswordCommand,
 
         // 3. Update password, reset failed-login lockout counters, and invalidate old sessions
         user.PasswordHash = _passwordHasher.HashPassword(request.NewPassword);
-        user.TokenVersion++;
 
         if (user.AccessFailedCount > 0 || user.LockoutEndAt.HasValue)
         {
@@ -79,7 +74,7 @@ public class ResetPasswordCommandHandler : IRequestHandler<ResetPasswordCommand,
             token.Revoke(now, RevocationReason.PasswordChanged);
         }
 
-        // 4. Record security notification & email delivery
+        // 4. Record security notification
         var securityNotif = new Notification
         {
             Id = Guid.NewGuid(),
@@ -94,22 +89,8 @@ public class ResetPasswordCommandHandler : IRequestHandler<ResetPasswordCommand,
         };
         _context.Notifications.Add(securityNotif);
 
-        var emailContent = EmailTemplates.PasswordUpdated(user.FullName, user.Email, now, isReset: true, _emailOptions.NormalizedSiteUrl);
-        var securityEmail = new EmailDelivery
-        {
-            Id = Guid.NewGuid(),
-            NotificationId = securityNotif.Id,
-            Notification = securityNotif,
-            UserId = user.Id,
-            ToEmail = user.Email,
-            Subject = emailContent.Subject,
-            Body = emailContent.Html,
-            Status = EmailDeliveryStatus.Pending,
-            CreatedAt = now
-        };
-        _context.EmailDeliveries.Add(securityEmail);
-
         await _context.SaveChangesAsync(cancellationToken);
+        await _notifications.SendAccountEmailAsync(user, securityNotif, cancellationToken);
 
         return true;
     }

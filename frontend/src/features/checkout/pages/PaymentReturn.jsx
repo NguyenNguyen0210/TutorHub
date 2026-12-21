@@ -3,7 +3,7 @@ import { useSearchParams, Link, useNavigate } from 'react-router-dom';
 import paymentService from '@/features/payments/api/payment.service';
 import bookingService from '@/features/bookings/api/booking.service';
 import tutorService from '@/features/tutors/api/tutor.service';
-import { createUnverifiedPaymentResult, getPaymentReturnMessage } from '@/features/checkout/utils/paymentReturn';
+import { getPaymentReturnMessage, watchPaymentReturn } from '@/features/checkout/utils/paymentReturn';
 import Money from '@/shared/components/ui/Money';
 import Card from '@/shared/components/ui/Card';
 import Button from '@/shared/components/ui/Button';
@@ -11,15 +11,17 @@ import Callout from '@/shared/components/ui/Callout';
 import Icon from '@/shared/components/ui/Icon';
 import { Spinner } from '@/shared/components/ui/StatCard';
 
-/**
- * The server verifies and settles the signed VNPAY callback idempotently.
- * Browser query parameters alone never establish payment or enrollment success.
- */
 export default function PaymentReturn() {
   const [searchParams] = useSearchParams();
+  // A different signed return must start with a fresh check and its own polling window.
+  return <PaymentResult key={searchParams.toString()} searchParams={searchParams} />;
+}
+
+function PaymentResult({ searchParams }) {
   const navigate = useNavigate();
 
   const [verifying, setVerifying] = useState(true);
+  const [polling, setPolling] = useState(false);
   const [result, setResult] = useState(null);
   const [countdown, setCountdown] = useState(10);
   const [autoRedirectPaused, setAutoRedirectPaused] = useState(false);
@@ -34,50 +36,19 @@ export default function PaymentReturn() {
   const isRefundPending = result?.status === 'RefundPending';
   const isRefunded = result?.status === 'Refunded';
 
-  const hasParams = [...searchParams.keys()].length > 0;
-
   useEffect(() => {
-    let isMounted = true;
-
-    async function verifyPayment() {
-      setVerifying(true);
-      setResult(null);
-      setAutoRedirectPaused(false);
-      if (!hasParams) {
-        if (isMounted) {
-          setResult({
-            success: false,
-            message: 'Không tìm thấy thông tin giao dịch trong đường dẫn.',
-            bookingId: null,
-            merchantReference: null,
-            transactionNo: null,
-            amount: 0,
-          });
-          setVerifying(false);
-        }
-        return;
-      }
-
-      try {
-        const data = await paymentService.processPaymentReturn(searchParams);
-        if (isMounted) {
-          setResult(data);
-          setVerifying(false);
-        }
-      } catch (err) {
-        if (isMounted) {
-          setResult(createUnverifiedPaymentResult(err));
-          setVerifying(false);
-        }
-      }
-    }
-
-    verifyPayment();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [hasParams, searchParams, verificationAttempt]);
+    setVerifying(true);
+    setAutoRedirectPaused(false);
+    return watchPaymentReturn(
+      signal => paymentService.processPaymentReturn(searchParams, { signal }),
+      (data, checkingAutomatically) => {
+        setResult(data);
+        setPolling(checkingAutomatically);
+        setVerifying(false);
+      },
+      { autoPoll: verificationAttempt === 0 },
+    );
+  }, [searchParams, verificationAttempt]);
 
   const isTopUp = Boolean(
     result?.merchantReference?.startsWith('TOPUP') ||
@@ -184,7 +155,7 @@ export default function PaymentReturn() {
           <Icon name={isSuccess || isRefunded ? 'check' : isPending || isRefundPending || isUnverified ? 'hourglass_top' : 'close'} size="xl" strokeWidth={3} />
         </div>
 
-        <div className="space-y-1">
+        <div className="space-y-1" aria-live="polite">
           <h1 className="text-headline-1 text-fg">
             {isSuccess
               ? (isTopUp ? 'Nạp tiền vào ví thành công!' : "Thanh toán thành công!")
@@ -280,14 +251,24 @@ export default function PaymentReturn() {
               </p>
             )}
           </>
+        ) : isPending ? (
+          <Callout
+            variant="warning"
+            role="status"
+            title={isTopUp ? 'Đang chờ cập nhật số dư ví' : 'Chưa kích hoạt khóa học'}
+            className="text-left"
+          >
+            {polling
+              ? 'TutorHub tự động kiểm tra mỗi 3 giây trong tối đa 30 giây. Bạn không cần thanh toán lại.'
+              : 'Giao dịch vẫn đang chờ xác nhận. Hãy dùng nút bên dưới để kiểm tra lại. Bạn không cần thanh toán lần nữa.'}
+          </Callout>
         ) : (
           <Callout
             variant={isRefunded ? 'success' : 'warning'}
-            title={isPending ? 'Chưa kích hoạt khóa học' : isRefunded ? 'Hoàn tiền đã hoàn tất' : isRefundPending ? 'Thông tin hoàn tiền' : isUnverified ? 'Không thể kết nối máy chủ xác minh' : 'Lưu ý an toàn'}
+            title={isRefunded ? 'Hoàn tiền đã hoàn tất' : isRefundPending ? 'Thông tin hoàn tiền' : isUnverified ? 'Không thể kết nối máy chủ xác minh' : 'Lưu ý an toàn'}
             className="text-left"
           >
-            {isPending ? 'Khóa học sẽ xuất hiện trong Bàn học sau khi giao dịch được xác nhận. Bạn có thể kiểm tra lại kết quả bên dưới.'
-              : isRefunded ? 'Khoản thanh toán phát sinh này đã được hệ thống hoàn lại. Vui lòng lưu mã giao dịch để đối soát nếu cần.'
+            {isRefunded ? 'Khoản thanh toán phát sinh này đã được hệ thống hoàn lại. Vui lòng lưu mã giao dịch để đối soát nếu cần.'
               : isRefundPending ? 'Khoản thanh toán đã được ghi nhận nhưng đơn đặt chỗ không còn ở trạng thái chờ thanh toán (đã được thanh toán trước đó hoặc đã bị hủy). Hệ thống đã tạo yêu cầu hoàn tiền; vui lòng giữ mã giao dịch để theo dõi.'
               : isUnverified ? 'Lỗi mạng không đồng nghĩa với thanh toán thất bại. Vui lòng bấm Kiểm tra lại giao dịch hoặc xem lịch sử trong Ví học viên.'
               : 'Nếu tài khoản ngân hàng đã bị trừ tiền, vui lòng giữ mã giao dịch và liên hệ hỗ trợ để kiểm tra.'}
@@ -318,7 +299,7 @@ export default function PaymentReturn() {
             </>
           ) : (
             <>
-              {(isPending || isUnverified) && (
+              {((isPending && !polling) || isUnverified) && (
                 <Button variant="primary" size="lg" onClick={() => setVerificationAttempt((attempt) => attempt + 1)} icon={<Icon name="refresh" size="sm" />}>
                   Kiểm tra lại giao dịch
                 </Button>
@@ -333,7 +314,7 @@ export default function PaymentReturn() {
               >
                 {isTopUp ? "Quay lại Ví học viên" : 'Khám phá gia sư khác'}
               </Button>
-              {!isPending && !isRefundPending && !isRefunded && result?.bookingId && result?.bookingId !== '00000000-0000-0000-0000-000000000000' && (
+              {!isPending && !isUnverified && !isRefundPending && !isRefunded && result?.bookingId && result?.bookingId !== '00000000-0000-0000-0000-000000000000' && (
                 <Button
                   as={Link}
                   to={`/student/bookings/${result.bookingId}/checkout`}

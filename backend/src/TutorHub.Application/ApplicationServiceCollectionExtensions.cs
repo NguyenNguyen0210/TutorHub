@@ -7,8 +7,11 @@ using TutorHub.Application.Common.Behaviors;
 using TutorHub.Application.Common.Security;
 using TutorHub.Application.Features.Auth;
 using TutorHub.Application.Features.Enrollments;
+using TutorHub.Application.Features.Notifications;
 using TutorHub.Application.Features.Reviews;
+using TutorHub.Application.Features.Sessions.Payouts;
 using TutorHub.Application.Features.Sessions.Scheduling;
+using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.StudentWallets;
 using TutorHub.Application.Features.Wallets;
 using TutorHub.Application.Options;
@@ -42,9 +45,9 @@ public static class ApplicationServiceCollectionExtensions
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
-        services.AddScoped<TutorHub.Application.Features.Notifications.NotificationWriter>();
-        services.AddScoped<TutorHub.Application.Features.Sessions.Payouts.ISessionPayoutService, TutorHub.Application.Features.Sessions.Payouts.SessionPayoutService>();
-        services.AddScoped<TutorHub.Application.Features.StudentWallets.Services.IStudentWalletService, TutorHub.Application.Features.StudentWallets.Services.StudentWalletService>();
+        services.AddScoped<NotificationService>();
+        services.AddScoped<ISessionPayoutService, SessionPayoutService>();
+        services.AddScoped<IStudentWalletService, StudentWalletService>();
 
         return services;
     }

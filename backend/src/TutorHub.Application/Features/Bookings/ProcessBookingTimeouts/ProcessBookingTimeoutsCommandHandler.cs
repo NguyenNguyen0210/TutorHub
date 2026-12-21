@@ -1,8 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Time;
 using TutorHub.Domain.Enums;
 
 namespace TutorHub.Application.Features.Bookings.ProcessBookingTimeouts;

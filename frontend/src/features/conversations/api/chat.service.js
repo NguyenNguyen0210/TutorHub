@@ -10,7 +10,6 @@
  * - POST /conversations/{id}/messages/attachment → AttachmentUploadResponseDto (body FormData { file })
  */
 import api from '../../../shared/api/api.js';
-import { notifyWorkspaceActivityChanged } from '../../../shared/utils/workspaceActivity.js';
 import { createAuthenticatedHubConnection } from '../../../shared/api/signalrConnection.js';
 
 /**
@@ -117,9 +116,7 @@ export const chatService = {
   /** PUT /conversations/{id}/read → số message đã đánh dấu đã đọc */
   async markConversationAsRead(conversationId, lastReadMessageId = null) {
     const config = lastReadMessageId ? { params: { lastReadMessageId } } : undefined;
-    const result = await api.put(`/conversations/${conversationId}/read`, null, config);
-    notifyWorkspaceActivityChanged();
-    return result;
+    return api.put(`/conversations/${conversationId}/read`, null, config);
   },
 
   /**

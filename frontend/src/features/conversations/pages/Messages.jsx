@@ -10,7 +10,7 @@ import enrollmentService from '@/features/enrollments/api/enrollment.service';
 import tutorService from '@/features/tutors/api/tutor.service';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import { formatDateTime, formatRelativeTime } from '@/shared/utils/formatters';
-import { notifyWorkspaceActivityChanged } from '@/shared/utils/workspaceActivity';
+import { chatKeys } from '@/shared/utils/workspaceActivity';
 import Card from '@/shared/components/ui/Card';
 import Button from '@/shared/components/ui/Button';
 import Icon from '@/shared/components/ui/Icon';
@@ -43,7 +43,7 @@ export default function Messages() {
   const isStudent = user?.role === 'Student';
   const dashboardPath = user?.role === 'Tutor' ? '/tutor/dashboard' : user?.role === 'Admin' ? '/admin/dashboard' : '/student/dashboard';
   const queryClient = useQueryClient();
-  const conversationKey = useMemo(() => ['chat', 'conversations', currentUserId], [currentUserId]);
+  const conversationKey = useMemo(() => chatKeys.conversations(currentUserId), [currentUserId]);
   const messageKey = useMemo(() => ['chat', 'messages', currentUserId, activeConversationId], [currentUserId, activeConversationId]);
   const [search, setSearch] = useState('');
   const [unreadOnly, setUnreadOnly] = useState(false);
@@ -146,7 +146,7 @@ export default function Messages() {
         };
       }));
       queryClient.invalidateQueries({ queryKey: conversationKey });
-      if (document.hidden) notifyWorkspaceActivityChanged();
+      if (document.hidden) queryClient.invalidateQueries({ queryKey: chatKeys.unreadCount(currentUserId) });
     },
     onTyping: () => {
       setTyping(true);
@@ -177,6 +177,7 @@ export default function Messages() {
       const allLoaded = pages.flatMap(page => page.items || []);
       const lastLoadedId = allLoaded.length > 0 ? sortMessages(allLoaded)[allLoaded.length - 1]?.id : null;
       chatService.markConversationAsRead(activeConversationId, lastLoadedId).then(() => {
+        queryClient.invalidateQueries({ queryKey: chatKeys.unreadCount(currentUserId) });
         if (!cancelled) queryClient.setQueryData(conversationKey, previous => previous?.map(conv => conv.id === activeConversationId ? { ...conv, unreadCount: 0 } : conv));
       }).catch(() => {});
     };
@@ -184,7 +185,7 @@ export default function Messages() {
     window.addEventListener('focus', markRead);
     document.addEventListener('visibilitychange', markRead);
     return () => { cancelled = true; window.removeEventListener('focus', markRead); document.removeEventListener('visibilitychange', markRead); };
-  }, [activeConversationId, hasActiveConversation, messageQuery.isSuccess, messageQuery.dataUpdatedAt, queryClient, conversationKey, messageKey]);
+  }, [activeConversationId, hasActiveConversation, messageQuery.isSuccess, messageQuery.dataUpdatedAt, queryClient, conversationKey, messageKey, currentUserId]);
 
   const updateConversation = (message) => {
     queryClient.setQueryData(conversationKey, previous => {
@@ -228,7 +229,7 @@ export default function Messages() {
       setDrafts(previous => previous[conversationId] === draft ? { ...previous, [conversationId]: '' } : previous);
       setFiles(previous => previous[conversationId] === file ? { ...previous, [conversationId]: null } : previous);
       setSendErrors(previous => ({ ...previous, [conversationId]: null }));
-      notifyWorkspaceActivityChanged();
+      queryClient.invalidateQueries({ queryKey: chatKeys.unreadCount(currentUserId) });
     },
     onError: (_err, { conversationId }) => setSendErrors(previous => ({
       ...previous, [conversationId]: 'Chưa gửi được tin nhắn. Vui lòng thử lại.',

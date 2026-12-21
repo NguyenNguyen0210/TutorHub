@@ -89,6 +89,7 @@ public class TopUpConcurrencyTests : IntegrationTestBase
         Task<PaymentWebhookAck> InvokeAsync(IServiceProvider services)
         {
             var handler = new HandlePaymentWebhookCommandHandler(
+                new RecordingEmailSender().CreateService(services.GetRequiredService<IAppDbContext>()),
                 services.GetRequiredService<IAppDbContext>(),
                 StubIntegrationClock.Instance,
                 new ValidTopUpGateway(),

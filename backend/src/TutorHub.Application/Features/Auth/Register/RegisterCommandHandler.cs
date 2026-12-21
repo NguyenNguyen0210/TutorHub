@@ -1,19 +1,7 @@
-using TutorHub.Application.Common.Email;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Common.Exceptions;
-using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.Auth.DTOs;
+using TutorHub.Application.Features.Notifications;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 
@@ -21,20 +9,20 @@ namespace TutorHub.Application.Features.Auth.Register;
 
 public class RegisterCommandHandler : IRequestHandler<RegisterCommand, RegisterResponseDto>
 {
+    private readonly NotificationService _notifications;
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly IPasswordHasher _passwordHasher;
-    private readonly TutorHub.Application.Options.EmailOptions _emailOptions;
 
     public RegisterCommandHandler(
+        NotificationService notifications,
         IAppDbContext context, IClock clock,
-        IPasswordHasher passwordHasher,
-        Microsoft.Extensions.Options.IOptions<TutorHub.Application.Options.EmailOptions>? emailOptions = null)
+        IPasswordHasher passwordHasher)
     {
+        _notifications = notifications;
         _context = context;
         _clock = clock;
         _passwordHasher = passwordHasher;
-        _emailOptions = emailOptions?.Value ?? new TutorHub.Application.Options.EmailOptions { SiteUrl = "http://localhost:5173" };
     }
 
     public async Task<RegisterResponseDto> Handle(RegisterCommand request, CancellationToken cancellationToken)
@@ -101,7 +89,7 @@ public class RegisterCommandHandler : IRequestHandler<RegisterCommand, RegisterR
 
         _context.Users.Add(user);
 
-        // Dispatched welcome notification + email delivery
+        // Welcome notification
         var welcomeNotif = new Notification
         {
             Id = Guid.NewGuid(),
@@ -116,21 +104,6 @@ public class RegisterCommandHandler : IRequestHandler<RegisterCommand, RegisterR
         };
         _context.Notifications.Add(welcomeNotif);
 
-        var emailContent = EmailTemplates.Welcome(user.FullName, user.Email, user.Role, _clock.UtcNow, _emailOptions.NormalizedSiteUrl);
-        var welcomeEmail = new EmailDelivery
-        {
-            Id = Guid.NewGuid(),
-            NotificationId = welcomeNotif.Id,
-            Notification = welcomeNotif,
-            UserId = user.Id,
-            ToEmail = user.Email,
-            Subject = emailContent.Subject,
-            Body = emailContent.Html,
-            Status = EmailDeliveryStatus.Pending,
-            CreatedAt = _clock.UtcNow
-        };
-        _context.EmailDeliveries.Add(welcomeEmail);
-
         try
         {
             await _context.SaveChangesAsync(cancellationToken);
@@ -142,8 +115,7 @@ public class RegisterCommandHandler : IRequestHandler<RegisterCommand, RegisterR
             throw new ConflictException("Email này đã được đăng ký tài khoản. Vui lòng sử dụng email khác hoặc đăng nhập.");
         }
 
-        // EmailDeliveryJob delivers the durable welcome email. SMTP must not
-        // delay the response after the account has already been committed.
+        await _notifications.SendAccountEmailAsync(user, welcomeNotif, cancellationToken);
 
         return new RegisterResponseDto(
             user.Id,

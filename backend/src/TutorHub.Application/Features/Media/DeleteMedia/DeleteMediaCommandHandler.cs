@@ -1,11 +1,7 @@
 using System.Text.Json;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Exceptions;
 using TutorHub.Domain.Enums;
 
 namespace TutorHub.Application.Features.Media.DeleteMedia;
@@ -112,6 +108,9 @@ public class DeleteMediaCommandHandler : IRequestHandler<DeleteMediaCommand, boo
 
             case MediaType.Certificate:
             {
+                if (await _context.TutorEducations.AnyAsync(e => e.EvidenceMediaId == media.Id, cancellationToken)
+                    || await _context.TutorCertifications.AnyAsync(c => c.EvidenceMediaId == media.Id, cancellationToken))
+                    throw new ConflictException("This document is part of a tutor review.");
                 var candidateDocs = await _context.TutorApplications.AsNoTracking()
                     .Where(a => (a.Status == TutorApplicationStatus.Pending || a.Status == TutorApplicationStatus.Approved)
                                 && a.DocumentsJson != null

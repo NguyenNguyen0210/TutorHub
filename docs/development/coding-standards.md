@@ -6,6 +6,7 @@
 
 ### Project & Compiler Rules
 * **Central settings** ([Directory.Build.props](../../backend/Directory.Build.props)): `net10.0`, `LangVersion 12.0`, `ImplicitUsings=enable`, `Nullable=enable`, **`TreatWarningsAsErrors=true`** across all `src/` and `tests/` projects.
+* Application shares imports for authentication, persistence, time and common exceptions. Import other namespaces locally. Use `Wallet`, `Withdrawal` and `WalletTransaction` as the entity types for both roles.
 * **NuGet versions**: Managed centrally in [Directory.Packages.props](../../backend/Directory.Packages.props). Never add `Version="..."` to `<PackageReference>` in `.csproj` files.
 
 ### Vertical Slice & CQRS Conventions (`TutorHub.Application`)
@@ -22,7 +23,12 @@
 * Always inject `Microsoft.Extensions.Logging.ILogger<T>` in `Application` and `Infrastructure`; never reference `Serilog` outside `TutorHub.Api`.
 * Use structured message templates (`"Order {OrderId} created"`), **never** string interpolation (`$"..."`).
 * Never log `{@Request}`, `{@Response}`, passwords, OTPs, tokens, or connection strings.
-* Let unexpected exceptions propagate to `GlobalExceptionHandler` instead of `catch { LogError; throw; }` (only log at `Infrastructure` boundaries when handling/falling back, such as Redis cache miss fallback).
+* Let unexpected exceptions propagate to `GlobalExceptionHandler` instead of `catch { LogError; throw; }`. Log failures at an infrastructure boundary when it handles the exception locally.
+
+### Notifications
+
+* Use `NotificationService.CreateAsync` to prepare in-app notifications with the business change. Pass the returned messages to `SendAsync` after the final commit.
+* Keep email templates and channel policy shared. See [ADR-0008](../adr/0008-direct-notifications.md).
 
 ## Frontend (React 18 + Vite)
 

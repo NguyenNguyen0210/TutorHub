@@ -1,12 +1,10 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Concurrency;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Events;
-using TutorHub.Application.Common.Exceptions;
+using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Features.Bookings.DTOs;
+using TutorHub.Application.Features.Notifications;
+using TutorHub.Application.Features.Reminders;
 using TutorHub.Application.Features.Sessions.Scheduling;
 using TutorHub.Domain.Enums;
 
@@ -14,6 +12,7 @@ namespace TutorHub.Application.Features.Sessions.ScheduleSession;
 
 public class ScheduleSessionCommandHandler : IRequestHandler<ScheduleSessionCommand, SessionDto>
 {
+    private readonly NotificationService _notifications;
     private readonly ITransactionLock _transactionLock;
     private readonly IAppDbContext _context;
     private readonly ICurrentUserService _currentUserService;
@@ -21,6 +20,7 @@ public class ScheduleSessionCommandHandler : IRequestHandler<ScheduleSessionComm
     private readonly ISessionSchedulePolicy _policy;
 
     public ScheduleSessionCommandHandler(
+        NotificationService notifications,
         IAppDbContext context,
         ICurrentUserService currentUserService,
         IClock clock,
@@ -28,6 +28,7 @@ public class ScheduleSessionCommandHandler : IRequestHandler<ScheduleSessionComm
         ITransactionLock transactionLock)
     {
         _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
+        _notifications = notifications;
         _context = context;
         _currentUserService = currentUserService;
         _clock = clock;
@@ -138,38 +139,29 @@ public class ScheduleSessionCommandHandler : IRequestHandler<ScheduleSessionComm
                 throw new ConflictException(ex.Message);
             }
 
-            // 7. Enqueue Outbox Message in same DB transaction.
+            if (previousStartAt.HasValue)
+                await ReminderSchedulingService.CancelPendingAsync(_context, [session.Id], cancellationToken);
+            ReminderSchedulingService.ScheduleClass(_context, session.Id, request.StartAt, now);
+
+            IReadOnlyList<NotificationMessage> messages;
             if (previousStartAt.HasValue && previousEndAt.HasValue)
             {
-                _context.AddOutboxMessage(new SessionRescheduledEvent(
+                messages = await _notifications.CreateAsync(new SessionRescheduledNotice(
                     session.Id, session.EnrollmentId,
                     session.Enrollment.StudentProfile.UserId, session.Enrollment.TutorProfile.UserId,
-                    previousStartAt.Value, previousEndAt.Value, request.StartAt, request.EndAt));
+                    previousStartAt.Value, previousEndAt.Value, request.StartAt, request.EndAt), cancellationToken);
             }
             else
             {
-                _context.AddOutboxMessage(new SessionScheduledEvent(
+                messages = await _notifications.CreateAsync(new SessionScheduledNotice(
                     session.Id, session.EnrollmentId,
                     session.Enrollment.StudentProfile.UserId, session.Enrollment.TutorProfile.UserId,
-                    request.StartAt, request.EndAt));
-            }
-
-            // Cancel any previous reminder if rescheduled.
-            await _context.CancelPendingOutboxMessagesAsync(session.Id, BusinessEventTypes.SessionReminderDue, cancellationToken);
-
-            // Schedule 24h reminder if session is more than 24h in the future.
-            if (request.StartAt > now.AddHours(24))
-            {
-                _context.AddOutboxMessage(new SessionReminderDueEvent(
-                    session.Id,
-                    session.EnrollmentId,
-                    session.Enrollment.StudentProfile.UserId,
-                    session.Enrollment.TutorProfile.UserId,
-                    request.StartAt), scheduledAt: request.StartAt.AddHours(-24));
+                    request.StartAt, request.EndAt), cancellationToken);
             }
 
             await _context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
+            await _notifications.SendAsync(messages, cancellationToken);
         }
         catch
         {

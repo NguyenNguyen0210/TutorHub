@@ -1,7 +1,5 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Common.Events;
 using TutorHub.Application.Options;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
@@ -12,7 +10,7 @@ namespace TutorHub.Application.Features.Enrollments.Common;
 /// <summary>
 /// Shared activation of a paid Booking into an active Enrollment: snapshots the
 /// platform fee, allocates N Sessions, credits the tutor wallet's
-/// Pending escrow with the GROSS amount (with append-only ledger entry), and enqueues the outbox events.
+/// Pending escrow with the GROSS amount (with append-only ledger entry). The caller adds the activation notifications before committing.
 /// Kept in one place so every payment-confirmation path activates identically.
 /// </summary>
 public interface IEnrollmentActivationService
@@ -116,19 +114,6 @@ public class EnrollmentActivationService : IEnrollmentActivationService
         {
             _context.WalletTransactions.Add(escrowLedger);
         }
-
-        _context.AddOutboxMessage(new PaymentSucceededEvent(
-            booking.Id,
-            booking.StudentProfile.UserId,
-            new MoneyDto(booking.TotalPrice),
-            enrollment.Id));
-
-        _context.AddOutboxMessage(new EnrollmentActivatedEvent(
-            enrollment.Id,
-            enrollment.StudentProfileId,
-            enrollment.TutorProfileId,
-            booking.StudentProfile.UserId,
-            booking.TutorProfile.UserId));
 
         return enrollment;
     }

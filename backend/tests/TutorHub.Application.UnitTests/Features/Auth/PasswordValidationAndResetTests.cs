@@ -10,7 +10,6 @@ using TutorHub.Application.Features.Auth.Login;
 using TutorHub.Application.Features.Auth.Register;
 using TutorHub.Application.Features.Auth.ResetPassword;
 using TutorHub.Application.Features.Auth.VerifyResetOtp;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Domain.UnitTests.Common.Builders;
@@ -20,6 +19,7 @@ namespace TutorHub.Application.UnitTests.Features.Auth;
 
 public class PasswordValidationAndResetTests
 {
+    private readonly RecordingEmailSender _email = new();
     [Theory]
     [InlineData("Ab1234")]
     [InlineData("Ab12345")]
@@ -117,7 +117,6 @@ public class PasswordValidationAndResetTests
         var user = new UserBuilder().WithEmail("blocked@example.com").WithStatus(status).Build();
         user.PasswordHash = "$2a$12$originalhash";
         user.AccessFailedCount = 4;
-        user.TokenVersion = 3;
 
         var db = new Mock<IAppDbContext>();
         db.SetupGet(d => d.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { user }).Object);
@@ -127,14 +126,13 @@ public class PasswordValidationAndResetTests
             .ReturnsAsync(true);
 
         var hasher = new Mock<IPasswordHasher>();
-        var handler = new ResetPasswordCommandHandler(db.Object, StubClock.Instance, hasher.Object, store.Object);
+        var handler = new ResetPasswordCommandHandler(_email.CreateService(db.Object), db.Object, StubClock.Instance, hasher.Object, store.Object);
 
         var act = () => handler.Handle(new ResetPasswordCommand("blocked@example.com", "valid-token", "NewPass123!"), CancellationToken.None);
 
         await act.Should().ThrowAsync<ForbiddenException>();
         user.PasswordHash.Should().Be("$2a$12$originalhash");
         user.AccessFailedCount.Should().Be(4);
-        user.TokenVersion.Should().Be(3);
         db.Verify(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -147,7 +145,6 @@ public class PasswordValidationAndResetTests
         var user = new UserBuilder().WithEmail("locked@example.com").WithStatus(AccountStatus.Active).Build();
         user.AccessFailedCount = 4;
         user.LockoutEndAt = now.AddMinutes(10);
-        user.TokenVersion = 2;
 
         var activeToken = new RefreshTokenEntity
         {
@@ -158,13 +155,11 @@ public class PasswordValidationAndResetTests
             CreatedAt = now.AddHours(-1)
         };
         var notifications = new List<Notification>();
-        var emailDeliveries = new List<EmailDelivery>();
 
         var db = new Mock<IAppDbContext>();
         db.SetupGet(d => d.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { user }).Object);
         db.SetupGet(d => d.RefreshTokens).Returns(MockDbSetHelper.CreateMockDbSet(new List<RefreshTokenEntity> { activeToken }).Object);
         db.SetupGet(d => d.Notifications).Returns(MockDbSetHelper.CreateMockDbSet(notifications).Object);
-        db.SetupGet(d => d.EmailDeliveries).Returns(MockDbSetHelper.CreateMockDbSet(emailDeliveries).Object);
         db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
 
         var store = new Mock<IPasswordResetOtpStore>();
@@ -174,16 +169,15 @@ public class PasswordValidationAndResetTests
         var hasher = new Mock<IPasswordHasher>();
         hasher.Setup(h => h.HashPassword("NewStrongPass1!")).Returns("$2a$12$newhash");
 
-        var handler = new ResetPasswordCommandHandler(db.Object, clock, hasher.Object, store.Object);
+        var handler = new ResetPasswordCommandHandler(_email.CreateService(db.Object), db.Object, clock, hasher.Object, store.Object);
         var result = await handler.Handle(new ResetPasswordCommand("LOCKED@example.com", "valid-token", "NewStrongPass1!"), CancellationToken.None);
 
         result.Should().BeTrue();
         user.PasswordHash.Should().Be("$2a$12$newhash");
-        user.TokenVersion.Should().Be(3);
         user.AccessFailedCount.Should().Be(0);
         user.LockoutEndAt.Should().BeNull();
         activeToken.RevokedAt.Should().Be(now);
         notifications.Should().ContainSingle(n => n.Type == "PasswordReset");
-        emailDeliveries.Should().ContainSingle(e => e.ToEmail == user.Email);
+        _email.Sent.Should().ContainSingle(e => e.ToEmail == user.Email);
     }
 }

@@ -6,7 +6,6 @@ using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Media.CompleteUpload;
 using TutorHub.Application.Features.Media.GenerateUploadUrl;
 using TutorHub.Application.Features.Media.UploadMedia;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Enums;
 using TutorHub.Infrastructure.Persistence;
 using TutorHub.Infrastructure.Time;

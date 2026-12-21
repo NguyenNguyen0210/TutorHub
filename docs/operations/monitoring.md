@@ -4,7 +4,7 @@
 
 ## Structured Logging (Serilog)
 
-The API writes one event per line to stdout. Text is the default on Render and locally. Timestamps use UTC. Only interactive development terminals use ANSI colors. Set environment variables on the API process and restart it to change the output.
+The API writes one event per line to stdout. Text is the default on Render and locally. Timestamps use UTC. Both text and JSON use plain output without ANSI colors. Set environment variables on the API process and restart it to change the output.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -13,7 +13,7 @@ The API writes one event per line to stdout. Text is the default on Render and l
 | `Logging__IncludeStackTrace` | `true` in Development, otherwise `false` | Show up to 32 application frames instead of the first location. |
 | `Logging__SlowRequestThresholdMs` | `1000` | Positive HTTP duration threshold in milliseconds. |
 
-Text includes level, category, component, message and available context. JSON includes `@t`, `@l`, `@m`, `Category`, `Component`, `SourceContext` and selected scalar fields. Use `CorrelationId` for HTTP requests, `JobName` for workers and business IDs for financial operations. Never put user input in template literals. The console formatter omits raw exception messages, SQL and unapproved property values.
+Text includes level, category, component, message and available context. Categories are `HTTP`, `JOB`, `DB`, `REDIS` and `APP`. Filter by component for a specific handler or feature. JSON includes `@t`, `@l`, `@m`, `Category`, `Component`, `SourceContext` and selected scalar fields. Use `CorrelationId` for HTTP requests, `JobName` for workers and business IDs for financial operations. Never put user input in template literals. The console formatter omits raw exception messages, SQL and unapproved property values.
 
 ### Startup and background workers
 

@@ -6,6 +6,10 @@ public class TutorProfile
 {
     public Guid Id { get; set; }
 
+    public List<TutorEducation> Educations { get; } = new();
+    public List<TutorCertification> Certifications { get; } = new();
+    public List<TutorExperience> Experiences { get; } = new();
+
     // Identity
     public Guid UserId { get; set; }
     public User User { get; set; } = default!;

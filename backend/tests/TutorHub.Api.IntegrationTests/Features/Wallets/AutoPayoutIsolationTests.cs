@@ -11,7 +11,7 @@ using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Events;
+using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Bookings.CreateBooking;
 using TutorHub.Application.Features.Disputes.CreateDispute;
@@ -65,6 +65,109 @@ public class AutoPayoutIsolationTests : IntegrationTestBase
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task ConcurrentReminderJobs_NotifyEligibleParticipantsOnlyOnce(bool closing)
+    {
+        var (student, tutor, _, _, _, sessions) = await SeedPaidEnrollmentAsync();
+        var session = sessions[0];
+        var now = DateTime.UtcNow;
+        if (closing)
+        {
+            session.Schedule(now.AddHours(-13), now.AddHours(-12), now.AddDays(-3));
+            session.TryStartGracePeriod(now.AddHours(-11), TimeSpan.FromHours(12)).Should().BeTrue();
+        }
+        else
+        {
+            session.Schedule(now.AddHours(23), now.AddHours(24), now.AddDays(-1));
+        }
+
+        var reminder = closing
+            ? Reminder.ForGraceDeadline(session.Id, session.GracePeriodEndsAt!.Value, now.AddHours(-11))
+            : Reminder.ForClass(session.Id, session.StartAt!.Value, now.AddDays(-1))!;
+        Db.Reminders.Add(reminder);
+        await Db.SaveChangesAsync();
+        Db.ChangeTracker.Clear();
+
+        var scopes = Factory.Services.GetRequiredService<IServiceScopeFactory>();
+        var jwt = Scope.ServiceProvider.GetRequiredService<IJwtService>();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var tab = await SignalRRealtimeDeliveryTests.TestSignalRClient.ConnectAsync(
+            Factory, "notifications", jwt.GenerateAccessToken(student), timeout.Token);
+        await using var tutorTab = closing ? null : await SignalRRealtimeDeliveryTests.TestSignalRClient.ConnectAsync(
+            Factory, "notifications", jwt.GenerateAccessToken(tutor), timeout.Token);
+        var jobs = Enumerable.Range(0, 3).Select(_ =>
+            new SessionReminderJob(scopes, new MutableClock(now), NullLogger<SessionReminderJob>.Instance)).ToList();
+        await Task.WhenAll(jobs.Select(job => job.ProcessDueAsync(CancellationToken.None)));
+        await jobs[0].ProcessDueAsync(CancellationToken.None);
+
+        var type = closing ? NotificationTypes.GracePeriodClosingSoon : NotificationTypes.SessionReminderDue;
+        var reminders = await Db.Notifications.Where(n => n.Type == type &&
+            n.DeepLink != null && n.DeepLink.EndsWith(session.Id.ToString())).ToListAsync();
+        var recipients = closing ? new[] { student.Id } : new[] { student.Id, tutor.Id };
+        reminders.Select(n => n.UserId).Should().BeEquivalentTo(recipients);
+        foreach (var item in reminders)
+            Emails.Sent.Should().ContainSingle(m => m.CorrelationId == $"email:{item.Id}");
+        using var push = await tab.ReadInvocationAsync("ReceiveNotification", timeout.Token);
+        push.RootElement.GetProperty("arguments")[0].GetProperty("id").GetGuid()
+            .Should().Be(reminders.Single(n => n.UserId == student.Id).Id);
+        if (tutorTab != null)
+        {
+            using var tutorPush = await tutorTab.ReadInvocationAsync("ReceiveNotification", timeout.Token);
+            tutorPush.RootElement.GetProperty("arguments")[0].GetProperty("id").GetGuid()
+                .Should().Be(reminders.Single(n => n.UserId == tutor.Id).Id);
+        }
+        var saved = await Db.Reminders.AsNoTracking().SingleAsync(r => r.Id == reminder.Id);
+        saved.Status.Should().Be(ReminderStatus.Processed);
+        saved.ProcessedAt.Should().BeCloseTo(now, TimeSpan.FromMilliseconds(1));
+    }
+
+    [Fact]
+    public async Task ReminderScan_PagesPastStaleRowsAndSkipsExpiredAndFutureReminders()
+    {
+        var (student, tutor, _, _, _, sessions) = await SeedPaidEnrollmentAsync();
+        var now = DateTime.UtcNow;
+        var start = now.AddHours(23);
+        var created = now.AddDays(-1);
+        // More than one page with the same due time, left over from cancelled schedules.
+        var stale = Enumerable.Range(1, 101).Select(i =>
+        {
+            var session = new Session
+            {
+                Id = Guid.NewGuid(), EnrollmentId = sessions[0].EnrollmentId, SessionNumber = sessions.Count + i
+            };
+            session.Schedule(start, start.AddHours(1), created);
+            session.Cancel("Cancelled before the scan", created.AddHours(1));
+            Db.Sessions.Add(session);
+            return Reminder.ForClass(session.Id, start, created)!;
+        }).ToList();
+        Db.Reminders.AddRange(stale);
+
+        sessions[0].Schedule(now, now.AddHours(1), now.AddDays(-2));
+        var expired = Reminder.ForClass(sessions[0].Id, now, now.AddDays(-2))!;
+        sessions[1].Schedule(now.AddDays(3), now.AddDays(3).AddHours(1), now);
+        var future = Reminder.ForClass(sessions[1].Id, sessions[1].StartAt!.Value, now)!;
+        sessions[2].Schedule(now.AddDays(4), now.AddDays(4).AddHours(1), now);
+        var moved = Reminder.ForClass(sessions[2].Id, start, created)!;
+        Db.Reminders.AddRange(expired, future, moved);
+        await Db.SaveChangesAsync();
+        Db.ChangeTracker.Clear();
+
+        var job = new SessionReminderJob(Factory.Services.GetRequiredService<IServiceScopeFactory>(),
+            new MutableClock(now), NullLogger<SessionReminderJob>.Instance);
+        await job.ProcessDueAsync(CancellationToken.None);
+
+        var staleIds = stale.Select(r => r.Id).ToArray();
+        (await Db.Reminders.CountAsync(r => staleIds.Contains(r.Id) && r.Status == ReminderStatus.Cancelled))
+            .Should().Be(staleIds.Length);
+        (await Db.Reminders.SingleAsync(r => r.Id == expired.Id)).Status.Should().Be(ReminderStatus.Expired);
+        (await Db.Reminders.SingleAsync(r => r.Id == future.Id)).Status.Should().Be(ReminderStatus.Pending);
+        (await Db.Reminders.SingleAsync(r => r.Id == moved.Id)).Status.Should().Be(ReminderStatus.Cancelled);
+        (await Db.Notifications.AnyAsync(n => n.Type == NotificationTypes.SessionReminderDue &&
+            (n.UserId == student.Id || n.UserId == tutor.Id))).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task MissingLock_PreventsGraceTransitionAndPayout(bool expired)
     {
         var (_, _, tutor, _, _, sessions) = await SeedPaidEnrollmentAsync();
@@ -101,7 +204,7 @@ public class AutoPayoutIsolationTests : IntegrationTestBase
 
     [Fact]
     [Trait("Category", "CriticalFlow")]
-    public async Task EndedScheduledSession_OpensGracePeriodOnce_WithDurableOutbox()
+    public async Task EndedScheduledSession_OpensGracePeriodOnce_WithDurableNotifications()
     {
         var (_, _, _, _, _, sessions) = await SeedPaidEnrollmentAsync();
         var session = sessions[0];
@@ -118,18 +221,19 @@ public class AutoPayoutIsolationTests : IntegrationTestBase
         var awaiting = await Db.Sessions.AsNoTracking().SingleAsync(s => s.Id == session.Id);
         awaiting.Status.Should().Be(SessionStatus.AwaitingPayout);
         awaiting.GracePeriodEndsAt.Should().BeAfter(awaiting.GracePeriodStartedAt!.Value);
-        (await Db.OutboxMessages.AsNoTracking().CountAsync(m => m.AggregateId == session.Id &&
-            m.EventType == BusinessEventTypes.GracePeriodStarted)).Should().Be(1);
-        (await Db.OutboxMessages.AsNoTracking().CountAsync(m => m.AggregateId == session.Id &&
-            m.EventType == BusinessEventTypes.GracePeriodClosingSoon)).Should().Be(1);
+        (await Db.Notifications.CountAsync(n => n.Type == NotificationTypes.GracePeriodStarted &&
+            n.DeepLink != null && n.DeepLink.EndsWith(session.Id.ToString()))).Should().Be(2);
+        (await Db.Reminders.AsNoTracking().SingleAsync(r => r.SessionId == session.Id && r.Status == ReminderStatus.Pending))
+            .DueAt.Should().Be(awaiting.GracePeriodEndsAt!.Value.AddHours(-2));
 
         await job.ProcessAutoPayoutAsync(CancellationToken.None);
         (await Db.Sessions.AsNoTracking().SingleAsync(s => s.Id == session.Id)).Status
             .Should().Be(SessionStatus.AwaitingPayout);
-        (await Db.OutboxMessages.AsNoTracking().CountAsync(m => m.AggregateId == session.Id &&
-            m.EventType == BusinessEventTypes.GracePeriodStarted)).Should().Be(1);
-        (await Db.OutboxMessages.AsNoTracking().CountAsync(m => m.AggregateId == session.Id &&
-            m.EventType == BusinessEventTypes.GracePeriodClosingSoon)).Should().Be(1);
+        (await Db.Notifications.CountAsync(n => n.Type == NotificationTypes.GracePeriodStarted &&
+            n.DeepLink != null && n.DeepLink.EndsWith(session.Id.ToString()))).Should().Be(2);
+        awaiting = await Db.Sessions.AsNoTracking().SingleAsync(s => s.Id == session.Id);
+        (await Db.Reminders.AsNoTracking().SingleAsync(r => r.SessionId == session.Id && r.Status == ReminderStatus.Pending))
+            .DueAt.Should().Be(awaiting.GracePeriodEndsAt!.Value.AddHours(-2));
     }
 
     [Fact]
@@ -141,6 +245,7 @@ public class AutoPayoutIsolationTests : IntegrationTestBase
         var now = DateTime.UtcNow;
         session.Schedule(now.AddHours(-16), now.AddHours(-15));
         session.TryStartGracePeriod(now.AddHours(-14), TimeSpan.FromHours(12)).Should().BeTrue();
+        Db.Reminders.Add(Reminder.ForGraceDeadline(session.Id, session.GracePeriodEndsAt!.Value, now.AddHours(-14)));
         await Db.SaveChangesAsync();
         Db.ChangeTracker.Clear();
 
@@ -159,6 +264,8 @@ public class AutoPayoutIsolationTests : IntegrationTestBase
         var completed = await Db.Sessions.AsNoTracking().FirstAsync(s => s.Id == session.Id);
         completed.Status.Should().Be(SessionStatus.Completed);
         completed.IsPayoutReleased.Should().BeTrue();
+        (await Db.Reminders.AsNoTracking().SingleAsync(r => r.SessionId == session.Id))
+            .Status.Should().Be(ReminderStatus.Cancelled);
 
         var wallet = await Db.Wallets.AsNoTracking().FirstAsync(w => w.TutorProfileId == tutor.Id);
         wallet.PendingBalance.Should().Be(600_000m);
@@ -224,8 +331,8 @@ public class AutoPayoutIsolationTests : IntegrationTestBase
         (await Db.Transactions.AsNoTracking().CountAsync(t => t.SessionId == sessions[0].Id &&
             t.Type == TransactionType.SessionPayoutCredit)).Should().Be(0);
         (await Db.WalletTransactions.AsNoTracking().CountAsync(t => t.ReferenceId == sessions[0].Id)).Should().Be(0);
-        (await Db.OutboxMessages.AsNoTracking().CountAsync(m => m.AggregateId == sessions[0].Id &&
-            m.EventType == BusinessEventTypes.SessionCompleted)).Should().Be(0);
+        (await Db.Notifications.CountAsync(n => n.Type == NotificationTypes.SessionCompleted &&
+            n.DeepLink != null && n.DeepLink.EndsWith(sessions[0].Id.ToString()))).Should().Be(0);
         (await Db.Transactions.AsNoTracking().CountAsync(t => t.SessionId == sessions[1].Id &&
             t.Type == TransactionType.SessionPayoutCredit)).Should().Be(1);
     }
@@ -262,6 +369,7 @@ public class AutoPayoutIsolationTests : IntegrationTestBase
             var actor = new TestCurrentUserService();
             actor.Set(studentUser.Id, UserRole.Student);
             var disputeHandler = new CreateDisputeCommandHandler(
+                new RecordingEmailSender().CreateService(disputeScope.ServiceProvider.GetRequiredService<IAppDbContext>()),
                 disputeScope.ServiceProvider.GetRequiredService<IAppDbContext>(),
                 beforeDeadlineClock,
                 actor,
@@ -280,6 +388,7 @@ public class AutoPayoutIsolationTests : IntegrationTestBase
             var actor = new TestCurrentUserService();
             actor.Set(studentUser.Id, UserRole.Student);
             var disputeHandler = new CreateDisputeCommandHandler(
+                new RecordingEmailSender().CreateService(disputeScope.ServiceProvider.GetRequiredService<IAppDbContext>()),
                 disputeScope.ServiceProvider.GetRequiredService<IAppDbContext>(),
                 atDeadlineClock,
                 actor,
@@ -328,6 +437,7 @@ public class AutoPayoutIsolationTests : IntegrationTestBase
             var actor = new TestCurrentUserService();
             actor.Set(studentUser.Id, UserRole.Student);
             var handler = new CreateDisputeCommandHandler(
+                new RecordingEmailSender().CreateService(scope.ServiceProvider.GetRequiredService<IAppDbContext>()),
                 scope.ServiceProvider.GetRequiredService<IAppDbContext>(),
                 new MutableClock(deadline.AddMilliseconds(-50)),
                 actor,
@@ -462,7 +572,7 @@ public class AutoPayoutIsolationTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task CreateDispute_CancelsPendingClosingSoonOutbox_AndLiveGuardBlocksAlreadyClaimedEvent()
+    public async Task CreateDispute_ClearsClosingReminder()
     {
         var (studentUser, tutorUser, _, _, _, sessions) = await SeedPaidEnrollmentAsync();
         var session = sessions[0];
@@ -476,32 +586,14 @@ public class AutoPayoutIsolationTests : IntegrationTestBase
             NullLogger<AutoPayoutJob>.Instance);
         (await job.ProcessAutoPayoutAsync(CancellationToken.None)).Should().BeGreaterThan(0);
 
-        var pendingClosingSoon = await Db.OutboxMessages.AsNoTracking()
-            .SingleAsync(m => m.AggregateId == session.Id && m.EventType == BusinessEventTypes.GracePeriodClosingSoon);
-        pendingClosingSoon.Status.Should().Be(OutboxMessageStatus.Pending);
-
-        var closingEvent = JsonSerializer.Deserialize<GracePeriodClosingSoonEvent>(
-            pendingClosingSoon.Payload,
-            new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
-
+        (await Db.Reminders.AsNoTracking().SingleAsync(r => r.SessionId == session.Id)).Status.Should().Be(ReminderStatus.Pending);
         SetCurrentUser(studentUser.Id, UserRole.Student);
         await SendAsync(new CreateDisputeCommand(session.Id, DisputeReason.Other, "Tutor disconnected mid-session and never returned."));
 
-        var afterReportOutbox = await Db.OutboxMessages.AsNoTracking()
-            .SingleAsync(m => m.Id == pendingClosingSoon.Id);
-        afterReportOutbox.Status.Should().Be(OutboxMessageStatus.Cancelled);
-
-        // Even if a worker had already claimed the message into Processing before the report committed,
-        // dispatching GracePeriodClosingSoonEvent must emit 0 notifications and 0 emails.
-        using var dispatchScope = Factory.Services.CreateScope();
-        var publisher = dispatchScope.ServiceProvider.GetRequiredService<IPublisher>();
-        await publisher.Publish(closingEvent, CancellationToken.None);
-
+        (await Db.Reminders.AsNoTracking().SingleAsync(r => r.SessionId == session.Id)).Status.Should().Be(ReminderStatus.Cancelled);
         (await Db.Notifications.AsNoTracking()
-            .CountAsync(n => n.UserId == studentUser.Id && n.Type == BusinessEventTypes.GracePeriodClosingSoon))
+            .CountAsync(n => n.UserId == studentUser.Id && n.Type == NotificationTypes.GracePeriodClosingSoon))
             .Should().Be(0);
-        (await Db.EmailDeliveries.AsNoTracking()
-            .CountAsync(e => e.ToEmail == studentUser.Email && e.Subject.Contains("báo cáo sự cố")))
-            .Should().Be(0);
+        Emails.Sent.Should().NotContain(e => e.ToEmail == studentUser.Email && e.Subject.Contains("báo cáo sự cố"));
     }
 }

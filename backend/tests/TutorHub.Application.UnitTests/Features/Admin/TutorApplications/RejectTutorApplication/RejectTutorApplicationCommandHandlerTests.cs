@@ -2,18 +2,8 @@ using FluentAssertions;
 using Moq;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
 using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.TutorApplications.RejectTutorApplication;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Domain.UnitTests.Common.Builders;
@@ -30,7 +20,8 @@ public class RejectTutorApplicationCommandHandlerTests
 
     public RejectTutorApplicationCommandHandlerTests()
     {
-        _handler = new RejectTutorApplicationCommandHandler(_contextMock.Object, _currentUser, NoOpTransactionLock.Instance, _auditLogMock.Object);
+        _contextMock.Setup(c => c.Notifications).Returns(MockDbSetHelper.CreateMockDbSet(new List<Notification>()).Object);
+        _handler = new RejectTutorApplicationCommandHandler(new RecordingEmailSender().CreateService(_contextMock.Object), _contextMock.Object, _currentUser, NoOpTransactionLock.Instance, _auditLogMock.Object);
     }
 
     [Fact]
@@ -40,6 +31,7 @@ public class RejectTutorApplicationCommandHandlerTests
         var adminId = Guid.NewGuid();
         _currentUser.Set(adminId, UserRole.Admin);
         var user = new UserBuilder().WithRole(UserRole.Tutor).Build();
+        _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { user }).Object);
 
         var pendingApp = new TutorApplication
         {
@@ -124,6 +116,7 @@ public class RejectTutorApplicationCommandHandlerTests
         var adminId = Guid.NewGuid();
         _currentUser.Set(adminId, UserRole.Admin);
         var user = new UserBuilder().WithRole(UserRole.Tutor).Build();
+        _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { user }).Object);
 
         var pendingApp = new TutorApplication
         {
@@ -158,6 +151,7 @@ public class RejectTutorApplicationCommandHandlerTests
         var adminId = Guid.NewGuid();
         _currentUser.Set(adminId, UserRole.Admin);
         var user = new UserBuilder().WithRole(UserRole.Tutor).Build();
+        _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { user }).Object);
 
         var approvedApp = new TutorApplication
         {

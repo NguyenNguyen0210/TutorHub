@@ -55,7 +55,7 @@ services:
       # Development CORS defaults. Has no effect on `dotnet run`.
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
       ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-tutorhub};Username=${POSTGRES_USER:-tutorhub};Password=${POSTGRES_PASSWORD:-tutorhub}
-      # shared Redis for OAuth state, SignalR backplane, cache, cron locks.
+      # Redis stores password reset codes, tokens and rate limits.
       # Redis must be reachable for the API readiness check to pass.
       ConnectionStrings__Redis: redis:6379
       Redis__InstanceName: ${Redis__InstanceName:-tutorhub:}
@@ -65,7 +65,7 @@ services:
       Jwt__Secret: ${Jwt__Secret}
       Jwt__Issuer: ${Jwt__Issuer:-TutorHubAPI}
       Jwt__Audience: ${Jwt__Audience:-TutorHubClient}
-      Jwt__AccessTokenExpirationMinutes: 15
+      Jwt__AccessTokenExpirationMinutes: 5
       Jwt__RefreshTokenExpirationDays: 7
       # Required by RefreshTokenOptions & PasswordResetOptions.
       RefreshToken__Pepper: ${RefreshToken__Pepper}

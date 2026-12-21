@@ -15,13 +15,12 @@ internal sealed class ConsoleLogFormatter(IConfiguration configuration, bool dev
         StringComparison.OrdinalIgnoreCase);
     private readonly bool _stack = bool.TryParse(configuration["Logging:IncludeStackTrace"], out var enabled)
         ? enabled : development;
-    private readonly bool _color = development && !Console.IsOutputRedirected && Environment.GetEnvironmentVariable("NO_COLOR") is null;
 
     public void Format(LogEvent log, TextWriter output)
     {
-        var source = Scalar(log, "SourceContext") as string ?? "Startup";
+        var source = log.Properties.GetValueOrDefault("SourceContext") is ScalarValue { Value: string name }
+            ? name : "Startup";
         var component = source[(source.LastIndexOf('.') + 1)..];
-        var category = Category(source);
         var fields = new Dictionary<string, object?>();
         foreach (var (key, property) in log.Properties)
         {
@@ -34,9 +33,18 @@ internal sealed class ConsoleLogFormatter(IConfiguration configuration, bool dev
         if (log.Exception is { } error)
             Describe(error, fields);
 
-        if (fields.TryGetValue("Dependency", out var name))
-            category = name as string == "redis" ? "CACHE" : "DB";
-        if (fields.ContainsKey("NextMigration")) category = "DB";
+        var category = fields.GetValueOrDefault("Dependency") switch
+        {
+            "redis" => "REDIS",
+            "database" => "DB",
+            _ when fields.ContainsKey("NextMigration") => "DB",
+            _ when source.Contains("RequestLoggingMiddleware") || source.Contains("GlobalExceptionHandler") => "HTTP",
+            _ when source.EndsWith("Job", StringComparison.Ordinal) || source.Contains("BackgroundJobs") => "JOB",
+            _ when source.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal)
+                || source.StartsWith("Npgsql", StringComparison.Ordinal) || source.Contains(".Persistence.") => "DB",
+            _ when source.Contains(".Redis.") => "REDIS",
+            _ => "APP"
+        };
 
         var timestamp = log.Timestamp.UtcDateTime;
         if (_json)
@@ -53,26 +61,24 @@ internal sealed class ConsoleLogFormatter(IConfiguration configuration, bool dev
             return;
         }
 
-        var (level, color) = log.Level switch
+        var level = log.Level switch
         {
-            LogEventLevel.Verbose => ("VRB", 90),
-            LogEventLevel.Debug => ("DBG", 37),
-            LogEventLevel.Information => ("INF", 32),
-            LogEventLevel.Warning => ("WRN", 33),
-            LogEventLevel.Error => ("ERR", 31),
-            _ => ("FTL", 91)
+            LogEventLevel.Verbose => "VRB",
+            LogEventLevel.Debug => "DBG",
+            LogEventLevel.Information => "INF",
+            LogEventLevel.Warning => "WRN",
+            LogEventLevel.Error => "ERR",
+            _ => "FTL"
         };
-        if (_color) level = $"\u001b[{color}m{level}\u001b[0m";
-        var context = fields.Where(p => p.Key is not ("Application" or "EnvironmentName") && p.Value as string != component &&
-            !log.MessageTemplate.Tokens.OfType<PropertyToken>().Any(t => t.PropertyName == p.Key))
+        var renderedKeys = log.MessageTemplate.Tokens.OfType<PropertyToken>().Select(t => t.PropertyName).ToHashSet();
+        var context = fields
+            .Where(p => p.Key is not ("Application" or "EnvironmentName") && p.Value as string != component)
+            .Where(p => !renderedKeys.Contains(p.Key))
             .Select(p => $"{p.Key}={p.Value}");
         var suffix = string.Join(" ", context);
         output.WriteLine($"[{timestamp:yyyy-MM-dd HH:mm:ss.fff}Z] [{level}] [{category}] [{component}] {message}" +
             (suffix.Length == 0 ? "" : " | " + suffix));
     }
-
-    private static object? Scalar(LogEvent log, string key) =>
-        log.Properties.TryGetValue(key, out var p) && p is ScalarValue scalar ? scalar.Value : null;
 
     private static bool Safe(string key, object value)
     {
@@ -87,11 +93,12 @@ internal sealed class ConsoleLogFormatter(IConfiguration configuration, bool dev
         if (text.Length > 200 || text.Any(char.IsControl)) return false;
         return key switch
         {
+            "Channel" => text is "SignalR" or "SMTP",
             "Outcome" => text is "Initiated" or "Succeeded" or "Failed" or "Pending"
                 or "DuplicateIgnored" or "ManualReviewRequired" or "Recovered",
             "Endpoint" => text == "(unmatched)" || text.StartsWith('/') && !text.Contains('?'),
             "CorrelationId" or "RequestMethod" or "JobName" or "EnvironmentName" or "Runtime"
-                or "Application" or "ExceptionType" or "Dependency" or "HealthStatus" or "NextMigration"
+                or "Application" or "ErrorType" or "ExceptionType" or "Dependency" or "HealthStatus" or "NextMigration"
                 or "UseCase" or "EventType" or "RequestName" or "WorkerId" =>
                 text.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.' or '_' or '+'),
             _ => key.EndsWith("Id", StringComparison.Ordinal) && Guid.TryParse(text, out _)
@@ -107,14 +114,13 @@ internal sealed class ConsoleLogFormatter(IConfiguration configuration, bool dev
         using var writer = new StringWriter(CultureInfo.InvariantCulture);
         foreach (var token in log.MessageTemplate.Tokens)
         {
-            if (token is PropertyToken property)
-            {
-                if (!fields.TryGetValue(property.PropertyName, out var value)) writer.Write("[redacted]");
-                else if (value is IFormattable formatted)
-                    writer.Write(formatted.ToString(property.Format, CultureInfo.InvariantCulture));
-                else writer.Write(value);
-            }
-            else writer.Write(token);
+            if (token is not PropertyToken property)
+                writer.Write(token);
+            else if (!fields.TryGetValue(property.PropertyName, out var value))
+                writer.Write("[redacted]");
+            else
+                writer.Write(value is IFormattable formatted
+                    ? formatted.ToString(property.Format, CultureInfo.InvariantCulture) : value);
         }
         return writer.ToString().ReplaceLineEndings(" ");
     }
@@ -176,26 +182,4 @@ internal sealed class ConsoleLogFormatter(IConfiguration configuration, bool dev
         var location = string.Join(" <- ", trace);
         if (location.Length > 0) fields[_stack ? "StackTrace" : "Location"] = location;
     }
-
-    internal static string Category(string source) => source switch
-    {
-        _ when source.Contains("RequestLoggingMiddleware") || source.Contains("GlobalExceptionHandler") => "HTTP",
-        _ when source.EndsWith("Job", StringComparison.Ordinal) || source.Contains("BackgroundJobs") => "JOB",
-        _ when source.Contains("EntityFrameworkCore") || source.Contains("Persistence") || source.Contains("Npgsql") => "DB",
-        _ when source.Contains("Redis") || source.Contains("Cache") => "CACHE",
-        _ when source.Contains("Security") || source.Contains("Authorization") => "SECURITY",
-        _ when source.Contains(".Auth") => "AUTH",
-        _ when source.Contains("Payout") => "PAYOUT",
-        _ when source.Contains("PayBookingFromWallet") => "WALLET",
-        _ when source.Contains("Payment") || source.Contains("VnPay") => "PAYMENT",
-        _ when source.Contains("Wallet") || source.Contains("Withdrawal") => "WALLET",
-        _ when source.Contains("Booking") || source.Contains("Enrollment") => "BOOKING",
-        _ when source.Contains("Session") => "SESSION",
-        _ when source.Contains("Dispute") => "DISPUTE",
-        _ when source.Contains("Outbox") => "OUTBOX",
-        _ when source.Contains("Email") => "EMAIL",
-        _ when source.Contains("Storage") => "STORAGE",
-        _ when source.Contains("Realtime") || source.Contains("SignalR") => "REALTIME",
-        _ => "SYSTEM"
-    };
 }

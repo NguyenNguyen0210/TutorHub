@@ -1,158 +1,54 @@
 using System.Text.Json;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Services.DTOs;
 using TutorHub.Domain.Enums;
 
 namespace TutorHub.Application.Features.Services.GetServiceDetail;
 
-public class GetServiceDetailQueryHandler : IRequestHandler<GetServiceDetailQuery, ServiceDetailDto>
+public class GetServiceDetailQueryHandler(IAppDbContext db) : IRequestHandler<GetServiceDetailQuery, ServiceDetailDto>
 {
-    private readonly IAppDbContext _context;
-    private readonly IServiceDetailCacheService _cache;
-    private readonly IServiceScopeFactory? _scopeFactory;
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
-
-    public GetServiceDetailQueryHandler(
-        IAppDbContext context,
-        IServiceDetailCacheService? cache = null,
-        IServiceScopeFactory? scopeFactory = null)
-    {
-        _context = context;
-        _cache = cache ?? NoOpServiceDetailCacheService.Instance;
-        _scopeFactory = scopeFactory;
-    }
 
     public async Task<ServiceDetailDto> Handle(GetServiceDetailQuery request, CancellationToken cancellationToken)
     {
-        // Single lightweight PK projection checks existence, ownership, live public visibility,
-        // and live tutor rating together (eliminates anonymous 404 double queries, owner double loads,
-        // duplicate rating queries on cache miss, and stale visibility after Ban/Suspend/Suspension).
-        var access = await _context.Services
-            .AsNoTracking()
+        var visibleReviews = db.Reviews.AsNoTracking().Where(r => !r.IsRemoved);
+        var detail = await db.Services.AsNoTracking()
             .Where(s => s.Id == request.Id)
             .Select(s => new
             {
-                s.TutorProfileId,
-                s.Status,
-                TutorUserId = s.TutorProfile.UserId,
-                TutorUserStatus = s.TutorProfile.User.Status,
-                IsTutorApproved = s.TutorProfile.User.TutorApplications.Any(a => a.Status == TutorApplicationStatus.Approved),
-                TutorRatingSum = _context.Reviews
-                    .Where(r => !r.IsRemoved && r.Enrollment.TutorProfileId == s.TutorProfileId)
+                Service = s,
+                Tutor = s.TutorProfile,
+                TutorName = s.TutorProfile.User.FullName,
+                s.TutorProfile.User.AvatarUrl,
+                TutorStatus = s.TutorProfile.User.Status,
+                IsApproved = s.TutorProfile.User.TutorApplications.Any(a => a.Status == TutorApplicationStatus.Approved),
+                SubjectName = s.Subject.Name,
+                s.Subject.CategoryId,
+                CategoryName = s.Subject.Category.Name,
+                TutorRatingSum = visibleReviews.Where(r => r.Enrollment.TutorProfileId == s.TutorProfileId)
                     .Sum(r => (int?)r.Rating) ?? 0,
-                TutorReviewCount = _context.Reviews
-                    .Count(r => !r.IsRemoved && r.Enrollment.TutorProfileId == s.TutorProfileId)
+                TutorReviewCount = visibleReviews.Count(r => r.Enrollment.TutorProfileId == s.TutorProfileId),
+                EnrolledCount = db.Enrollments.Count(e => e.ServiceId == s.Id),
+                CompletedCount = db.Enrollments.Count(e => e.ServiceId == s.Id && e.Status == EnrollmentStatus.Completed),
+                StudentsTaught = db.Enrollments.Where(e => e.TutorProfileId == s.TutorProfileId)
+                    .Select(e => e.StudentProfileId).Distinct().Count()
             })
-            .FirstOrDefaultAsync(cancellationToken);
+            .SingleOrDefaultAsync(cancellationToken)
+            ?? throw new NotFoundException("Service", request.Id);
 
-        if (access == null)
+        var service = detail.Service;
+        var isOwner = request.CurrentUserId == detail.Tutor.UserId;
+        if (!isOwner && (service.Status != ServiceStatus.Published ||
+            detail.TutorStatus != AccountStatus.Active || !detail.IsApproved))
         {
             throw new NotFoundException("Service", request.Id);
         }
 
-        var liveTutorRating = access.TutorReviewCount == 0
+        var tutorRating = detail.TutorReviewCount == 0
             ? 0m
-            : Math.Round((decimal)access.TutorRatingSum / access.TutorReviewCount, 2);
-
-        var isOwner = request.CurrentUserId.HasValue && access.TutorUserId == request.CurrentUserId.Value;
-        if (isOwner)
-        {
-            return await LoadFromDbAsync(_context, request.Id, isOwner: true, liveTutorRating, access.TutorReviewCount, cancellationToken);
-        }
-
-        if (access.Status != ServiceStatus.Published ||
-            access.TutorUserStatus != AccountStatus.Active ||
-            !access.IsTutorApproved)
-        {
-            throw new NotFoundException("Service", request.Id);
-        }
-
-        // Public view: HybridCache supplies its own CancellationToken (cancelled only if all stampede
-        // waiters cancel) and runs against an isolated DI scope so canceling caller #1 cannot dispose
-        // the DbContext needed by caller #2.
-        var cached = await _cache.GetServiceDetailAsync(
-            request.Id,
-            async factoryCt =>
-            {
-                if (_scopeFactory != null)
-                {
-                    using var scope = _scopeFactory.CreateScope();
-                    var scopedDb = scope.ServiceProvider.GetRequiredService<IAppDbContext>();
-                    return await LoadFromDbAsync(scopedDb, request.Id, isOwner: false, liveTutorRating, access.TutorReviewCount, factoryCt);
-                }
-
-                return await LoadFromDbAsync(_context, request.Id, isOwner: false, liveTutorRating, access.TutorReviewCount, factoryCt);
-            },
-            cancellationToken);
-
-        return cached with
-        {
-            Tutor = cached.Tutor with
-            {
-                RatingAvg = liveTutorRating,
-                TotalReviews = access.TutorReviewCount
-            }
-        };
-    }
-
-    private static async Task<ServiceDetailDto> LoadFromDbAsync(
-        IAppDbContext db,
-        Guid serviceId,
-        bool isOwner,
-        decimal tutorRating,
-        int tutorReviewCount,
-        CancellationToken cancellationToken)
-    {
-        var service = await db.Services
-            .AsNoTracking()
-            .Include(s => s.Subject)
-                .ThenInclude(sub => sub.Category)
-            .Include(s => s.TutorProfile)
-                .ThenInclude(tp => tp.User)
-                    .ThenInclude(u => u.TutorApplications)
-            .FirstOrDefaultAsync(s => s.Id == serviceId, cancellationToken);
-
-        if (service == null)
-        {
-            throw new NotFoundException("Service", serviceId);
-        }
-
-        if (!isOwner)
-        {
-            var isApproved = service.TutorProfile.User.TutorApplications
-                .Any(a => a.Status == TutorApplicationStatus.Approved);
-
-            if (service.Status != ServiceStatus.Published ||
-                service.TutorProfile.User.Status != AccountStatus.Active ||
-                !isApproved)
-            {
-                throw new NotFoundException("Service", serviceId);
-            }
-        }
-
-        var enrolledCount = await db.Enrollments
-            .AsNoTracking()
-            .CountAsync(e => e.ServiceId == service.Id, cancellationToken);
-
-        var completedCount = await db.Enrollments
-            .AsNoTracking()
-            .CountAsync(e => e.ServiceId == service.Id && e.Status == EnrollmentStatus.Completed, cancellationToken);
-
-        var totalStudentsTaught = await db.Enrollments
-            .AsNoTracking()
-            .Where(e => e.TutorProfileId == service.TutorProfileId)
-            .Select(e => e.StudentProfileId)
-            .Distinct()
-            .CountAsync(cancellationToken);
-
-        var reviewsQuery = db.Reviews
-            .AsNoTracking()
-            .Where(r => !r.IsRemoved && r.Enrollment.ServiceId == service.Id);
+            : Math.Round((decimal)detail.TutorRatingSum / detail.TutorReviewCount, 2);
+        var reviewsQuery = visibleReviews.Where(r => r.Enrollment.ServiceId == service.Id);
 
         var recentReviewsList = await reviewsQuery
             .OrderByDescending(r => r.CreatedAt)
@@ -184,28 +80,28 @@ public class GetServiceDetailQueryHandler : IRequestHandler<GetServiceDetailQuer
 
         var tutorSnapshot = new ServiceTutorSnapshotDto(
             service.TutorProfileId,
-            service.TutorProfile.UserId,
-            service.TutorProfile.User.FullName,
-            service.TutorProfile.User.AvatarUrl,
-            service.TutorProfile.Bio,
-            service.TutorProfile.Education,
-            service.TutorProfile.ExperienceYears,
+            detail.Tutor.UserId,
+            detail.TutorName,
+            detail.AvatarUrl,
+            detail.Tutor.Bio,
+            detail.Tutor.Education,
+            detail.Tutor.ExperienceYears,
             tutorRating,
-            tutorReviewCount,
-            totalStudentsTaught,
-            service.TutorProfile.User.TutorApplications.Any(a => a.Status == TutorApplicationStatus.Approved)
+            detail.TutorReviewCount,
+            detail.StudentsTaught,
+            detail.IsApproved
         );
 
         var subjectSnapshot = new ServiceSubjectDto(
             service.SubjectId,
-            service.Subject.Name,
-            service.Subject.CategoryId,
-            service.Subject.Category.Name
+            detail.SubjectName,
+            detail.CategoryId,
+            detail.CategoryName
         );
 
         var metrics = new ServiceMetricsDto(
-            enrolledCount,
-            completedCount,
+            detail.EnrolledCount,
+            detail.CompletedCount,
             satisfactionRate
         );
 

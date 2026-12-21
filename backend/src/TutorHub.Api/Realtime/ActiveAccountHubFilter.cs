@@ -3,17 +3,7 @@ using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
 using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Domain.Enums;
 
 namespace TutorHub.Api.Realtime;
@@ -93,13 +83,12 @@ public sealed class ActiveAccountHubFilter(
     private async Task<bool> IsActiveAsync(ClaimsPrincipal? principal, CancellationToken cancellationToken)
     {
         if (!Guid.TryParse(principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId)
-            || !int.TryParse(principal.FindFirst("token_version")?.Value, out var version)
             || !long.TryParse(principal.FindFirst("exp")?.Value, out var expiry)
             || timeProvider.GetUtcNow().ToUnixTimeSeconds() >= expiry)
             return false;
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<IAppDbContext>();
         return await db.Users.AsNoTracking().AnyAsync(user => user.Id == userId
-            && user.Status == AccountStatus.Active && user.TokenVersion == version, cancellationToken);
+            && user.Status == AccountStatus.Active, cancellationToken);
     }
 }

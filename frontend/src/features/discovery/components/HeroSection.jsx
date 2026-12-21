@@ -1,10 +1,11 @@
+import SearchAutocomplete from './SearchAutocomplete';
 import React from 'react';
 import PropTypes from 'prop-types';
 import Icon from '@/shared/components/ui/Icon';
 
 const POPULAR_TAGS = ['Toán', 'IELTS', 'Lập trình', 'Vật lý'];
 
-export default function HeroSection({ searchKeyword, setSearchKeyword, onSearchSubmit }) {
+export default function HeroSection({ subjects, searchKeyword, setSearchKeyword, onSearchSubmit }) {
   const submitSearch = (value) => {
     const nextValue = value.trim();
     setSearchKeyword(nextValue);
@@ -13,7 +14,7 @@ export default function HeroSection({ searchKeyword, setSearchKeyword, onSearchS
 
   return (
     <section className="mkt-hero" aria-labelledby="marketplace-heading">
-      <div className="page-shell relative z-10">
+      <div className="page-shell relative z-10 focus-within:z-30">
         <div className="grid items-center gap-10 py-10 lg:min-h-[450px] lg:grid-cols-[minmax(0,1.05fr)_minmax(420px,.95fr)] lg:gap-14 lg:py-8">
           <div className="max-w-[720px]">
             <h1 id="marketplace-heading" className="mkt-display text-[38px] leading-[1.1] tracking-[-0.025em] text-[color:var(--mkt-ink)] sm:text-[48px] lg:text-[54px]">
@@ -26,7 +27,7 @@ export default function HeroSection({ searchKeyword, setSearchKeyword, onSearchS
             </p>
 
             <form
-              className="mkt-search mt-8"
+              className="relative mkt-search mt-8"
               role="search"
               aria-label="Tìm kiếm gia sư"
               onSubmit={(event) => {
@@ -36,7 +37,9 @@ export default function HeroSection({ searchKeyword, setSearchKeyword, onSearchS
             >
               <Icon name="search" size="md" strokeWidth={1.8} className="mkt-search-icon" />
               <label htmlFor="marketplace-search" className="sr-only">Môn học hoặc tên gia sư</label>
-              <input
+              <SearchAutocomplete
+                subjects={subjects}
+                onSelect={(value) => { setSearchKeyword(value); onSearchSubmit(value); }}
                 id="marketplace-search"
                 type="search"
                 value={searchKeyword}
@@ -77,6 +80,7 @@ export default function HeroSection({ searchKeyword, setSearchKeyword, onSearchS
 }
 
 HeroSection.propTypes = {
+  subjects: PropTypes.array.isRequired,
   searchKeyword: PropTypes.string.isRequired,
   setSearchKeyword: PropTypes.func.isRequired,
   onSearchSubmit: PropTypes.func.isRequired,

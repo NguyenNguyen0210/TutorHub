@@ -2,7 +2,7 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
-using TutorHub.Application.Common.Events;
+using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Bookings.CreateBooking;
 using TutorHub.Application.Features.Bookings.ProcessBookingTimeouts;
@@ -25,7 +25,7 @@ public class BackgroundJobsConcurrencyTests : IntegrationTestBase
 
     [Fact]
     [Trait("Category", "CriticalFlow")]
-    public async Task ConcurrentAutoPayoutWorkers_GracePeriodStart_ProducesSingleTransitionAndOutbox()
+    public async Task ConcurrentAutoPayoutWorkers_GracePeriodStart_ProducesSingleTransitionAndNotifications()
     {
         var (_, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
         var (studentUser, student, service) = await SeedHelper.SeedMarketplaceAsync(Db, tutor, admin.Id);
@@ -61,15 +61,17 @@ public class BackgroundJobsConcurrencyTests : IntegrationTestBase
         var fresh = await Db.Sessions.AsNoTracking().SingleAsync(s => s.Id == session.Id);
         fresh.Status.Should().Be(SessionStatus.AwaitingPayout);
 
-        (await Db.OutboxMessages.AsNoTracking().CountAsync(m =>
-            m.AggregateId == session.Id && m.EventType == BusinessEventTypes.GracePeriodStarted)).Should().Be(1);
-        (await Db.OutboxMessages.AsNoTracking().CountAsync(m =>
-            m.AggregateId == session.Id && m.EventType == BusinessEventTypes.GracePeriodClosingSoon)).Should().Be(1);
+        (await Db.Notifications.CountAsync(n => n.Type == NotificationTypes.GracePeriodStarted &&
+            n.DeepLink != null && n.DeepLink.EndsWith(session.Id.ToString()))).Should().Be(2);
+        var reminder = await Db.Reminders.AsNoTracking().SingleAsync(r => r.SessionId == session.Id);
+        reminder.Type.Should().Be(ReminderType.GracePeriodClosingSoon);
+        reminder.Status.Should().Be(ReminderStatus.Pending);
+        reminder.DueAt.Should().Be(fresh.GracePeriodEndsAt!.Value.AddHours(-2));
     }
 
     [Fact]
     [Trait("Category", "CriticalFlow")]
-    public async Task ConcurrentAutoPayoutWorkers_ExpiredGracePeriod_NeverDoublePaysOrDuplicatesLedgerOrOutbox()
+    public async Task ConcurrentAutoPayoutWorkers_ExpiredGracePeriod_NeverDoublePaysOrDuplicatesLedgerOrNotifications()
     {
         var (_, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
         var (studentUser, student, service) = await SeedHelper.SeedMarketplaceAsync(Db, tutor, admin.Id);
@@ -115,12 +117,10 @@ public class BackgroundJobsConcurrencyTests : IntegrationTestBase
             t.SessionId == session.Id && t.Type == TransactionType.SessionPayoutCredit);
         (await Db.WalletTransactions.AsNoTracking().CountAsync(t =>
             t.ReferenceId == session.Id && t.Type == WalletTransactionType.SessionPayoutCredit)).Should().Be(1);
-        (await Db.OutboxMessages.AsNoTracking().CountAsync(m =>
-            m.AggregateId == session.Id && m.EventType == BusinessEventTypes.SessionCompleted)).Should().Be(1);
-        (await Db.OutboxMessages.AsNoTracking().CountAsync(m =>
-            m.AggregateId == payoutTx.Id && m.EventType == BusinessEventTypes.EarningCreated)).Should().Be(1);
-        (await Db.OutboxMessages.AsNoTracking().CountAsync(m =>
-            m.EventType == BusinessEventTypes.EarningCreated && m.Payload.Contains(session.Id.ToString()))).Should().Be(1);
+        var types = await Db.Notifications.Where(n => n.DeepLink != null && n.DeepLink.EndsWith(session.Id.ToString()))
+            .Select(n => n.Type).ToListAsync();
+        types.Count(t => t == NotificationTypes.SessionCompleted).Should().Be(2);
+        types.Count(t => t == NotificationTypes.EarningCreated).Should().Be(1);
     }
 
     [Fact]

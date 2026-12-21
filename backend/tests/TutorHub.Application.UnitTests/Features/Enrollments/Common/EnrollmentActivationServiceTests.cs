@@ -4,7 +4,6 @@ using Moq;
 using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Features.Enrollments.Common;
 using TutorHub.Application.Options;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Domain.UnitTests.Common.Builders;
@@ -24,14 +23,12 @@ public class EnrollmentActivationServiceTests
     private readonly Mock<IAppDbContext> _contextMock = new();
     private readonly List<Wallet> _wallets = new();
     private readonly List<WalletTransaction> _walletTransactions = new();
-    private readonly List<OutboxMessage> _outbox = new();
 
     public EnrollmentActivationServiceTests()
     {
         _contextMock.Setup(c => c.Wallets).Returns(MockDbSetHelper.CreateMockDbSet(_wallets).Object);
         _contextMock.Setup(c => c.WalletTransactions).Returns(MockDbSetHelper.CreateMockDbSet(_walletTransactions).Object);
         _contextMock.Setup(c => c.Enrollments).Returns(MockDbSetHelper.CreateMockDbSet(new List<Enrollment>()).Object);
-        _contextMock.Setup(c => c.OutboxMessages).Returns(MockDbSetHelper.CreateMockDbSet(_outbox).Object);
     }
 
     private static IOptions<PlatformFeeOptions> CreateOptions(decimal? feeRate) =>

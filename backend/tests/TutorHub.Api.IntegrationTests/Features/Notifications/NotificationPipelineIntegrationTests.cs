@@ -1,14 +1,10 @@
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
-using TutorHub.Application.Common.Events;
+using Microsoft.Extensions.DependencyInjection;
 using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Features.Notifications;
-using TutorHub.Application.Features.Notifications.EventHandlers;
 using TutorHub.Application.Features.Notifications.GetMyNotifications;
 using TutorHub.Application.Features.Notifications.MarkAllNotificationsAsRead;
-using TutorHub.Application.Options;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 
@@ -18,11 +14,13 @@ public class NotificationPipelineIntegrationTests : IntegrationTestBase
 {
     public NotificationPipelineIntegrationTests(IntegrationWebApplicationFactory factory) : base(factory) { }
 
-    private NotificationWriter CreateWriter() => new(
-        Db,
-        StubIntegrationClock.Instance,
-        Options.Create(new EmailOptions { SiteUrl = "http://localhost:5173" }),
-        NullLogger<NotificationWriter>.Instance);
+    private async Task NotifyAsync(ReportResolvedNotice notice)
+    {
+        var service = Scope.ServiceProvider.GetRequiredService<NotificationService>();
+        var messages = await service.CreateAsync(notice, CancellationToken.None);
+        await Db.SaveChangesAsync();
+        await service.SendAsync(messages, CancellationToken.None);
+    }
 
     private async Task<User> SeedActiveUserAsync(UserRole role, string prefix)
     {
@@ -52,7 +50,7 @@ public class NotificationPipelineIntegrationTests : IntegrationTestBase
             Db.Notifications.Add(new Notification
             {
                 Id = id, UserId = user.Id, DeduplicationKey = id.ToString(), Title = "Notice", Message = "Same timestamp",
-                Type = BusinessEventTypes.PaymentSucceeded, CreatedAt = time
+                Type = NotificationTypes.PaymentSucceeded, CreatedAt = time
             });
         await Db.SaveChangesAsync();
 
@@ -77,7 +75,7 @@ public class NotificationPipelineIntegrationTests : IntegrationTestBase
             UserId = userA.Id,
             Title = "Unread 1",
             Message = "Message 1",
-            Type = BusinessEventTypes.PaymentSucceeded,
+            Type = NotificationTypes.PaymentSucceeded,
             CreatedAt = DateTime.UtcNow.AddMinutes(-10)
         };
         var aUnread2 = new Notification
@@ -86,7 +84,7 @@ public class NotificationPipelineIntegrationTests : IntegrationTestBase
             UserId = userA.Id,
             Title = "Unread 2",
             Message = "Message 2",
-            Type = BusinessEventTypes.SessionScheduled,
+            Type = NotificationTypes.SessionScheduled,
             CreatedAt = DateTime.UtcNow.AddMinutes(-5)
         };
         var aAlreadyRead = new Notification
@@ -95,7 +93,7 @@ public class NotificationPipelineIntegrationTests : IntegrationTestBase
             UserId = userA.Id,
             Title = "Read",
             Message = "Already read",
-            Type = BusinessEventTypes.SessionCompleted,
+            Type = NotificationTypes.SessionCompleted,
             CreatedAt = DateTime.UtcNow.AddDays(-2)
         };
         aAlreadyRead.MarkAsRead(originalReadAt);
@@ -105,7 +103,7 @@ public class NotificationPipelineIntegrationTests : IntegrationTestBase
             UserId = userB.Id,
             Title = "Other user",
             Message = "Should remain unread",
-            Type = BusinessEventTypes.PaymentSucceeded,
+            Type = NotificationTypes.PaymentSucceeded,
             CreatedAt = DateTime.UtcNow.AddMinutes(-1)
         };
 
@@ -132,11 +130,58 @@ public class NotificationPipelineIntegrationTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task NotificationWriter_PartialDedup_SkipsExistingRecipientAndInsertsMissingRecipient()
+    public async Task SameNoticeBeforeSave_IsCreatedAndDeliveredOnce()
+    {
+        var user = await SeedActiveUserAsync(UserRole.Student, "same-notice");
+        var service = Scope.ServiceProvider.GetRequiredService<NotificationService>();
+        var notice = new ReportCreatedNotice(Guid.NewGuid(), Guid.NewGuid(), user.Id, "Spam");
+
+        var first = await service.CreateAsync(notice, CancellationToken.None);
+        var duplicate = await service.CreateAsync(notice, CancellationToken.None);
+
+        first.Should().ContainSingle();
+        duplicate.Should().BeEmpty();
+        Emails.Sent.Should().NotContain(e => e.ToEmail == user.Email);
+        await Db.SaveChangesAsync();
+        await service.SendAsync(first, CancellationToken.None);
+
+        (await Db.Notifications.CountAsync(n => n.EventId == notice.EventId)).Should().Be(1);
+        Emails.Sent.Should().ContainSingle(e => e.ToEmail == user.Email);
+    }
+
+    [Fact]
+    public async Task ServiceReusedAfterRollback_OnlySendsCommittedMessages()
+    {
+        var first = await SeedActiveUserAsync(UserRole.Student, "rolled-back");
+        var second = await SeedActiveUserAsync(UserRole.Tutor, "committed");
+        var service = Scope.ServiceProvider.GetRequiredService<NotificationService>();
+        var cancelled = new ReportCreatedNotice(Guid.NewGuid(), Guid.NewGuid(), first.Id, "Spam");
+
+        await using (var transaction = await Db.Database.BeginTransactionAsync())
+        {
+            await service.CreateAsync(cancelled, CancellationToken.None);
+            await Db.SaveChangesAsync();
+            await transaction.RollbackAsync();
+        }
+        Db.ChangeTracker.Clear();
+
+        var committed = new ReportCreatedNotice(Guid.NewGuid(), Guid.NewGuid(), second.Id, "Spam");
+        var messages = await service.CreateAsync(committed, CancellationToken.None);
+        await Db.SaveChangesAsync();
+        await service.SendAsync(messages, CancellationToken.None);
+
+        (await Db.Notifications.AnyAsync(n => n.EventId == cancelled.EventId)).Should().BeFalse();
+        (await Db.Notifications.CountAsync(n => n.EventId == committed.EventId)).Should().Be(1);
+        Emails.Sent.Should().NotContain(e => e.ToEmail == first.Email);
+        Emails.Sent.Should().ContainSingle(e => e.ToEmail == second.Email);
+    }
+
+    [Fact]
+    public async Task NotificationService_PartialDedup_SkipsExistingRecipientAndInsertsMissingRecipient()
     {
         var reporter = await SeedActiveUserAsync(UserRole.Student, "reporter");
         var reported = await SeedActiveUserAsync(UserRole.Tutor, "reported");
-        var domainEvent = new ReportResolvedEvent(
+        var domainEvent = new ReportResolvedNotice(
             ReportId: Guid.NewGuid(),
             ReportedUserId: reported.Id,
             ReporterUserId: reporter.Id,
@@ -157,8 +202,7 @@ public class NotificationPipelineIntegrationTests : IntegrationTestBase
         });
         await Db.SaveChangesAsync();
 
-        var handler = new DisputeNotificationHandler(CreateWriter());
-        await handler.Handle(domainEvent, CancellationToken.None);
+        await NotifyAsync(domainEvent);
 
         var notifications = await Db.Notifications.AsNoTracking()
             .Where(n => n.DeduplicationKey == NotificationIdentity.ForEvent(domainEvent))
@@ -167,10 +211,8 @@ public class NotificationPipelineIntegrationTests : IntegrationTestBase
         notifications.Should().ContainSingle(n => n.UserId == reporter.Id);
         notifications.Should().ContainSingle(n => n.UserId == reported.Id);
 
-        var deliveries = await Db.EmailDeliveries.AsNoTracking()
-            .Where(e => e.UserId == reporter.Id || e.UserId == reported.Id)
-            .ToListAsync();
-        deliveries.Should().ContainSingle(e => e.UserId == reported.Id);
+        Emails.Sent.Should().ContainSingle(e => e.ToEmail == reported.Email);
+        Emails.Sent.Should().NotContain(e => e.ToEmail == reporter.Email);
     }
 
     [Fact]
@@ -178,14 +220,16 @@ public class NotificationPipelineIntegrationTests : IntegrationTestBase
     {
         var reporter = await SeedActiveUserAsync(UserRole.Student, "rep-created");
         var target = await SeedActiveUserAsync(UserRole.Tutor, "target");
-        var domainEvent = new ReportCreatedEvent(
+        var domainEvent = new ReportCreatedNotice(
             ReportId: Guid.NewGuid(),
             ReporterUserId: reporter.Id,
             TargetUserId: target.Id,
             Reason: "Spam");
 
-        var handler = new DisputeNotificationHandler(CreateWriter());
-        await handler.Handle(domainEvent, CancellationToken.None);
+        var service = Scope.ServiceProvider.GetRequiredService<NotificationService>();
+        var messages = await service.CreateAsync(domainEvent, CancellationToken.None);
+        await Db.SaveChangesAsync();
+        await service.SendAsync(messages, CancellationToken.None);
 
         var notification = await Db.Notifications.AsNoTracking()
             .SingleAsync(n => n.UserId == target.Id && n.EventId == domainEvent.EventId);
@@ -199,15 +243,14 @@ public class NotificationPipelineIntegrationTests : IntegrationTestBase
         var reporter = await SeedActiveUserAsync(UserRole.Student, "rep-ok");
         var reported = await SeedActiveUserAsync(UserRole.Tutor, "warned");
         var reportId = Guid.NewGuid();
-        var domainEvent = new ReportResolvedEvent(
+        var domainEvent = new ReportResolvedNotice(
             ReportId: reportId,
             ReportedUserId: reported.Id,
             ReporterUserId: reporter.Id,
             Decision: "WarningIssued",
             Resolution: "Nhắc nhở tuân thủ nội quy");
 
-        var handler = new DisputeNotificationHandler(CreateWriter());
-        await handler.Handle(domainEvent, CancellationToken.None);
+        await NotifyAsync(domainEvent);
 
         var notifications = await Db.Notifications.AsNoTracking()
             .Where(n => n.EventId == domainEvent.EventId)
@@ -228,11 +271,7 @@ public class NotificationPipelineIntegrationTests : IntegrationTestBase
         warnedNotif.Message.Should().NotContain(reporter.FullName);
         warnedNotif.Message.Should().NotContain(reporter.Email);
 
-        var deliveries = await Db.EmailDeliveries.AsNoTracking()
-            .Where(e => e.NotificationId == reporterNotif.Id || e.NotificationId == warnedNotif.Id)
-            .ToDictionaryAsync(e => e.UserId);
-
-        deliveries[reporter.Id].Body.Should().Contain($"http://localhost:5173/app/notifications/{reporterNotif.Id}");
-        deliveries[reported.Id].Body.Should().Contain($"http://localhost:5173/app/notifications/{warnedNotif.Id}");
+        Emails.Sent.Single(e => e.ToEmail == reporter.Email).Body.Should().Contain($"/app/notifications/{reporterNotif.Id}");
+        Emails.Sent.Single(e => e.ToEmail == reported.Email).Body.Should().Contain($"/app/notifications/{warnedNotif.Id}");
     }
 }

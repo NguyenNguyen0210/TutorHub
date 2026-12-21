@@ -1,11 +1,10 @@
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Abstractions.Auditing;
 using TutorHub.Application.Abstractions.Concurrency;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Events;
-using TutorHub.Application.Common.Exceptions;
+using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Features.Bookings.DTOs;
+using TutorHub.Application.Features.Notifications;
+using TutorHub.Application.Features.Reminders;
 using TutorHub.Application.Features.Sessions.Scheduling;
 using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.Wallets.Common;
@@ -36,6 +35,7 @@ public interface IEnrollmentCancellationService
 
 public sealed class EnrollmentCancellationService : IEnrollmentCancellationService
 {
+    private readonly NotificationService _notifications;
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly IAuditLogService _auditLogService;
@@ -44,6 +44,7 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
     private readonly ITransactionLock _transactionLock;
 
     public EnrollmentCancellationService(
+        NotificationService notifications,
         IAppDbContext context,
         IClock clock,
         IAuditLogService auditLogService,
@@ -51,6 +52,7 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
         ISessionSchedulePolicy policy,
         ITransactionLock transactionLock)
     {
+        _notifications = notifications;
         _context = context;
         _clock = clock;
         _auditLogService = auditLogService;
@@ -143,10 +145,12 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
         }
 
         var refundAmount = enrollment.Cancel(trimmedReason, request.CancelledBy, now);
+        await ReminderSchedulingService.CancelPendingAsync(_context, allSessionIds, cancellationToken);
 
         // 4. Financial Escrow Adjustment & Direct Student-Wallet Refund inside the same transaction.
         try
         {
+            IReadOnlyList<NotificationMessage> refundMessages = [];
             if (refundAmount > 0)
             {
                 var lockedWallets = await WalletLockHelper.LockByUserIdsAsync(
@@ -205,23 +209,11 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
                 refundTx.SettlementRequired = false;
                 _context.Transactions.Add(refundTx);
 
-                _context.AddOutboxMessage(new RefundCreatedEvent(
+                refundMessages = await _notifications.CreateAsync(new RefundCompletedNotice(
                     enrollment.Id,
                     enrollment.StudentProfile.UserId,
                     new MoneyDto(refundAmount),
-                    refundTx.Id,
-                    Guid.NewGuid(),
-                    1,
-                    now));
-
-                _context.AddOutboxMessage(new RefundCompletedEvent(
-                    enrollment.Id,
-                    enrollment.StudentProfile.UserId,
-                    new MoneyDto(refundAmount),
-                    refundTx.Id,
-                    Guid.NewGuid(),
-                    1,
-                    now));
+                    refundTx.Id) { OccurredAt = now }, cancellationToken);
             }
 
             await _auditLogService.LogAsync(
@@ -233,22 +225,16 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
                 newValues: new { status = "Cancelled", reason = trimmedReason, refundAmount },
                 cancellationToken: cancellationToken);
 
-            _context.AddOutboxMessage(new EnrollmentCancelledEvent(
+            var messages = await _notifications.CreateAsync(new EnrollmentCancelledNotice(
                 enrollment.Id,
                 enrollment.StudentProfile.UserId,
                 enrollment.TutorProfile.UserId,
                 request.ActorUserId,
-                trimmedReason));
-
-            // Cancel all pending 24h reminders in a single batch ExecuteUpdateAsync inside this transaction.
-            var cancelledSessionIds = enrollment.Sessions
-                .Where(s => s.Status == SessionStatus.Cancelled)
-                .Select(s => s.Id)
-                .ToList();
-            await _context.CancelPendingOutboxMessagesAsync(cancelledSessionIds, BusinessEventTypes.SessionReminderDue, cancellationToken);
+                trimmedReason), cancellationToken);
 
             await _context.SaveChangesAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
+            await _notifications.SendAsync([.. refundMessages, .. messages], cancellationToken);
         }
         catch
         {

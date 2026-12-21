@@ -1,7 +1,5 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Domain.Enums;
 
 namespace TutorHub.Application.Features.Wishlist.RemoveWishlistItem;

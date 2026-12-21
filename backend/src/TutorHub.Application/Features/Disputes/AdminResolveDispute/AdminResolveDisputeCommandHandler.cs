@@ -1,13 +1,11 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Concurrency;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Events;
-using TutorHub.Application.Common.Exceptions;
+using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Features.Disputes.DTOs;
+using TutorHub.Application.Features.Notifications;
+using TutorHub.Application.Features.Reminders;
 using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.Wallets.Common;
 using TutorHub.Domain.Entities;
@@ -18,6 +16,7 @@ namespace TutorHub.Application.Features.Disputes.AdminResolveDispute;
 
 public class AdminResolveDisputeCommandHandler : IRequestHandler<AdminResolveDisputeCommand, DisputeDto>
 {
+    private readonly NotificationService _notifications;
     private readonly ITransactionLock _transactionLock;
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
@@ -26,6 +25,7 @@ public class AdminResolveDisputeCommandHandler : IRequestHandler<AdminResolveDis
     private readonly IStudentWalletService _studentWalletService;
 
     public AdminResolveDisputeCommandHandler(
+        NotificationService notifications,
         IAppDbContext context,
         IClock clock,
         IAuditLogService auditLogService,
@@ -34,6 +34,7 @@ public class AdminResolveDisputeCommandHandler : IRequestHandler<AdminResolveDis
         ITransactionLock transactionLock)
     {
         _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
+        _notifications = notifications;
         _context = context;
         _clock = clock;
         _auditLogService = auditLogService;
@@ -56,19 +57,21 @@ public class AdminResolveDisputeCommandHandler : IRequestHandler<AdminResolveDis
 
             ValidateResolution(dispute, session, request);
 
+            IReadOnlyList<NotificationMessage> refundMessages = [];
             if (request.Decision == DisputeResolutionDecision.DismissedNoFinancialChange)
             {
                 DismissDispute(dispute, session, adminId, request.AdminNotes, now);
             }
             else
             {
-                await ResolveFinanciallyAsync(dispute, session, enrollment, request, adminId, now, cancellationToken);
+                refundMessages = await ResolveFinanciallyAsync(dispute, session, enrollment, request, adminId, now, cancellationToken);
             }
 
-            await RecordResolutionAsync(dispute, enrollment, previousStatus, request, adminId, cancellationToken);
+            var resolution = await RecordResolutionAsync(dispute, enrollment, previousStatus, request, adminId, cancellationToken);
 
             await _context.SaveChangesAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
+            await _notifications.SendAsync([.. refundMessages, .. resolution], cancellationToken);
 
             return MapToDto(dispute, session);
         }
@@ -141,7 +144,7 @@ public class AdminResolveDisputeCommandHandler : IRequestHandler<AdminResolveDis
         dispute.ReleaseFinancialHold(adminId, now);
     }
 
-    private async Task ResolveFinanciallyAsync(
+    private async Task<IReadOnlyList<NotificationMessage>> ResolveFinanciallyAsync(
         Dispute dispute,
         Session session,
         Enrollment enrollment,
@@ -240,6 +243,7 @@ public class AdminResolveDisputeCommandHandler : IRequestHandler<AdminResolveDis
             _context.WalletTransactions.Add(tutorLedger);
         }
 
+        IReadOnlyList<NotificationMessage> refundMessages = [];
         if (allocation.StudentRefund > 0)
         {
             await _studentWalletService.CreditRefundAsync(
@@ -270,33 +274,23 @@ public class AdminResolveDisputeCommandHandler : IRequestHandler<AdminResolveDis
             refundTx.SettlementRequired = false;
             _context.Transactions.Add(refundTx);
 
-            _context.AddOutboxMessage(new RefundCreatedEvent(
+            refundMessages = await _notifications.CreateAsync(new RefundCompletedNotice(
                 enrollment.Id,
                 enrollment.StudentProfile.UserId,
                 new MoneyDto(allocation.StudentRefund),
-                refundTx.Id,
-                Guid.NewGuid(),
-                1,
-                now));
-
-            _context.AddOutboxMessage(new RefundCompletedEvent(
-                enrollment.Id,
-                enrollment.StudentProfile.UserId,
-                new MoneyDto(allocation.StudentRefund),
-                refundTx.Id,
-                Guid.NewGuid(),
-                1,
-                now));
+                refundTx.Id) { OccurredAt = now }, cancellationToken);
         }
 
         session.CompleteByAdmin(adminId, request.AdminNotes, "DisputeAdminResolution", now, releasePayout: allocation.TutorGross > 0);
+        await ReminderSchedulingService.CancelPendingAsync(_context, [session.Id], cancellationToken);
         enrollment.EvaluateCompletion(now);
 
         dispute.ResolveByAdmin(adminId, request.Decision, request.AdminNotes, now, affectsFinancial: true);
         dispute.ReleaseFinancialHold(adminId, now);
+        return refundMessages;
     }
 
-    private async Task RecordResolutionAsync(
+    private async Task<IReadOnlyList<NotificationMessage>> RecordResolutionAsync(
         Dispute dispute,
         Enrollment enrollment,
         DisputeStatus previousStatus,
@@ -304,12 +298,12 @@ public class AdminResolveDisputeCommandHandler : IRequestHandler<AdminResolveDis
         Guid adminId,
         CancellationToken cancellationToken)
     {
-        _context.AddOutboxMessage(new DisputeResolvedEvent(
+        var messages = await _notifications.CreateAsync(new DisputeResolvedNotice(
             dispute.Id,
             enrollment.Id,
             enrollment.StudentProfile.UserId,
             enrollment.TutorProfile.UserId,
-            request.Decision.ToString()));
+            request.Decision.ToString()), cancellationToken);
 
         await _auditLogService.LogAsync(
             action: "DisputeResolved",
@@ -319,6 +313,7 @@ public class AdminResolveDisputeCommandHandler : IRequestHandler<AdminResolveDis
             oldValues: new { Status = previousStatus.ToString() },
             newValues: new { Status = dispute.Status.ToString(), Decision = request.Decision.ToString(), request.AdminNotes },
             cancellationToken: cancellationToken);
+        return messages;
     }
 
     private static DisputeDto MapToDto(Dispute dispute, Session session)

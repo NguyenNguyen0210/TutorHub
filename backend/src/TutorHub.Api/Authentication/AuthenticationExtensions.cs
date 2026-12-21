@@ -1,20 +1,7 @@
 using System.Text;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
-using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
-using TutorHub.Domain.Enums;
 using TutorHub.Infrastructure.Authentication.Jwt;
 using TutorHub.Infrastructure.Email;
 using TutorHub.Infrastructure.Payments.VnPay;
@@ -54,28 +41,11 @@ internal static class AuthenticationExtensions
                 };
                 options.Events = new JwtBearerEvents
                 {
-                    OnTokenValidated = async context =>
+                    OnTokenValidated = context =>
                     {
-                        var userIdValue = context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
-                        var tokenVersionValue = context.Principal?.FindFirst("token_version")?.Value;
-                        if (!Guid.TryParse(userIdValue, out var userId) ||
-                            !int.TryParse(tokenVersionValue, out var tokenVersion))
-                        {
-                            context.Fail("Access token is missing required security claims.");
-                            return;
-                        }
-
-                        var dbContext = context.HttpContext.RequestServices.GetRequiredService<IAppDbContext>();
-                        var current = await dbContext.Users
-                            .AsNoTracking()
-                            .Where(u => u.Id == userId)
-                            .Select(u => new { u.Status, u.TokenVersion })
-                            .FirstOrDefaultAsync(context.HttpContext.RequestAborted);
-
-                        if (current == null || current.Status != AccountStatus.Active || current.TokenVersion != tokenVersion)
-                        {
-                            context.Fail("Access token has been revoked.");
-                        }
+                        if (!Guid.TryParse(context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out _))
+                            context.Fail("Access token is missing a valid user ID.");
+                        return Task.CompletedTask;
                     },
                     OnMessageReceived = context =>
                     {

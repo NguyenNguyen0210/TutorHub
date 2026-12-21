@@ -3,7 +3,7 @@
  *
  * Contract (PaymentsController + PaymentRedirectDto/PaymentResultDto):
  * - POST /payments/vnpay/create-url  body { bookingId: Guid } → PaymentRedirectDto
- * - GET  /payments/vnpay/return      → PaymentResultDto (verified, idempotent settlement)
+ * - GET  /payments/vnpay/return      → PaymentResultDto (read-only verification)
  * - POST /dev/payments/simulate-ipn  body { bookingId, success } → SimulatedPaymentDto (chỉ ở Development)
  */
 import { api } from '../../../shared/api/api.js';
@@ -38,9 +38,9 @@ export const paymentService = {
   /**
    * GET /payments/vnpay/return → PaymentResultDto
    * { success, status, message, bookingId, merchantReference, transactionNo, amount }
-   * Backend verifies and settles the signed callback; success requires committed activation.
+   * IPN handles settlement. This endpoint only verifies and reads the current result.
    */
-  async processPaymentReturn(searchParams) {
+  async processPaymentReturn(searchParams, { signal } = {}) {
     const params = Object.fromEntries(searchParams.entries());
     if (Object.keys(params).length === 0) {
       return {
@@ -52,8 +52,7 @@ export const paymentService = {
         amount: 0,
       };
     }
-    const res = await api.get('/payments/vnpay/return', { params });
-    return res;
+    return api.get('/payments/vnpay/return', { params, signal });
   },
 };
 

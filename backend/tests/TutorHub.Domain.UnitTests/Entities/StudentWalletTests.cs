@@ -6,10 +6,10 @@ namespace TutorHub.Domain.UnitTests.Entities;
 
 public class StudentWalletTests
 {
-    private static StudentWallet CreateWallet(decimal available = 0m, decimal reserved = 0m)
+    private static Wallet CreateWallet(decimal available = 0m, decimal reserved = 0m)
     {
         var now = DateTime.UtcNow;
-        var wallet = new StudentWallet
+        var wallet = new Wallet
         {
             Id = Guid.NewGuid(),
             StudentProfileId = Guid.NewGuid(),

@@ -407,11 +407,11 @@ public class AppDbContextAppendOnlyTests
 
         using var context = new AppDbContext(options);
 
-        var tx = new StudentWalletTransaction
+        var tx = new WalletTransaction
         {
             Id = Guid.NewGuid(),
             StudentWalletId = Guid.NewGuid(),
-            Type = StudentWalletTransactionType.TopUpCredit,
+            Type = WalletTransactionType.TopUpCredit,
             Direction = FinancialDirection.Credit,
             Amount = 100_000m,
             BalanceBefore = 0m,
@@ -443,11 +443,11 @@ public class AppDbContextAppendOnlyTests
 
         using var context = new AppDbContext(options);
 
-        var tx = new StudentWalletTransaction
+        var tx = new WalletTransaction
         {
             Id = Guid.NewGuid(),
             StudentWalletId = Guid.NewGuid(),
-            Type = StudentWalletTransactionType.TopUpCredit,
+            Type = WalletTransactionType.TopUpCredit,
             Direction = FinancialDirection.Credit,
             Amount = 100_000m,
             BalanceBefore = 0m,

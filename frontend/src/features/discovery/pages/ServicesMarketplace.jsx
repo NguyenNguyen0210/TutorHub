@@ -1,3 +1,5 @@
+import useDiscoveryCatalog from '../hooks/useDiscoveryCatalog';
+import useDiscoveryDebounce from '../hooks/useDiscoveryDebounce';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import tutorService from '@/features/tutors/api/tutor.service';
@@ -38,13 +40,10 @@ export default function ServicesMarketplace() {
 
   // Filter States
   const [searchKeyword, setSearchKeyword] = useState(initialQuery.q);
-  const [debouncedKeyword, setDebouncedKeyword] = useState(initialQuery.q);
   const [selectedCategory, setSelectedCategory] = useState(initialQuery.categoryId);
   const [selectedSubject, setSelectedSubject] = useState(initialQuery.subjectId);
   const [minPrice, setMinPrice] = useState(initialQuery.minPrice);
   const [maxPrice, setMaxPrice] = useState(initialQuery.maxPrice);
-  const [debouncedMinPrice, setDebouncedMinPrice] = useState(initialQuery.minPrice);
-  const [debouncedMaxPrice, setDebouncedMaxPrice] = useState(initialQuery.maxPrice);
   const [minRating, setMinRating] = useState(initialQuery.minRating);
   const [sortBy, setSortBy] = useState(initialQuery.sort);
   const [pageNumber, setPageNumber] = useState(initialQuery.page);
@@ -53,8 +52,7 @@ export default function ServicesMarketplace() {
   // Real Data States from Backend API
   const [services, setServices] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
-  const [categories, setCategories] = useState([]);
-  const [subjects, setSubjects] = useState([]);
+  const { categories, subjects } = useDiscoveryCatalog();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   // Tăng mỗi lần bấm "Thử Lại" để kích hoạt refetch kể cả khi filter không đổi.
@@ -83,23 +81,10 @@ export default function ServicesMarketplace() {
     if (!isMobileFilters) setFilterOpen(false);
   }, [isMobileFilters]);
 
-  // Debounce search keyword
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedKeyword(searchKeyword);
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [searchKeyword]);
-
-  // Debounce khoảng giá: kéo slider không bắn request mỗi bước, chỉ gọi API khi ngừng kéo.
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedMinPrice(minPrice);
-      setDebouncedMaxPrice(maxPrice);
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [minPrice, maxPrice]);
-
+  const {
+    pending, debouncedKeyword, setDebouncedKeyword,
+    debouncedMinPrice, setDebouncedMinPrice, debouncedMaxPrice, setDebouncedMaxPrice,
+  } = useDiscoveryDebounce(searchKeyword, minPrice, maxPrice, setPageNumber);
 
   useDiscoveryQueryState({
     searchParams, setSearchParams, kind: 'services',
@@ -113,33 +98,11 @@ export default function ServicesMarketplace() {
     },
   });
 
-  // Load Categories & Subjects on Mount
-  useEffect(() => {
-    let cancelled = false;
-    async function loadMeta() {
-      try {
-        const [cats, subs] = await Promise.all([
-          tutorService.getCategories(),
-          tutorService.getSubjects(),
-        ]);
-        if (!cancelled) {
-          if (Array.isArray(cats)) setCategories(cats);
-          if (Array.isArray(subs)) setSubjects(subs);
-        }
-      } catch (err) {
-        console.error('[ServicesMarketplace] Lỗi tải categories/subjects:', err);
-      }
-    }
-    loadMeta();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   // Fetch Services from Backend API with Active Filters.
   // Timeout 10s: quá hạn abort request và chuyển error (không treo vô hạn).
   // Cleanup abort + clearTimeout nên không setState sau unmount.
   useEffect(() => {
+    if (pending) return undefined;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     let cancelled = false;
@@ -214,6 +177,7 @@ export default function ServicesMarketplace() {
     debouncedMinPrice,
     debouncedMaxPrice,
     minRating,
+    pending,
     debouncedKeyword,
     sortBy,
     pageNumber,
@@ -323,6 +287,7 @@ export default function ServicesMarketplace() {
     maxPrice,
     minRating,
     searchKeyword,
+    setDebouncedKeyword,
   ]);
 
   const handlePageChange = (newPage) => {
@@ -369,6 +334,7 @@ export default function ServicesMarketplace() {
     <div data-discovery-loading={loading ? 'true' : 'false'} className="marketplace-v2 w-full flex-1 bg-[color:var(--mkt-canvas)] pb-4 sm:pb-6">
       {/* 1. Hero Section */}
       <ServiceHeroSection
+        subjects={subjects}
         searchKeyword={searchKeyword}
         setSearchKeyword={setSearchKeyword}
         onSearchSubmit={(val) => {
@@ -574,6 +540,7 @@ export default function ServicesMarketplace() {
                 <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
                   {services.map((service) => (
                     <ServiceCard
+                      keyword={debouncedKeyword}
                       key={service.id}
                       service={service}
                     />

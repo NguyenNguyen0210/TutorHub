@@ -9,7 +9,7 @@ public class AuthTokenLifetimeOptions
 {
     public const string SectionName = "Jwt";
 
-    public int AccessTokenExpirationMinutes { get; set; } = 15;
+    public int AccessTokenExpirationMinutes { get; set; } = 5;
 
     public int RefreshTokenExpirationDays { get; set; } = 7;
 }

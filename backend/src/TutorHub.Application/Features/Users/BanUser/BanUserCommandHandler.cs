@@ -1,22 +1,11 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
+using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Features.Tutors.Common;
 using TutorHub.Application.Features.Users.DTOs;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
-using TutorHub.Application.Abstractions.Concurrency;
 
 namespace TutorHub.Application.Features.Users.BanUser;
 
@@ -27,25 +16,19 @@ public class BanUserCommandHandler : IRequestHandler<BanUserCommand, AdminUserSu
     private readonly IClock _clock;
     private readonly IAuditLogService _auditLogService;
     private readonly ICurrentUserService _currentUserService;
-    private readonly ITutorProfileCacheService _tutorCache;
-    private readonly IServiceDetailCacheService _serviceCache;
 
     public BanUserCommandHandler(
         IAppDbContext context,
         IClock clock,
         IAuditLogService auditLogService,
         ICurrentUserService currentUserService,
-        ITransactionLock transactionLock,
-        ITutorProfileCacheService? tutorCache = null,
-        IServiceDetailCacheService? serviceCache = null)
+        ITransactionLock transactionLock)
     {
         _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
         _context = context;
         _clock = clock;
         _auditLogService = auditLogService;
         _currentUserService = currentUserService;
-        _tutorCache = tutorCache ?? NoOpTutorProfileCacheService.Instance;
-        _serviceCache = serviceCache ?? NoOpServiceDetailCacheService.Instance;
     }
 
     public async Task<AdminUserSummaryDto> Handle(BanUserCommand request, CancellationToken cancellationToken)
@@ -64,7 +47,6 @@ public class BanUserCommandHandler : IRequestHandler<BanUserCommand, AdminUserSu
         // 2. Find target user
         var user = await _context.Users
             .Include(u => u.TutorApplications)
-            .Include(u => u.TutorProfile).ThenInclude(t => t!.Services)
             .FirstOrDefaultAsync(u => u.Id == request.UserId, cancellationToken);
 
         if (user == null)
@@ -95,7 +77,6 @@ public class BanUserCommandHandler : IRequestHandler<BanUserCommand, AdminUserSu
             throw new ConflictException(ex.Message);
         }
 
-
         var nowUtc = _clock.UtcNow;
 
         // 5. Active Refresh Tokens Revocation
@@ -121,13 +102,6 @@ public class BanUserCommandHandler : IRequestHandler<BanUserCommand, AdminUserSu
         await _context.SaveChangesAsync(cancellationToken);
         if (transaction != null)
             await transaction.CommitAsync(cancellationToken);
-
-        if (user.TutorProfile != null)
-        {
-            await TutorCacheInvalidation.InvalidateTutorAndServicesAsync(
-                _tutorCache, _serviceCache, user.TutorProfile.Id, user.TutorProfile.Services.Select(s => s.Id), cancellationToken);
-        }
-
 
         var latestAppStatus = user.TutorApplications
             .OrderBy(a => a.Status == TutorApplicationStatus.Approved ? 0 : a.Status == TutorApplicationStatus.Pending ? 1 : 2)

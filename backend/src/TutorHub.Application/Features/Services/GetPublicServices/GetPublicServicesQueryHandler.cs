@@ -1,16 +1,5 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Common.Models;
 using TutorHub.Application.Common.Search;
 using TutorHub.Application.Features.Services.DTOs;
@@ -66,12 +55,10 @@ public class GetPublicServicesQueryHandler : IRequestHandler<GetPublicServicesQu
             query = query.Where(s => (publicReviews.Where(r => r.Enrollment.TutorProfileId == s.TutorProfileId).Average(r => (decimal?)r.Rating) ?? 0m) >= request.MinRating.Value);
         }
 
-        // Filter by Search Keyword (accent-insensitive via unaccent_immutable + LIKE;
-        // trigram GIN indexes cover Title/Description/Subject/Category/Tutor name)
-        if (!string.IsNullOrWhiteSpace(request.Search))
+        var term = VietnameseSearch.NormalizeTerm(request.Search);
+        foreach (var token in VietnameseSearch.SearchTokens(term))
         {
-            // Term normalization is client-side by design; DB unaccent is authoritative column-side.
-            var pattern = "%" + VietnameseSearch.EscapeLikePattern(VietnameseSearch.NormalizeTerm(request.Search)) + "%";
+            var pattern = VietnameseSearch.BuildContainsPattern(token);
             query = query.Where(s =>
                 EF.Functions.Like(VietnameseSearch.UnaccentImmutable(s.Title)!.ToLower(), pattern, @"\") ||
                 EF.Functions.Like(VietnameseSearch.UnaccentImmutable(s.Description)!.ToLower(), pattern, @"\") ||
@@ -80,7 +67,8 @@ public class GetPublicServicesQueryHandler : IRequestHandler<GetPublicServicesQu
                 EF.Functions.Like(VietnameseSearch.UnaccentImmutable(s.TutorProfile.User.FullName)!.ToLower(), pattern, @"\"));
         }
 
-        // Sorting
+        var phrase = VietnameseSearch.BuildContainsPattern(term);
+        var prefix = VietnameseSearch.EscapeLikePattern(term) + "%";
         query = request.SortBy?.ToLower() switch
         {
             "price_asc" => query.OrderBy(s => s.Price).ThenBy(s => s.Id),
@@ -90,6 +78,18 @@ public class GetPublicServicesQueryHandler : IRequestHandler<GetPublicServicesQu
                                   .ThenBy(s => s.Id),
             "newest" => query.OrderByDescending(s => s.CreatedAt).ThenBy(s => s.Id),
             "sessions_desc" => query.OrderByDescending(s => s.TotalSessions).ThenBy(s => s.Id),
+            _ when term.Length > 0 => query.OrderBy(s =>
+                VietnameseSearch.UnaccentImmutable(s.Title)!.ToLower() == term ? 0 :
+                EF.Functions.Like(VietnameseSearch.UnaccentImmutable(s.Title)!.ToLower(), prefix, @"\") ? 1 :
+                VietnameseSearch.UnaccentImmutable(s.Subject.Name)!.ToLower() == term ? 2 :
+                EF.Functions.Like(VietnameseSearch.UnaccentImmutable(s.Title)!.ToLower(), phrase, @"\") ? 3 :
+                EF.Functions.Like(VietnameseSearch.UnaccentImmutable(s.Subject.Name)!.ToLower(), phrase, @"\") ||
+                EF.Functions.Like(VietnameseSearch.UnaccentImmutable(s.TutorProfile.User.FullName)!.ToLower(), phrase, @"\") ? 4 :
+                EF.Functions.Like(VietnameseSearch.UnaccentImmutable(s.Description)!.ToLower(), phrase, @"\") ||
+                EF.Functions.Like(VietnameseSearch.UnaccentImmutable(s.Subject.Category.Name)!.ToLower(), phrase, @"\") ? 5 : 6)
+                .ThenByDescending(s => publicReviews.Where(r => r.Enrollment.TutorProfileId == s.TutorProfileId).Average(r => (decimal?)r.Rating) ?? 0m)
+                .ThenByDescending(s => publicReviews.Count(r => r.Enrollment.TutorProfileId == s.TutorProfileId))
+                .ThenBy(s => s.Id),
             _ => query.OrderByDescending(s => (publicReviews.Where(r => r.Enrollment.TutorProfileId == s.TutorProfileId).Average(r => (decimal?)r.Rating) ?? 0m))
                       .ThenByDescending(s => publicReviews.Count(r => r.Enrollment.TutorProfileId == s.TutorProfileId))
                       .ThenByDescending(s => s.CreatedAt)

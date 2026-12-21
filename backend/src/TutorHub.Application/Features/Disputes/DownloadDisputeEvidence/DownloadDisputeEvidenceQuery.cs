@@ -1,10 +1,7 @@
 using System.Text.RegularExpressions;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Common.Exceptions;
 using TutorHub.Domain.Enums;
 
 namespace TutorHub.Application.Features.Disputes.DownloadDisputeEvidence;

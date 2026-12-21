@@ -1,23 +1,12 @@
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Moq;
-using TutorHub.Application.Common.Events;
-using TutorHub.Application.Abstractions.Auditing;
 using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
 using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Features.Bookings.DTOs;
 using TutorHub.Application.Features.Transactions.GetMyTransactions;
 using TutorHub.Application.Features.Tutors.GetTutors;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Infrastructure.Persistence;
@@ -37,29 +26,29 @@ public class AuditRegressionTests
         var physics = new Subject { Id = Guid.NewGuid(), Name = "Vật lý", Category = category };
         TutorApplication Approved()
         {
-            var application = new TutorApplication();
+            var application = new TutorApplication { Bio = "bio", Education = "school" };
             application.Approve(Guid.NewGuid());
             return application;
         }
         TutorProfile Tutor(string name, Subject subject) => new()
         {
-            Id = Guid.NewGuid(), User = new User
+            Bio = "bio", Education = "school", Id = Guid.NewGuid(), User = new User
             {
-                FullName = name, Status = AccountStatus.Active,
+                Email = name + "@example.test", PasswordHash = "x", FullName = name, Status = AccountStatus.Active,
                 TutorApplications = new List<TutorApplication> { Approved() }
             },
             TutorSubjects = new List<TutorSubject> { new() { Subject = subject, SubjectId = subject.Id, IsActive = true } },
-            Services = new List<Service> { new Service { Title = "Hoàn toàn cá nhân hóa", Subject = subject, SubjectId = subject.Id, Price = 500000 }.WithStatus(ServiceStatus.Published) }
+            Services = new List<Service> { new Service { Description = "Test", Title = "Hoàn toàn cá nhân hóa", Subject = subject, SubjectId = subject.Id, Price = 500000 }.WithStatus(ServiceStatus.Published) }
         };
         var mathTutor = Tutor("Math tutor", math);
         var physicsTutor = Tutor("Physics tutor", physics);
         // An inactive registration must not advertise a subject either.
         physicsTutor.TutorSubjects.Add(new TutorSubject { Subject = math, SubjectId = math.Id, IsActive = false });
-        var db = new Mock<IAppDbContext>();
-        db.Setup(x => x.Reviews).Returns(MockDbSetHelper.CreateMockDbSet(new List<Review>()).Object);
-        db.Setup(x => x.Subjects).Returns(MockDbSetHelper.CreateMockDbSet(new List<Subject> { math, physics }).Object);
-        db.Setup(x => x.TutorProfiles).Returns(MockDbSetHelper.CreateMockDbSet(new List<TutorProfile> { mathTutor, physicsTutor }).Object);
-        var result = await new GetTutorsQueryHandler(db.Object).Handle(new GetTutorsQuery(Search: search), default);
+        using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        db.TutorProfiles.AddRange(mathTutor, physicsTutor);
+        await db.SaveChangesAsync();
+        var result = await new GetTutorsQueryHandler(db).Handle(new GetTutorsQuery(Search: search), default);
         result.TotalCount.Should().Be(1);
         result.Items.Single().FullName.Should().Be("Math tutor");
     }
@@ -120,7 +109,7 @@ public class AuditRegressionTests
     public void GraceReminderIdentity_UsesSessionAndDeadlineRatherThanDeliveryEventId()
     {
         var session = Guid.NewGuid(); var end = DateTime.UtcNow;
-        var first = new GracePeriodStartedEvent(session, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), end);
+        var first = new GracePeriodStartedNotice(session, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), end);
         var retry = first with { EventId = Guid.NewGuid() };
         NotificationIdentity.ForEvent(first).Should().Be(NotificationIdentity.ForEvent(retry));
         NotificationIdentity.ForEvent(first).Should().NotBe(NotificationIdentity.ForEvent(first with { GracePeriodEndsAt = end.AddDays(1) }));

@@ -83,6 +83,7 @@ public class BookingLifecycleConcurrencyTests : IntegrationTestBase
         using var scope = Factory.Services.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var handler = new HandlePaymentWebhookCommandHandler(
+            new RecordingEmailSender().CreateService(context),
             context,
             StubIntegrationClock.Instance,
             new AlwaysValidGateway(),
@@ -445,6 +446,7 @@ public class BookingLifecycleConcurrencyTests : IntegrationTestBase
                 using var scope = Factory.Services.CreateScope();
                 var ctx = scope.ServiceProvider.GetRequiredService<AppDbContext>();
                 var handler = new PayBookingFromWalletCommandHandler(
+                    new RecordingEmailSender().CreateService(ctx),
                     ctx,
                     payClock,
                     Factory.CurrentUser,

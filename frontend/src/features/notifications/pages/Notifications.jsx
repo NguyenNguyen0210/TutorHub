@@ -1,11 +1,13 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { cn } from '@/shared/lib/cn';
 import notificationService from '@/features/notifications/api/notification.service';
 import { formatRelativeTime, formatDateTime } from '@/shared/utils/formatters';
 import { presentNotification } from '@/features/notifications/utils/notificationPresentation';
-import { WORKSPACE_ACTIVITY_CHANGED, notifyWorkspaceActivityChanged } from '@/shared/utils/workspaceActivity';
+import { notificationKeys } from '@/shared/utils/workspaceActivity';
+import { useUnreadNotificationCount } from '@/features/notifications/hooks/useUnreadNotificationCount';
+import { applyNotificationRead } from '@/features/notifications/utils/applyNotificationRead';
 import { useToast } from '@/shared/components/ui/Toast';
 import Card from '@/shared/components/ui/Card';
 import Button, { IconButton } from '@/shared/components/ui/Button';
@@ -30,41 +32,15 @@ export default function Notifications() {
   const role = user?.role || storedRole;
   const userId = user?.id || user?.userId;
   const [unreadOnly, setUnreadOnly] = useState(false);
-  const rootKey = useMemo(() => ['notifications', userId], [userId]);
-  const feedKey = useMemo(() => [...rootKey, 'feed', unreadOnly], [rootKey, unreadOnly]);
-  const countKey = useMemo(() => [...rootKey, 'unread-count'], [rootKey]);
-
+  const countQuery = useUnreadNotificationCount(userId, 30_000);
   const feed = useInfiniteQuery({
-    queryKey: feedKey,
+    queryKey: notificationKeys.feed(userId, unreadOnly),
     enabled: Boolean(userId),
     initialPageParam: null,
     queryFn: ({ pageParam }) => notificationService.getNotifications({ unreadOnly: unreadOnly ? true : null, cursor: pageParam, pageSize: 20 }),
     getNextPageParam: page => page.hasMore ? page.nextCursor : undefined,
     refetchInterval: 30000,
   });
-  const countQuery = useQuery({
-    queryKey: countKey,
-    enabled: Boolean(userId),
-    queryFn: () => notificationService.getUnreadCount(),
-    refetchInterval: 30000,
-  });
-  useEffect(() => {
-    const refresh = () => { queryClient.invalidateQueries({ queryKey: rootKey }); };
-    window.addEventListener(WORKSPACE_ACTIVITY_CHANGED, refresh);
-    return () => window.removeEventListener(WORKSPACE_ACTIVITY_CHANGED, refresh);
-  }, [queryClient, rootKey]);
-
-  const applyRead = async id => {
-    await queryClient.cancelQueries({ queryKey: rootKey });
-    queryClient.setQueriesData({ queryKey: [...rootKey, 'feed'] }, previous => previous ? {
-      ...previous, pages: previous.pages.map(page => ({
-        ...page, items: page.items.map(item => !id || item.id === id ? { ...item, isRead: true } : item),
-      })),
-    } : previous);
-    queryClient.setQueryData(countKey, previous => typeof previous === 'number' ? id ? Math.max(0, previous - 1) : 0 : previous);
-    queryClient.invalidateQueries({ queryKey: rootKey });
-    notifyWorkspaceActivityChanged({ userId, unreadNotifications: queryClient.getQueryData(countKey) });
-  };
   const markOne = useMutation({
     mutationFn: async ({ item }) => {
       if (!item.isRead) {
@@ -73,7 +49,7 @@ export default function Notifications() {
       }
     },
     onSuccess: async (_, { item, destination }) => {
-      if (!item.isRead) await applyRead(item.id);
+      if (!item.isRead) await applyNotificationRead(queryClient, userId, item.id);
       if (destination) navigate(destination);
     },
     onError: () => toast.error('Chưa thể cập nhật trạng thái đã đọc. Vui lòng thử lại.'),
@@ -81,7 +57,7 @@ export default function Notifications() {
   const markAll = useMutation({
     mutationFn: () => notificationService.markAllAsRead(),
     onSuccess: async () => {
-      await applyRead();
+      await applyNotificationRead(queryClient, userId);
       toast.success('Đã đọc tất cả thông báo.');
     },
     onError: () => toast.error('Chưa thể đánh dấu tất cả đã đọc. Vui lòng thử lại.'),

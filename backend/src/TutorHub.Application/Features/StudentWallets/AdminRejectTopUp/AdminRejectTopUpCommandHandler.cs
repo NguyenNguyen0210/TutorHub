@@ -1,12 +1,9 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Concurrency;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Events;
-using TutorHub.Application.Common.Exceptions;
+using TutorHub.Application.Common.Notifications;
+using TutorHub.Application.Features.Notifications;
 using TutorHub.Application.Features.StudentWallets.DTOs;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
@@ -15,6 +12,7 @@ namespace TutorHub.Application.Features.StudentWallets.AdminRejectTopUp;
 
 public class AdminRejectTopUpCommandHandler : IRequestHandler<AdminRejectTopUpCommand, TopUpRequestDto>
 {
+    private readonly NotificationService _notifications;
     private readonly IAppDbContext _context;
     private readonly ICurrentUserService _currentUserService;
     private readonly IClock _clock;
@@ -22,12 +20,14 @@ public class AdminRejectTopUpCommandHandler : IRequestHandler<AdminRejectTopUpCo
     private readonly ITransactionLock _transactionLock;
 
     public AdminRejectTopUpCommandHandler(
+        NotificationService notifications,
         IAppDbContext context,
         ICurrentUserService currentUserService,
         IClock clock,
         IAuditLogService auditLogService,
         ITransactionLock transactionLock)
     {
+        _notifications = notifications;
         _context = context;
         _currentUserService = currentUserService;
         _clock = clock;
@@ -77,18 +77,16 @@ public class AdminRejectTopUpCommandHandler : IRequestHandler<AdminRejectTopUpCo
                 newValues: new { Status = topUp.Status.ToString(), topUp.TransferReference, Reason = trimmedReason },
                 cancellationToken: cancellationToken);
 
-            _context.AddOutboxMessage(new StudentTopUpRejectedEvent(
+            var messages = await _notifications.CreateAsync(new StudentTopUpRejectedNotice(
                 topUp.Id,
                 topUp.Wallet.StudentProfileId ?? Guid.Empty,
                 topUp.Wallet.UserId != Guid.Empty ? topUp.Wallet.UserId : (topUp.Wallet.StudentProfile?.UserId ?? Guid.Empty),
                 trimmedReason,
-                adminId,
-                Guid.NewGuid(),
-                1,
-                now));
+                adminId) { OccurredAt = now }, cancellationToken);
 
             await _context.SaveChangesAsync(cancellationToken);
             if (tx is not null) await tx.CommitAsync(cancellationToken);
+            await _notifications.SendAsync(messages, cancellationToken);
 
             return new TopUpRequestDto
             {

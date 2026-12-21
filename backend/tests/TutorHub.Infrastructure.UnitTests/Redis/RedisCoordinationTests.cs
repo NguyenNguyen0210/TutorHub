@@ -89,7 +89,6 @@ public class RedisCoordinationTests
         var opts = provider.GetRequiredService<IOptions<RedisOptions>>().Value;
         opts.ConnectionString.Should().Be("localhost:6379");
         opts.NormalizedInstancePrefix.Should().Be("tutorhub:dev:");
-        opts.SignalRChannelPrefix.Should().Be("tutorhub:dev");
     }
 
     [Fact]

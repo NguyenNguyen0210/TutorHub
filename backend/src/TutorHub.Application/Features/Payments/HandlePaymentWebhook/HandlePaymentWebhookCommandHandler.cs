@@ -5,11 +5,9 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 using TutorHub.Application.Abstractions.Auditing;
 using TutorHub.Application.Abstractions.Payments;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Events;
-using TutorHub.Application.Common.Exceptions;
+using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Features.Enrollments.Common;
+using TutorHub.Application.Features.Notifications;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 
@@ -17,6 +15,7 @@ namespace TutorHub.Application.Features.Payments.HandlePaymentWebhook;
 
 public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentWebhookCommand, PaymentWebhookAck>
 {
+    private readonly NotificationService _notifications;
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly IPaymentGateway _paymentGateway;
@@ -25,6 +24,7 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
     private readonly ILogger<HandlePaymentWebhookCommandHandler> _logger;
 
     public HandlePaymentWebhookCommandHandler(
+        NotificationService notifications,
         IAppDbContext context,
         IClock clock,
         IPaymentGateway paymentGateway,
@@ -32,6 +32,7 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
         IAuditLogService auditLogService,
         ILogger<HandlePaymentWebhookCommandHandler> logger)
     {
+        _notifications = notifications;
         _context = context;
         _clock = clock;
         _paymentGateway = paymentGateway;
@@ -187,7 +188,8 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
         transaction.PaymentGatewayRef = capturedGatewayRef;
 
         transaction.Booking.MarkPaid(now);
-        await _activationService.ActivateAsync(transaction.Booking, now, cancellationToken);
+        var activated = await _activationService.ActivateAsync(transaction.Booking, now, cancellationToken);
+        var messages = await _notifications.CreateActivationAsync(transaction.Booking, activated, cancellationToken);
 
         try
         {
@@ -206,6 +208,7 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
         }
 
         await dbTx.CommitAsync(cancellationToken);
+        await _notifications.SendAsync(messages, cancellationToken);
 
         _logger.LogInformation("Payment webhook {Outcome} | BookingId={BookingId} TransactionId={TransactionId} held",
             "Succeeded", transaction.BookingId, transaction.Id);
@@ -248,7 +251,8 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
         if (booking.CanReactivateForPayment() && !alreadyActivated)
         {
             booking.ReactivateForPayment(now);
-            await _activationService.ActivateAsync(booking, now, cancellationToken);
+            var activated = await _activationService.ActivateAsync(booking, now, cancellationToken);
+            var messages = await _notifications.CreateActivationAsync(booking, activated, cancellationToken);
 
             try
             {
@@ -266,6 +270,7 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
             }
 
             await dbTx.CommitAsync(cancellationToken);
+            await _notifications.SendAsync(messages, cancellationToken);
             _logger.LogInformation("Payment webhook: late payment revived expired Booking #{BookingId}.", booking.Id);
             return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.Success);
         }
@@ -301,11 +306,11 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
         var enrollmentId = await _context.Enrollments.AsNoTracking()
             .Where(e => e.BookingId == booking.Id)
             .Select(e => (Guid?)e.Id).FirstOrDefaultAsync(cancellationToken);
-        _context.AddOutboxMessage(new RefundCreatedEvent(
+        var messages = await _notifications.CreateAsync(new RefundCreatedNotice(
             enrollmentId ?? Guid.Empty,
             booking.StudentProfile.UserId,
             new MoneyDto(transaction.Amount),
-            refundTx.Id) { BookingId = booking.Id });
+            refundTx.Id) { BookingId = booking.Id }, cancellationToken);
 
         await _auditLogService.LogAsync(
             action: "LateIpnRefundRequired",
@@ -318,6 +323,7 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
 
         await _context.SaveChangesAsync(cancellationToken);
         await dbTx.CommitAsync(cancellationToken);
+        await _notifications.SendAsync(messages, cancellationToken);
         _logger.LogInformation("Payment webhook: captured payment on {BookingStatus} Booking #{BookingId} flagged for refund.",
             booking.Status, booking.Id);
         return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.Success);
@@ -481,16 +487,12 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
             _context.WalletTransactions.Add(ledgerEntry);
             topUp.ConfirmViaGateway(transactionNo, now);
 
-            _context.AddOutboxMessage(new StudentTopUpConfirmedEvent(
+            var messages = await _notifications.CreateAsync(new StudentTopUpConfirmedNotice(
                 topUp.Id,
                 topUp.Wallet.StudentProfileId ?? Guid.Empty,
                 topUp.Wallet.UserId,
                 new MoneyDto(topUp.Amount, "VND"),
-                Guid.Empty,
-                Guid.NewGuid(),
-                1,
-                now
-            ));
+                Guid.Empty) { OccurredAt = now }, cancellationToken);
 
             await _auditLogService.LogAsync(
                 action: "VNPayConfirmed",
@@ -503,6 +505,7 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
 
             await _context.SaveChangesAsync(cancellationToken);
             await dbTx.CommitAsync(cancellationToken);
+            await _notifications.SendAsync(messages, cancellationToken);
 
             _logger.LogInformation("Top-up {Outcome} | TopUpId={TopUpId}", "Succeeded", topUp.Id);
             return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.Success);

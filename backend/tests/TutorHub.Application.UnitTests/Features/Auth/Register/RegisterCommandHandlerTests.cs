@@ -1,21 +1,13 @@
+using TutorHub.Application.Features.Notifications;
 using System.Net;
 using FluentAssertions;
 using Moq;
 using TutorHub.Application.Common.Exceptions;
-using TutorHub.Application.Abstractions.Auditing;
 using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
 using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
 using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Common.Security;
 using TutorHub.Application.Features.Auth.Register;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Domain.UnitTests.Common.Builders;
@@ -25,6 +17,7 @@ namespace TutorHub.Application.UnitTests.Features.Auth.Register;
 
 public class RegisterCommandHandlerTests
 {
+    private readonly RecordingEmailSender _email = new();
     private readonly Mock<IAppDbContext> _contextMock = new();
     private readonly Mock<IPasswordHasher> _passwordHasherMock = new();
     private readonly RegisterCommandHandler _handler;
@@ -32,9 +25,9 @@ public class RegisterCommandHandlerTests
     public RegisterCommandHandlerTests()
     {
         _contextMock.Setup(c => c.Notifications).Returns(MockDbSetHelper.CreateMockDbSet(new List<Notification>()).Object);
-        _contextMock.Setup(c => c.EmailDeliveries).Returns(MockDbSetHelper.CreateMockDbSet(new List<EmailDelivery>()).Object);
 
         _handler = new RegisterCommandHandler(
+            _email.CreateService(_contextMock.Object),
             _contextMock.Object,
             StubClock.Instance,
             _passwordHasherMock.Object);
@@ -156,19 +149,17 @@ public class RegisterCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_ShouldCreateWelcomeNotificationAndEmailDelivery_WhenUserRegisters()
+    public async Task Handle_ShouldCreateWelcomeNotificationAndSendsEmail_WhenUserRegisters()
     {
         // Arrange
         var usersList = new List<User>();
         var studentProfilesList = new List<StudentProfile>();
         var notificationsList = new List<Notification>();
-        var emailDeliveriesList = new List<EmailDelivery>();
 
         _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(usersList).Object);
         _contextMock.Setup(c => c.StudentProfiles).Returns(MockDbSetHelper.CreateMockDbSet(studentProfilesList).Object);
         _contextMock.Setup(c => c.Wallets).Returns(MockDbSetHelper.CreateMockDbSet(new List<Wallet>()).Object);
         _contextMock.Setup(c => c.Notifications).Returns(MockDbSetHelper.CreateMockDbSet(notificationsList).Object);
-        _contextMock.Setup(c => c.EmailDeliveries).Returns(MockDbSetHelper.CreateMockDbSet(emailDeliveriesList).Object);
         _contextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
 
         _passwordHasherMock
@@ -183,12 +174,11 @@ public class RegisterCommandHandlerTests
         // Assert
         result.Should().NotBeNull();
         notificationsList.Should().ContainSingle(n => n.Type == "Welcome" && n.UserId == result.UserId);
-        emailDeliveriesList.Should().ContainSingle(e => e.ToEmail == "welcome@example.com" && e.UserId == result.UserId);
+        _email.Sent.Should().ContainSingle(e => e.ToEmail == "welcome@example.com");
 
-        var email = emailDeliveriesList.Single();
+        var email = _email.Sent.Single();
         email.Subject.Should().Contain("Đăng ký tài khoản thành công");
         email.Body.Should().Contain("Nguyen Van D");
-        email.Status.Should().Be(EmailDeliveryStatus.Pending);
         _contextMock.Verify(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -221,5 +211,35 @@ public class RegisterCommandHandlerTests
             CancellationToken.None);
 
         await act.Should().ThrowAsync<ConflictException>();
+        _email.Sent.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Register_SmtpFailureAfterSave_DoesNotFailRegistrationOrRetry()
+    {
+        var saved = false;
+        var users = new List<User>();
+        _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(users).Object);
+        _contextMock.Setup(c => c.StudentProfiles).Returns(MockDbSetHelper.CreateMockDbSet(new List<StudentProfile>()).Object);
+        _contextMock.Setup(c => c.Wallets).Returns(MockDbSetHelper.CreateMockDbSet(new List<Wallet>()).Object);
+        _contextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()))
+            .Callback(() => saved = true).ReturnsAsync(1);
+        var email = new Mock<IEmailSender>();
+        var sentAfterSave = false;
+        email.Setup(e => e.SendEmailAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback(() => sentAfterSave = saved)
+            .ThrowsAsync(new TimeoutException());
+        var sender = new NotificationService(_contextMock.Object, email.Object, StubClock.Instance,
+            Microsoft.Extensions.Options.Options.Create(new TutorHub.Application.Options.EmailOptions { SiteUrl = "https://test.local" }),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<NotificationService>.Instance);
+        var handler = new RegisterCommandHandler(sender, _contextMock.Object, StubClock.Instance, _passwordHasherMock.Object);
+
+        var result = await handler.Handle(new RegisterCommand("student@example.com", "Password123!",
+            "Student", "0987654321", UserRole.Student), CancellationToken.None);
+
+        result.UserId.Should().Be(users.Single().Id);
+        sentAfterSave.Should().BeTrue();
+        email.Invocations.Should().ContainSingle();
     }
 }

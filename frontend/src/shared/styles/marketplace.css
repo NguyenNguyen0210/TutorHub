@@ -31,12 +31,13 @@
 
 .mkt-hero {
   position: relative;
-  overflow: hidden;
+  overflow-x: clip;
   border-bottom: 1px solid var(--mkt-line);
   background: linear-gradient(112deg, #eff6ff 0%, #f8fbff 52%, #fff 100%);
 }
 
 .mkt-hero::before {
+  pointer-events: none;
   content: '';
   position: absolute;
   inset: 0;
