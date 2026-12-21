@@ -23,7 +23,7 @@ public class CancelSessionCommandHandler : IRequestHandler<CancelSessionCommand,
     private readonly IAuditLogService _auditLogService;
     private readonly ICurrentUserService _currentUserService;
     private readonly IStudentWalletService _studentWalletService;
-    private readonly ISessionSchedulePolicy _policy;
+    private readonly SessionSchedulePolicy _policy;
 
     public CancelSessionCommandHandler(
         NotificationService notifications,
@@ -32,7 +32,7 @@ public class CancelSessionCommandHandler : IRequestHandler<CancelSessionCommand,
         IAuditLogService auditLogService,
         ICurrentUserService currentUserService,
         IStudentWalletService studentWalletService,
-        ISessionSchedulePolicy policy,
+        SessionSchedulePolicy policy,
         ITransactionLock transactionLock)
     {
         _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
@@ -143,10 +143,7 @@ public class CancelSessionCommandHandler : IRequestHandler<CancelSessionCommand,
                         Description: $"Hoàn học phí tạm giữ khi hủy buổi #{session.SessionNumber}",
                         Reason: trimmedReason,
                         CreatedByUserId: userId));
-                if (_context.WalletTransactions != null)
-                {
-                    _context.WalletTransactions.Add(escrowLedger);
-                }
+                _context.WalletTransactions.Add(escrowLedger);
 
                 var studentWallet = lockedWallets.FirstOrDefault(w =>
                     w.UserId == enrollment.StudentProfile.UserId || w.StudentProfileId == enrollment.StudentProfileId);
@@ -156,12 +153,14 @@ public class CancelSessionCommandHandler : IRequestHandler<CancelSessionCommand,
                     enrollment.StudentProfileId,
                     enrollment.StudentProfile.UserId,
                     session.SessionPrice,
-                    "SessionCancellation",
-                    session.Id,
-                    $"Hoàn tiền hủy buổi #{session.SessionNumber}",
                     now,
-                    reason: trimmedReason,
-                    cancellationToken: cancellationToken);
+                    new WalletLedgerEntry(
+                        WalletTransactionType.RefundCredit,
+                        ReferenceType: "SessionCancellation",
+                        ReferenceId: session.Id,
+                        Description: $"Hoàn tiền hủy buổi #{session.SessionNumber}",
+                        Reason: trimmedReason),
+                    cancellationToken);
 
                 var refundTx = Transaction.CreateRefund(
                     bookingId: enrollment.BookingId,

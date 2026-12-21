@@ -6,6 +6,7 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Bookings.CancelBooking;
 using TutorHub.Application.Features.Bookings.CreateBooking;
@@ -15,6 +16,7 @@ using TutorHub.Application.Features.Enrollments.CancelEnrollment;
 using TutorHub.Application.Features.Payments.InitiatePayment;
 using TutorHub.Application.Features.Payments.PayBookingFromWallet;
 using TutorHub.Application.Features.StudentWallets.CreateVnPayTopUp;
+using TutorHub.Application.Features.Wallets.Common;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Infrastructure.Payments.VnPay;
@@ -457,5 +459,288 @@ public class ConcurrentSettlementTests : IntegrationTestBase
 
         (await Db.Bookings.AsNoTracking().SingleAsync(b => b.Id == expiredBooking.Id)).Status.Should().Be(BookingStatus.Paid);
         (await Db.Enrollments.AsNoTracking().AnyAsync(e => e.BookingId == expiredBooking.Id)).Should().BeTrue();
+    }
+
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
+    public async Task PayBookingFromWallet_DoesNotLockTutorWalletTwice_WhileVnPayStillLocksTutorWallet()
+    {
+        var (_, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
+        var (studentUser, studentProfile, service) = await SeedHelper.SeedMarketplaceAsync(Db, tutor, admin.Id);
+        var studentWallet = await SeedFundedStudentWalletAsync(studentUser.Id, studentProfile.Id, 2_000_000m);
+
+        SetCurrentUser(studentUser.Id, UserRole.Student);
+        var walletBooking = await SendAsync(new CreateBookingCommand(service.Id));
+
+        // 1. Wallet payment path: SQL interceptor verifies Wallets FOR UPDATE runs ONLY ONCE (WalletLockHelper).
+        var walletRecorder = new SqlCommandRecorder();
+        var walletOptions = new DbContextOptionsBuilder<TutorHub.Infrastructure.Persistence.AppDbContext>()
+            .UseNpgsql(IntegrationWebApplicationFactory.IntegrationConnectionString)
+            .AddInterceptors(walletRecorder)
+            .Options;
+
+        await using (var recordedDb = new TutorHub.Infrastructure.Persistence.AppDbContext(walletOptions))
+        {
+            var actor = new TestCurrentUserService();
+            actor.Set(studentUser.Id, UserRole.Student);
+            var activation = new TutorHub.Application.Features.Enrollments.Common.EnrollmentActivationService(
+                recordedDb,
+                Factory.Services.GetRequiredService<IOptions<TutorHub.Application.Options.PlatformFeeOptions>>());
+            var handler = new PayBookingFromWalletCommandHandler(
+                Emails.CreateService(recordedDb),
+                recordedDb,
+                StubIntegrationClock.Instance,
+                actor,
+                activation,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<PayBookingFromWalletCommandHandler>.Instance,
+                Factory.Services.GetRequiredService<TutorHub.Application.Abstractions.Concurrency.ITransactionLock>());
+
+            var result = await handler.Handle(new PayBookingFromWalletCommand(walletBooking.Id), CancellationToken.None);
+            result.BookingId.Should().Be(walletBooking.Id);
+        }
+
+        var walletLockSql = walletRecorder.Commands
+            .Where(sql => sql.Contains("\"Wallets\"", StringComparison.Ordinal)
+                && sql.Contains("FOR UPDATE", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        walletLockSql.Should().ContainSingle(
+            "PayBookingFromWallet must lock student+tutor wallets once via WalletLockHelper and never lock the tutor wallet a second time in EnrollmentActivationService");
+
+        var freshStudentWallet = await Db.Wallets.AsNoTracking().SingleAsync(w => w.Id == studentWallet.Id);
+        var freshTutorWallet = await Db.Wallets.AsNoTracking().SingleAsync(w => w.TutorProfileId == tutor.Id);
+        freshStudentWallet.AvailableBalance.Should().Be(1_100_000m);
+        freshTutorWallet.PendingBalance.Should().Be(900_000m);
+        (await Db.Enrollments.AsNoTracking().CountAsync(e => e.BookingId == walletBooking.Id)).Should().Be(1);
+        (await Db.Sessions.AsNoTracking().CountAsync(s => s.Enrollment.BookingId == walletBooking.Id)).Should().Be(3);
+
+        // 2. VNPay webhook path: caller does NOT lock tutor wallet, so EnrollmentActivationService MUST still acquire FOR UPDATE on Wallets.
+        var vnPayBooking = await SendAsync(new CreateBookingCommand(service.Id));
+        var vnPayInit = await SendAsync(new InitiatePaymentCommand(vnPayBooking.Id, "127.0.0.1"));
+
+        var vnPayRecorder = new SqlCommandRecorder();
+        var vnPayOptions = new DbContextOptionsBuilder<TutorHub.Infrastructure.Persistence.AppDbContext>()
+            .UseNpgsql(IntegrationWebApplicationFactory.IntegrationConnectionString)
+            .AddInterceptors(vnPayRecorder)
+            .Options;
+
+        await using (var recordedDb = new TutorHub.Infrastructure.Persistence.AppDbContext(vnPayOptions))
+        {
+            var activation = new TutorHub.Application.Features.Enrollments.Common.EnrollmentActivationService(
+                recordedDb,
+                Factory.Services.GetRequiredService<IOptions<TutorHub.Application.Options.PlatformFeeOptions>>());
+            var audit = new TutorHub.Infrastructure.Auditing.AuditLogService(
+                recordedDb,
+                new Microsoft.AspNetCore.Http.HttpContextAccessor(),
+                StubIntegrationClock.Instance);
+            var handler = new TutorHub.Application.Features.Payments.HandlePaymentWebhook.HandlePaymentWebhookCommandHandler(
+                Emails.CreateService(recordedDb),
+                recordedDb,
+                StubIntegrationClock.Instance,
+                Scope.ServiceProvider.GetRequiredService<TutorHub.Application.Abstractions.Payments.IPaymentGateway>(),
+                activation,
+                audit,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<TutorHub.Application.Features.Payments.HandlePaymentWebhook.HandlePaymentWebhookCommandHandler>.Instance);
+
+            var options = Factory.Services.GetRequiredService<IOptions<VnPayOptions>>().Value;
+            var lib = new VnPayLibrary();
+            var rawParams = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["vnp_TmnCode"] = options.TmnCode,
+                ["vnp_CurrCode"] = "VND",
+                ["vnp_TxnRef"] = vnPayInit.MerchantReference,
+                ["vnp_Amount"] = VnPayLibrary.FormatMinorUnits(900_000m),
+                ["vnp_ResponseCode"] = "00",
+                ["vnp_TransactionStatus"] = "00",
+                ["vnp_TransactionNo"] = "777888999"
+            };
+            foreach (var (k, v) in rawParams) lib.AddResponseData(k, v);
+            rawParams["vnp_SecureHash"] = lib.CreateResponseSignature(options.HashSecret);
+
+            var ack = await handler.Handle(
+                new TutorHub.Application.Features.Payments.HandlePaymentWebhook.HandlePaymentWebhookCommand(rawParams),
+                CancellationToken.None);
+            ack.Code.Should().Be("00");
+        }
+
+        var vnPayWalletLocks = vnPayRecorder.Commands
+            .Where(sql => sql.Contains("\"Wallets\"", StringComparison.Ordinal)
+                && sql.Contains("FOR UPDATE", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        vnPayWalletLocks.Should().ContainSingle("VNPay activation path must still acquire FOR UPDATE on tutor wallet");
+        (await Db.Wallets.AsNoTracking().SingleAsync(w => w.TutorProfileId == tutor.Id)).PendingBalance.Should().Be(1_800_000m);
+        (await Db.Enrollments.AsNoTracking().CountAsync(e => e.BookingId == vnPayBooking.Id)).Should().Be(1);
+        (await Db.Sessions.AsNoTracking().CountAsync(s => s.Enrollment.BookingId == vnPayBooking.Id)).Should().Be(3);
+    }
+
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
+    public async Task Barriered_TwoWalletPayments_And_WalletVsVnPay_ConserveBalancesLedgerEnrollmentAndSessions()
+    {
+        // A. Barriered two concurrent wallet payments on the same booking.
+        var (_, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
+        var (studentUser, studentProfile, service) = await SeedHelper.SeedMarketplaceAsync(Db, tutor, admin.Id);
+        var studentWallet = await SeedFundedStudentWalletAsync(studentUser.Id, studentProfile.Id, 2_000_000m);
+
+        SetCurrentUser(studentUser.Id, UserRole.Student);
+        var booking1 = await SendAsync(new CreateBookingCommand(service.Id));
+
+        async Task<bool> TryPayWalletAsync(Guid bookingId)
+        {
+            try
+            {
+                await SendAsAsync(studentUser.Id, UserRole.Student, new PayBookingFromWalletCommand(bookingId));
+                return true;
+            }
+            catch (ConflictException)
+            {
+                return false;
+            }
+        }
+
+        await using (var barrier = await Db.Database.BeginTransactionAsync())
+        {
+            await Db.Bookings
+                .FromSqlInterpolated($"SELECT * FROM \"Bookings\" WHERE \"Id\" = {booking1.Id} FOR UPDATE")
+                .AsNoTracking()
+                .FirstAsync();
+
+            var t1 = TryPayWalletAsync(booking1.Id);
+            var t2 = TryPayWalletAsync(booking1.Id);
+            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2);
+            await barrier.CommitAsync();
+
+            var outcomes = await Task.WhenAll(t1, t2).WaitAsync(TimeSpan.FromSeconds(15));
+            outcomes.Count(ok => ok).Should().Be(1);
+            outcomes.Count(ok => !ok).Should().Be(1);
+        }
+
+        (await Db.Wallets.AsNoTracking().SingleAsync(w => w.Id == studentWallet.Id)).AvailableBalance.Should().Be(1_100_000m);
+        (await Db.Wallets.AsNoTracking().SingleAsync(w => w.TutorProfileId == tutor.Id)).PendingBalance.Should().Be(900_000m);
+        (await Db.WalletTransactions.AsNoTracking().CountAsync(t => t.ReferenceId == booking1.Id && t.Type == WalletTransactionType.CoursePaymentDebit)).Should().Be(1);
+        var enrollment1 = await Db.Enrollments.AsNoTracking().Include(e => e.Sessions).SingleAsync(e => e.BookingId == booking1.Id);
+        enrollment1.Sessions.Should().HaveCount(3);
+        (await Db.WalletTransactions.AsNoTracking().CountAsync(t => t.ReferenceId == enrollment1.Id && t.Type == WalletTransactionType.EscrowHoldCredit)).Should().Be(1);
+
+        // B. Barriered Wallet payment vs VNPay IPN on a second booking.
+        var booking2 = await SendAsync(new CreateBookingCommand(service.Id));
+        var vnPay = await SendAsync(new InitiatePaymentCommand(booking2.Id, "127.0.0.1"));
+        using var client = Factory.CreateClient();
+        var ipnUrl = SignedCallbackUrl("/api/v1/payments/vnpay/ipn", vnPay.MerchantReference, amount: 900_000m, transactionNo: "222333444");
+
+        bool walletWon;
+        JsonElement ipnAck;
+        await using (var barrier = await Db.Database.BeginTransactionAsync())
+        {
+            await Db.Bookings
+                .FromSqlInterpolated($"SELECT * FROM \"Bookings\" WHERE \"Id\" = {booking2.Id} FOR UPDATE")
+                .AsNoTracking()
+                .FirstAsync();
+
+            var payTask = TryPayWalletAsync(booking2.Id);
+            var ipnTask = CallIpnAsync(client, ipnUrl);
+            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, expectedWaitingTasks: [payTask, ipnTask]);
+            await barrier.CommitAsync();
+
+            walletWon = await payTask.WaitAsync(TimeSpan.FromSeconds(15));
+            ipnAck = await ipnTask.WaitAsync(TimeSpan.FromSeconds(15));
+        }
+
+        ipnAck.GetProperty("RspCode").GetString().Should().Be("00");
+        var enrollment2 = await Db.Enrollments.AsNoTracking().Include(e => e.Sessions).SingleAsync(e => e.BookingId == booking2.Id);
+        enrollment2.Sessions.Should().HaveCount(3);
+        (await Db.Wallets.AsNoTracking().SingleAsync(w => w.TutorProfileId == tutor.Id)).PendingBalance.Should().Be(1_800_000m);
+        (await Db.WalletTransactions.AsNoTracking().CountAsync(t => t.ReferenceId == enrollment2.Id && t.Type == WalletTransactionType.EscrowHoldCredit)).Should().Be(1);
+
+        var studentAfter = await Db.Wallets.AsNoTracking().SingleAsync(w => w.Id == studentWallet.Id);
+        var refunds = await Db.Transactions.AsNoTracking()
+            .Where(t => t.BookingId == booking2.Id && t.Type == TransactionType.StudentRefund)
+            .ToListAsync();
+        if (walletWon)
+        {
+            studentAfter.AvailableBalance.Should().Be(200_000m);
+            refunds.Should().ContainSingle(r => r.Amount == 900_000m && r.SettlementRequired);
+        }
+        else
+        {
+            studentAfter.AvailableBalance.Should().Be(1_100_000m);
+            refunds.Should().BeEmpty();
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
+    public async Task WalletLockHelper_SameUserId_TwoUsers_AndReversedInputOrder_LocksDeterministicallyWithoutDeadlock()
+    {
+        var (tutorUser, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
+        var (studentUser, studentProfile, _) = await SeedHelper.SeedMarketplaceAsync(Db, tutor, admin.Id);
+        var studentWallet = await SeedFundedStudentWalletAsync(studentUser.Id, studentProfile.Id, 500_000m);
+        var tutorWallet = await Db.Wallets.AsNoTracking().SingleAsync(w => w.UserId == tutorUser.Id);
+        Db.ChangeTracker.Clear();
+
+        var connString = Db.Database.GetConnectionString()!;
+        var txLock = Factory.Services.GetRequiredService<ITransactionLock>();
+
+        // 0. Guard: calling without active transaction throws InvalidOperationException.
+        var noTxAct = () => WalletLockHelper.LockByUserIdsAsync(Db, txLock, tutorUser.Id, studentUser.Id, CancellationToken.None);
+        await noTxAct.Should().ThrowAsync<InvalidOperationException>();
+
+        // 1. Same UserId (tutor, tutor) via parameterized IN (...) returns single wallet and holds real FOR UPDATE lock.
+        await using (var ctx1 = new TutorHub.Infrastructure.Persistence.AppDbContext(
+            new DbContextOptionsBuilder<TutorHub.Infrastructure.Persistence.AppDbContext>().UseNpgsql(connString).Options))
+        await using (var tx1 = await ctx1.Database.BeginTransactionAsync())
+        {
+            var single = await WalletLockHelper.LockByUserIdsAsync(ctx1, txLock, tutorUser.Id, tutorUser.Id, CancellationToken.None);
+            single.Should().ContainSingle(w => w.Id == tutorWallet.Id);
+
+            // Second independent connection locking the same user must block until tx1 commits.
+            var waiterTask = Task.Run(async () =>
+            {
+                await using var ctx2 = new TutorHub.Infrastructure.Persistence.AppDbContext(
+                    new DbContextOptionsBuilder<TutorHub.Infrastructure.Persistence.AppDbContext>().UseNpgsql(connString).Options);
+                await using var tx2 = await ctx2.Database.BeginTransactionAsync();
+                var locked = await WalletLockHelper.LockByUserIdsAsync(ctx2, txLock, tutorUser.Id, tutorUser.Id, CancellationToken.None);
+                await tx2.CommitAsync();
+                return locked.Select(w => w.Id).ToList();
+            });
+
+            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 1, timeout: TimeSpan.FromSeconds(10), waiterTask);
+            await tx1.CommitAsync();
+
+            var waiterIds = await waiterTask.WaitAsync(TimeSpan.FromSeconds(10));
+            waiterIds.Should().ContainSingle().Which.Should().Be(tutorWallet.Id);
+        }
+
+        // 2 & 3. Two distinct UserIds in normal AND reversed input order racing behind a barrier on the
+        //        lower-Id wallet: both acquire in identical ORDER BY "Id" order with zero deadlock.
+        var expectedOrderedIds = new[] { studentWallet.Id, tutorWallet.Id }.OrderBy(id => id).ToList();
+        var lowerWalletId = expectedOrderedIds[0];
+
+        await using (var barrierCtx = new TutorHub.Infrastructure.Persistence.AppDbContext(
+            new DbContextOptionsBuilder<TutorHub.Infrastructure.Persistence.AppDbContext>().UseNpgsql(connString).Options))
+        await using (var barrierTx = await barrierCtx.Database.BeginTransactionAsync())
+        {
+            await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"Wallets\" WHERE \"Id\" = {lowerWalletId} FOR UPDATE");
+
+            async Task<List<Guid>> LockPairAsync(Guid first, Guid second)
+            {
+                await using var ctx = new TutorHub.Infrastructure.Persistence.AppDbContext(
+                    new DbContextOptionsBuilder<TutorHub.Infrastructure.Persistence.AppDbContext>().UseNpgsql(connString).Options);
+                await using var tx = await ctx.Database.BeginTransactionAsync();
+                var wallets = await WalletLockHelper.LockByUserIdsAsync(ctx, txLock, first, second, CancellationToken.None);
+                await tx.CommitAsync();
+                return wallets.Select(w => w.Id).ToList();
+            }
+
+            var forwardTask = Task.Run(() => LockPairAsync(studentUser.Id, tutorUser.Id));
+            var reversedTask = Task.Run(() => LockPairAsync(tutorUser.Id, studentUser.Id));
+
+            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), forwardTask, reversedTask);
+            await barrierTx.CommitAsync();
+
+            var results = await Task.WhenAll(forwardTask, reversedTask).WaitAsync(TimeSpan.FromSeconds(15));
+            results[0].Should().Equal(expectedOrderedIds);
+            results[1].Should().Equal(expectedOrderedIds);
+        }
     }
 }

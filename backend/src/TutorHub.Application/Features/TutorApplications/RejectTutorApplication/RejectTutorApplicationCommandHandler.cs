@@ -1,7 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Features.Notifications;
 using TutorHub.Application.Features.TutorApplications.DTOs;
@@ -12,7 +11,6 @@ public class RejectTutorApplicationCommandHandler
     : IRequestHandler<RejectTutorApplicationCommand, AdminTutorApplicationDto>
 {
     private readonly NotificationService _notifications;
-    private readonly ITransactionLock _transactionLock;
     private readonly IAppDbContext _context;
     private readonly ICurrentUserService _currentUserService;
     private readonly IAuditLogService? _auditLogService;
@@ -21,10 +19,8 @@ public class RejectTutorApplicationCommandHandler
         NotificationService notifications,
         IAppDbContext context,
         ICurrentUserService currentUserService,
-        ITransactionLock transactionLock,
         IAuditLogService? auditLogService = null)
     {
-        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
         _notifications = notifications;
         _context = context;
         _currentUserService = currentUserService;
@@ -37,11 +33,6 @@ public class RejectTutorApplicationCommandHandler
     {
         var userId = _currentUserService.UserIdOrThrow();
 
-        await using var transaction = await _transactionLock.BeginTransactionAsync(_context, cancellationToken);
-        await _transactionLock.LockRowAsync(_context,
-            $"SELECT 1 FROM \"TutorApplications\" WHERE \"Id\" = {request.ApplicationId} FOR UPDATE",
-            cancellationToken);
-
         var application = await _context.TutorApplications
             .Include(a => a.User)
             .FirstOrDefaultAsync(a => a.Id == request.ApplicationId, cancellationToken);
@@ -51,7 +42,9 @@ public class RejectTutorApplicationCommandHandler
 
         var previousStatus = application.Status.ToString();
 
-        // Domain invariant — throws if not Pending, or reason is empty
+        // Domain invariant — throws if not Pending, or reason is empty.
+        // TutorApplication.Status is an EF concurrency token, so concurrent Approve/Reject
+        // requests fail atomically at SaveChangesAsync without an explicit row lock.
         application.Reject(request.Reason, userId);
 
         if (_auditLogService != null)
@@ -71,10 +64,17 @@ public class RejectTutorApplicationCommandHandler
             application.UserId,
             request.Reason), cancellationToken);
 
-        await _context.SaveChangesAsync(cancellationToken);
-        if (transaction != null)
-            await transaction.CommitAsync(cancellationToken);
-            await _notifications.SendAsync(messages, cancellationToken);
+        try
+        {
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new ConflictException(
+                "This tutor application was already reviewed concurrently.");
+        }
+
+        await _notifications.SendAsync(messages, cancellationToken);
 
         return AdminTutorApplicationDto.From(application);
     }

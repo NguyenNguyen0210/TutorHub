@@ -1,7 +1,7 @@
 # ADR-0006: Payment and Mutation Idempotency
 
 - **Status:** Accepted (Simplified — KISS & YAGNI)
-- **Context:** Network retries or duplicate client submissions on bookings, VNPay/wallet payments, withdrawals, top-ups, and admin financial resolutions risk double-charging or duplicate mutations. Because 6 of the 8 idempotent handlers manage their own PostgreSQL transactions and row/advisory locks, sharing a single outer transaction from the HTTP filter would require invasive refactoring across core financial handlers.
+- **Context:** Network retries or duplicate client submissions on bookings, VNPay/wallet payments, withdrawals, top-ups, and admin financial resolutions risk double-charging or duplicate mutations. Because 6 of the 8 idempotent handlers manage their own PostgreSQL transactions and row locks, sharing a single outer transaction from the HTTP filter would require invasive refactoring across core financial handlers.
 - **Decision:**
   1. Protect mutating endpoints with `[Idempotent]` / `[Idempotent(RequireKey = true)]` (`TutorHub.Api.Idempotency`). `RequestFingerprintHelper` computes a single SHA-256 hash over `Method | NormalizedPath | CanonicalQuery | UserId | CanonicalJsonBody`.
   2. Use a strict **one-way state machine** in `DbIdempotencyStore`:

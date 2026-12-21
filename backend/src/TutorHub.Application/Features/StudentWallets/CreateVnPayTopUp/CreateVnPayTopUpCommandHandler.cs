@@ -1,6 +1,5 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Abstractions.Payments;
 using TutorHub.Application.Features.StudentWallets.DTOs;
 using TutorHub.Application.Features.StudentWallets.Services;
@@ -15,22 +14,19 @@ public class CreateVnPayTopUpCommandHandler : IRequestHandler<CreateVnPayTopUpCo
     private readonly IPaymentGateway _paymentGateway;
     private readonly IClock _clock;
     private readonly IStudentWalletService _studentWalletService;
-    private readonly ITransactionLock _transactionLock;
 
     public CreateVnPayTopUpCommandHandler(
         IAppDbContext context,
         ICurrentUserService currentUserService,
         IPaymentGateway paymentGateway,
         IClock clock,
-        IStudentWalletService studentWalletService,
-        ITransactionLock transactionLock)
+        IStudentWalletService studentWalletService)
     {
         _context = context;
         _currentUserService = currentUserService;
         _paymentGateway = paymentGateway;
         _clock = clock;
         _studentWalletService = studentWalletService;
-        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
     }
 
     public async Task<VnPayTopUpRedirectDto> Handle(CreateVnPayTopUpCommand request, CancellationToken cancellationToken)
@@ -46,40 +42,27 @@ public class CreateVnPayTopUpCommandHandler : IRequestHandler<CreateVnPayTopUpCo
             throw new ForbiddenException("Only registered students can request a wallet top-up.");
         }
 
-        TopUpRequest topUpRequest;
-        DateTime now;
-        DateTime expireAt;
-        string merchantRef;
+        // Creating a Pending top-up does not touch wallet balances; resolve/provision only WalletId
+        // without acquiring a FOR UPDATE lock on the wallet row.
+        var now = _clock.UtcNow;
+        var walletId = await _studentWalletService.EnsureWalletIdAsync(studentProfile.Id, now, cancellationToken);
 
-        await using var tx = await _transactionLock.BeginTransactionAsync(_context, cancellationToken);
-        try
+        // Unique merchant reference with TOPUP prefix recognized by VNPay IPN / Return
+        var merchantRef = $"TOPUP{now:yyMMddHHmmss}{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}";
+        var expireAt = now.AddMinutes(15);
+
+        var topUpRequest = new TopUpRequest
         {
-            now = _clock.UtcNow;
-            var wallet = await _studentWalletService.GetOrCreateWalletAsync(studentProfile.Id, now, cancellationToken);
+            Id = Guid.NewGuid(),
+            WalletId = walletId,
+            Amount = request.Amount,
+            TransferReference = merchantRef,
+            RequestedAt = now,
+            AdminNote = "Initiated via VNPay Gateway"
+        };
 
-            // Unique merchant reference with TOPUP prefix recognized by VNPay IPN / Return
-            merchantRef = $"TOPUP{now:yyMMddHHmmss}{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}";
-            expireAt = now.AddMinutes(15);
-
-            topUpRequest = new TopUpRequest
-            {
-                Id = Guid.NewGuid(),
-                WalletId = wallet.Id,
-                Amount = request.Amount,
-                TransferReference = merchantRef,
-                RequestedAt = now,
-                AdminNote = "Initiated via VNPay Gateway"
-            };
-
-            _context.TopUpRequests.Add(topUpRequest);
-            await _context.SaveChangesAsync(cancellationToken);
-            if (tx is not null) await tx.CommitAsync(cancellationToken);
-        }
-        catch
-        {
-            if (tx is not null) await tx.RollbackAsync(cancellationToken);
-            throw;
-        }
+        _context.TopUpRequests.Add(topUpRequest);
+        await _context.SaveChangesAsync(cancellationToken);
 
         // Build VNPay redirect URL
         var clientIp = !string.IsNullOrWhiteSpace(request.IpAddress) ? request.IpAddress : "127.0.0.1";

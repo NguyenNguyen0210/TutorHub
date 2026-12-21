@@ -72,54 +72,6 @@ public class SessionSchedulingRulesTests
         SessionSchedulingRules.HasSufficientNotice(now.AddMinutes(-1), now, notice).Should().BeFalse();
     }
 
-    [Theory]
-    [InlineData("10:00", "12:00", "10:30", "11:30", true)]  // Proposed is inside existing
-    [InlineData("10:30", "11:30", "10:00", "12:00", true)]  // Proposed wraps existing
-    [InlineData("10:00", "11:30", "11:00", "12:00", true)]  // Proposed overlaps start of existing
-    [InlineData("11:00", "12:30", "10:00", "11:30", true)]  // Proposed overlaps end of existing
-    [InlineData("10:00", "11:00", "10:00", "11:00", true)]  // Exact match
-    [InlineData("09:00", "10:00", "10:00", "11:00", false)] // Adjacent before (touches at 10:00)
-    [InlineData("11:00", "12:00", "10:00", "11:00", false)] // Adjacent after (touches at 11:00)
-    [InlineData("08:00", "09:00", "10:00", "11:00", false)] // Disjoint before
-    [InlineData("12:00", "13:00", "10:00", "11:00", false)] // Disjoint after
-    public void HasOverlap_EvaluatesHalfOpenIntervalsCorrectly(
-        string propStart, string propEnd, string existStart, string existEnd, bool expectedOverlap)
-    {
-        var proposedStart = DateTime.Parse($"2026-10-25T{propStart}:00Z").ToUniversalTime();
-        var proposedEnd = DateTime.Parse($"2026-10-25T{propEnd}:00Z").ToUniversalTime();
-
-        var existingSlot = (
-            StartAt: DateTime.Parse($"2026-10-25T{existStart}:00Z").ToUniversalTime(),
-            EndAt: (DateTime?)DateTime.Parse($"2026-10-25T{existEnd}:00Z").ToUniversalTime()
-        );
-
-        var hasOverlap = SessionSchedulingRules.HasOverlap(
-            proposedStart,
-            proposedEnd,
-            new[] { existingSlot });
-
-        hasOverlap.Should().Be(expectedOverlap);
-    }
-
-    [Fact]
-    public void HasOverlap_WhenExistingSlotHasNullEndAt_TreatsAsOpenEnded()
-    {
-        var existingStart = BaseTime.AddHours(2);
-        var existingSlot = (StartAt: existingStart, EndAt: (DateTime?)null);
-
-        // Proposed session collides with open-ended slot starting at +2h
-        SessionSchedulingRules.HasOverlap(
-            BaseTime.AddHours(3),
-            BaseTime.AddHours(4),
-            new[] { existingSlot }).Should().BeTrue();
-
-        // Proposed session before the open-ended slot does not collide
-        SessionSchedulingRules.HasOverlap(
-            BaseTime,
-            BaseTime.AddHours(1),
-            new[] { existingSlot }).Should().BeFalse();
-    }
-
     [Fact]
     public void IsValidDuration_WhenDurationMatchesMinutes_ReturnsTrue()
     {
@@ -139,16 +91,6 @@ public class SessionSchedulingRulesTests
         var end = start.AddMinutes(60);
 
         SessionSchedulingRules.IsValidDuration(start, end, expectedDuration).Should().BeFalse();
-    }
-
-    [Fact]
-    public void HasOverlap_WhenNoExistingSlots_ReturnsFalse()
-    {
-        var start = BaseTime;
-        var end = start.AddHours(1);
-
-        SessionSchedulingRules.HasOverlap(start, end, Enumerable.Empty<(DateTime, DateTime?)>()).Should().BeFalse();
-        SessionSchedulingRules.HasOverlap(start, end, null!).Should().BeFalse();
     }
 }
 

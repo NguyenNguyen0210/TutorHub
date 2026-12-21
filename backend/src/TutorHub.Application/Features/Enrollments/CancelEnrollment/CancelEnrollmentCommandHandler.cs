@@ -27,27 +27,7 @@ public class CancelEnrollmentCommandHandler : IRequestHandler<CancelEnrollmentCo
                 EnrollmentId: request.EnrollmentId,
                 ActorUserId: userId,
                 CancelledBy: CancelledBy.Student,
-                Reason: request.Reason,
-                EnforceMinimumNotice: true,
-                IgnoreQueryFilters: false,
-                ReferenceType: "EnrollmentCancellation",
-                AuditAction: "ENROLLMENT_CANCELLED",
-                EscrowDebitDescription: "Hoàn học phí tạm giữ khi học viên hủy khóa học",
-                StudentRefundDescription: "Hoàn tiền hủy khóa học",
-                TransactionDescription: "Student-cancelled enrollment refund",
-                ActiveDisputeConflictMessage: "Cannot cancel enrollment while sessions have active disputes. Please resolve all disputes first.",
-                ValidateAuthorizationAndStatus: enrollment =>
-                {
-                    if (enrollment.StudentProfile.UserId != userId)
-                    {
-                        throw new ForbiddenException("You are not authorized to cancel this enrollment.");
-                    }
-
-                    if (enrollment.Status != EnrollmentStatus.Active)
-                    {
-                        throw new ConflictException($"Cannot cancel an enrollment in '{enrollment.Status}' status. Only Active enrollments can be cancelled.");
-                    }
-                }),
+                Reason: request.Reason),
             cancellationToken);
     }
 }

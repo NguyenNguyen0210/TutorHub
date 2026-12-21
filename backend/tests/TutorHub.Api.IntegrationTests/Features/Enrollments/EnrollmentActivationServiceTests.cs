@@ -38,7 +38,7 @@ public class EnrollmentActivationServiceTests : IntegrationTestBase
         var activation = Scope.ServiceProvider.GetRequiredService<IEnrollmentActivationService>();
 
         // Act: activate (mirrors the corrected IPN path).
-        var enrollment = await activation.ActivateAsync(booking, DateTime.UtcNow, CancellationToken.None);
+        var enrollment = await activation.ActivateAsync(booking, DateTime.UtcNow);
         await Db.SaveChangesAsync();
 
         // Assert: GROSS escrow credited (900,000), not net (810,000).
@@ -70,5 +70,36 @@ public class EnrollmentActivationServiceTests : IntegrationTestBase
 
         var enrollmentFresh = await Db.Enrollments.AsNoTracking().FirstAsync(e => e.Id == enrollment.Id);
         enrollmentFresh.Status.Should().Be(EnrollmentStatus.Completed);
+    }
+
+    [Fact]
+    public async Task ActivateAsync_OnPostgres_LinksLegacyTutorWalletMissingTutorProfileId_AndLocksWhenNullPassed()
+    {
+        var (tutorUser, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
+        var (studentUser, _, service) = await SeedHelper.SeedMarketplaceAsync(Db, tutor, admin.Id);
+
+        // Clear TutorProfileId on tutor's wallet to simulate a legacy unified wallet row.
+        await Db.Wallets
+            .Where(w => w.UserId == tutorUser.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(w => w.TutorProfileId, (Guid?)null));
+        Db.ChangeTracker.Clear();
+
+        SetCurrentUser(studentUser.Id, UserRole.Student);
+        var bookingDto = await SendAsync(new CreateBookingCommand(service.Id));
+        var booking = await Db.Bookings
+            .Include(b => b.StudentProfile)
+            .Include(b => b.TutorProfile)
+            .Include(b => b.Subject)
+            .FirstAsync(b => b.Id == bookingDto.Id);
+
+        await using var tx = await Db.Database.BeginTransactionAsync();
+        var activation = Scope.ServiceProvider.GetRequiredService<IEnrollmentActivationService>();
+        await activation.ActivateAsync(booking, DateTime.UtcNow);
+        await Db.SaveChangesAsync();
+        await tx.CommitAsync();
+
+        var freshWallet = await Db.Wallets.AsNoTracking().SingleAsync(w => w.UserId == tutorUser.Id);
+        freshWallet.TutorProfileId.Should().Be(tutor.Id);
+        freshWallet.PendingBalance.Should().Be(service.Price);
     }
 }

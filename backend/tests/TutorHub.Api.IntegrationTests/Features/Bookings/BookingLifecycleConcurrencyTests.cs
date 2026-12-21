@@ -30,7 +30,7 @@ namespace TutorHub.Api.IntegrationTests;
 
 /// <summary>
 /// PostgreSQL concurrency & lifecycle invariants for Module 5 — Lesson 5.1:
-/// CreateBooking (advisory lock + HTTP idempotency + lazy profile + post-lock clock),
+/// CreateBooking (StudentProfiles row lock + HTTP idempotency + lazy profile + post-lock clock),
 /// CancelBooking (FOR UPDATE serialization + CancelledBy.Admin),
 /// ProcessBookingTimeouts (ExecuteUpdateAsync conditional expiry),
 /// and late/concurrent VNPay Return + IPN callbacks.
@@ -118,7 +118,7 @@ public class BookingLifecycleConcurrencyTests : IntegrationTestBase
             return doc.RootElement.GetProperty("data").GetProperty("id").GetGuid();
         }
 
-        // Two concurrent tabs with DIFFERENT Idempotency-Keys -> advisory lock serializes and reuses Holding.
+        // Two concurrent tabs with DIFFERENT Idempotency-Keys -> StudentProfiles row lock serializes and reuses Holding.
         var key1 = $"booking-{Guid.NewGuid():N}";
         var key2 = $"booking-{Guid.NewGuid():N}";
         var ids = await Task.WhenAll(PostBookingAsync(key1), PostBookingAsync(key2));
@@ -224,19 +224,19 @@ public class BookingLifecycleConcurrencyTests : IntegrationTestBase
 
         // Hold a real PostgreSQL FOR UPDATE row lock on the booking so both tasks queue behind the lock
         // and race the instant the barrier commits.
-        await using var barrier = await Db.Database.BeginTransactionAsync();
-        await Db.Bookings
-            .FromSqlInterpolated($"SELECT * FROM \"Bookings\" WHERE \"Id\" = {booking.Id} FOR UPDATE")
-            .AsNoTracking()
-            .FirstAsync();
+        var connString = Db.Database.GetConnectionString()!;
+        await using var barrierCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
+        await using var barrier = await barrierCtx.Database.BeginTransactionAsync();
+        await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {booking.Id} FOR UPDATE");
 
-        var cancelTask = TryCancelAsync();
-        var payTask = TryPayAsync();
-        await Task.Delay(120);
+        var cancelTask = Task.Run(TryCancelAsync);
+        var payTask = Task.Run(TryPayAsync);
+        await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), cancelTask, payTask);
         await barrier.CommitAsync();
 
-        var cancelled = await cancelTask;
-        var paid = await payTask;
+        var cancelled = await cancelTask.WaitAsync(TimeSpan.FromSeconds(15));
+        var paid = await payTask.WaitAsync(TimeSpan.FromSeconds(15));
 
         // Strictly mutually exclusive outcomes.
         (cancelled ^ paid).Should().BeTrue("either cancel or wallet payment must win, never both");
@@ -295,19 +295,19 @@ public class BookingLifecycleConcurrencyTests : IntegrationTestBase
             }
         }
 
-        await using var barrier = await Db.Database.BeginTransactionAsync();
-        await Db.Bookings
-            .FromSqlInterpolated($"SELECT * FROM \"Bookings\" WHERE \"Id\" = {created.Id} FOR UPDATE")
-            .AsNoTracking()
-            .FirstAsync();
+        var connString = Db.Database.GetConnectionString()!;
+        await using var barrierCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
+        await using var barrier = await barrierCtx.Database.BeginTransactionAsync();
+        await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {created.Id} FOR UPDATE");
 
-        var cancelTask = TryCancelAsync();
-        var ipnTask = DispatchWebhookInFreshScopeAsync(BuildSuccessIpn(tx));
-        await Task.Delay(120);
+        var cancelTask = Task.Run(TryCancelAsync);
+        var ipnTask = Task.Run(() => DispatchWebhookInFreshScopeAsync(BuildSuccessIpn(tx)));
+        await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), cancelTask, ipnTask);
         await barrier.CommitAsync();
 
-        var cancelled = await cancelTask;
-        var ack = await ipnTask;
+        var cancelled = await cancelTask.WaitAsync(TimeSpan.FromSeconds(15));
+        var ack = await ipnTask.WaitAsync(TimeSpan.FromSeconds(15));
         ack.Code.Should().Be("00");
 
         var freshBooking = await Db.Bookings.AsNoTracking().SingleAsync(b => b.Id == created.Id);
@@ -399,18 +399,18 @@ public class BookingLifecycleConcurrencyTests : IntegrationTestBase
 
         var parameters = BuildSuccessIpn(tx, txnNo: "555111222");
 
-        await using var barrier = await Db.Database.BeginTransactionAsync();
-        await Db.Bookings
-            .FromSqlInterpolated($"SELECT * FROM \"Bookings\" WHERE \"Id\" = {created.Id} FOR UPDATE")
-            .AsNoTracking()
-            .FirstAsync();
+        var connString = Db.Database.GetConnectionString()!;
+        await using var barrierCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
+        await using var barrier = await barrierCtx.Database.BeginTransactionAsync();
+        await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {created.Id} FOR UPDATE");
 
-        var returnTask = DispatchWebhookInFreshScopeAsync(parameters);
-        var ipnTask = DispatchWebhookInFreshScopeAsync(parameters);
-        await Task.Delay(120);
+        var returnTask = Task.Run(() => DispatchWebhookInFreshScopeAsync(parameters));
+        var ipnTask = Task.Run(() => DispatchWebhookInFreshScopeAsync(parameters));
+        await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), returnTask, ipnTask);
         await barrier.CommitAsync();
 
-        var acks = await Task.WhenAll(returnTask, ipnTask);
+        var acks = await Task.WhenAll(returnTask, ipnTask).WaitAsync(TimeSpan.FromSeconds(15));
         acks.Select(a => a.Code).Should().BeEquivalentTo(["00", "02"]);
         (await Db.Enrollments.AsNoTracking().CountAsync(e => e.BookingId == created.Id)).Should().Be(1);
         (await Db.Transactions.AsNoTracking().CountAsync(t => t.BookingId == created.Id && t.Type == TransactionType.StudentRefund))
@@ -431,15 +431,15 @@ public class BookingLifecycleConcurrencyTests : IntegrationTestBase
         await Db.SaveChangesAsync();
         Db.ChangeTracker.Clear();
 
-        // 1. PayBookingFromWallet starts 1 second BEFORE expiry, waits on FOR UPDATE lock,
+        // 1. PayBookingFromWallet starts 1 second BEFORE expiry, waits on Bookings FOR UPDATE lock,
         //    clock advances 2 seconds PAST expiry while waiting -> must reject as expired!
+        var connString = Db.Database.GetConnectionString()!;
         var payClock = new MutableClock(expiry.AddSeconds(-1));
-        await using (var lockTx = await Db.Database.BeginTransactionAsync())
+        await using (var lockCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        await using (var lockTx = await lockCtx.Database.BeginTransactionAsync())
         {
-            await Db.Bookings
-                .FromSqlInterpolated($"SELECT * FROM \"Bookings\" WHERE \"Id\" = {created.Id} FOR UPDATE")
-                .AsNoTracking()
-                .FirstAsync();
+            await lockCtx.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {created.Id} FOR UPDATE");
 
             var payTask = Task.Run(async () =>
             {
@@ -457,21 +457,22 @@ public class BookingLifecycleConcurrencyTests : IntegrationTestBase
                 return await handler.Handle(new PayBookingFromWalletCommand(created.Id), CancellationToken.None);
             });
 
-            await Task.Delay(120);
+            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 1, timeout: TimeSpan.FromSeconds(10), payTask);
             payClock.UtcNow = expiry.AddSeconds(2);
             await lockTx.CommitAsync();
 
-            var act = async () => await payTask;
+            var act = async () => await payTask.WaitAsync(TimeSpan.FromSeconds(15));
             await act.Should().ThrowAsync<BadRequestException>();
         }
 
-        // 2. CreateBooking starts 1 second BEFORE expiry, waits on advisory lock,
+        // 2. CreateBooking starts 1 second BEFORE expiry, waits on StudentProfiles FOR UPDATE row lock,
         //    clock advances 2 seconds PAST expiry while waiting -> must NOT reuse expired hold!
         var createClock = new MutableClock(expiry.AddSeconds(-1));
-        var lockHelper = Scope.ServiceProvider.GetRequiredService<ITransactionLock>();
-        await using (var lockTx = await Db.Database.BeginTransactionAsync())
+        await using (var lockCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        await using (var lockTx = await lockCtx.Database.BeginTransactionAsync())
         {
-            await lockHelper.AcquireAsync(Db, $"booking-hold:{student.Id:D}:{service.Id:D}", CancellationToken.None);
+            await lockCtx.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"StudentProfiles\" WHERE \"Id\" = {student.Id} FOR UPDATE");
 
             var createTask = Task.Run(async () =>
             {
@@ -482,14 +483,112 @@ public class BookingLifecycleConcurrencyTests : IntegrationTestBase
                 return await handler.Handle(new CreateBookingCommand(service.Id), CancellationToken.None);
             });
 
-            await Task.Delay(120);
+            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 1, timeout: TimeSpan.FromSeconds(10), createTask);
             createClock.UtcNow = expiry.AddSeconds(2);
             await lockTx.CommitAsync();
 
-            var nextBooking = await createTask;
+            var nextBooking = await createTask.WaitAsync(TimeSpan.FromSeconds(15));
             nextBooking.Id.Should().NotBe(created.Id);
             nextBooking.HoldingExpiresAt.Should().Be(expiry.AddSeconds(2).AddMinutes(15));
         }
+    }
+
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
+    public async Task Barriered_CreateBooking_SameServiceReusesHolding_AndDifferentServicesBothSucceed()
+    {
+        var (studentUser, student, _, tutor, _, service1) = await SeedCheckoutScenarioAsync();
+        var service2 = new Service
+        {
+            Id = Guid.NewGuid(),
+            TutorProfileId = tutor.Id,
+            SubjectId = service1.SubjectId,
+            Title = "Second Service Package",
+            Description = "Distinct service offering for concurrent hold test.",
+            Price = 450_000m,
+            TotalSessions = 3,
+            SessionDurationMinutes = 60,
+            CreatedAt = DateTime.UtcNow
+        };
+        service2.Publish();
+        Db.Services.Add(service2);
+        await Db.SaveChangesAsync();
+        Db.ChangeTracker.Clear();
+
+        var connString = Db.Database.GetConnectionString()!;
+        var token = Scope.ServiceProvider.GetRequiredService<IJwtService>().GenerateAccessToken(studentUser);
+
+        async Task<Guid> PostBookingInOwnClientAsync(Guid serviceId, string idempotencyKey)
+        {
+            using var client = Factory.CreateClient();
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/bookings")
+            {
+                Content = JsonContent.Create(new { serviceId })
+            };
+            req.Headers.Add("Idempotency-Key", idempotencyKey);
+            var res = await client.SendAsync(req);
+            res.StatusCode.Should().Be(HttpStatusCode.Created);
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+            return doc.RootElement.GetProperty("data").GetProperty("id").GetGuid();
+        }
+
+        // Part 1: Barriered two tabs with different Idempotency-Keys for the SAME service -> single Holding.
+        await using (var barrierCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        await using (var barrierTx = await barrierCtx.Database.BeginTransactionAsync())
+        {
+            await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"StudentProfiles\" WHERE \"Id\" = {student.Id} FOR UPDATE");
+
+            var tab1 = Task.Run(() => PostBookingInOwnClientAsync(service1.Id, $"tab1-{Guid.NewGuid():N}"));
+            var tab2 = Task.Run(() => PostBookingInOwnClientAsync(service1.Id, $"tab2-{Guid.NewGuid():N}"));
+
+            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), tab1, tab2);
+            await barrierTx.CommitAsync();
+
+            var ids = await Task.WhenAll(tab1, tab2).WaitAsync(TimeSpan.FromSeconds(15));
+            ids[0].Should().Be(ids[1]);
+        }
+
+        // Part 2: Concurrent bookings for TWO DIFFERENT services by the same student serialize cleanly and both succeed.
+        var service3 = new Service
+        {
+            Id = Guid.NewGuid(),
+            TutorProfileId = tutor.Id,
+            SubjectId = service1.SubjectId,
+            Title = "Third Service Package",
+            Description = "Another distinct service offering.",
+            Price = 550_000m,
+            TotalSessions = 4,
+            SessionDurationMinutes = 60,
+            CreatedAt = DateTime.UtcNow
+        };
+        service3.Publish();
+        Db.Services.Add(service3);
+        await Db.SaveChangesAsync();
+        Db.ChangeTracker.Clear();
+
+        await using (var barrierCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        await using (var barrierTx = await barrierCtx.Database.BeginTransactionAsync())
+        {
+            await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"StudentProfiles\" WHERE \"Id\" = {student.Id} FOR UPDATE");
+
+            var req2 = Task.Run(() => PostBookingInOwnClientAsync(service2.Id, $"svc2-{Guid.NewGuid():N}"));
+            var req3 = Task.Run(() => PostBookingInOwnClientAsync(service3.Id, $"svc3-{Guid.NewGuid():N}"));
+
+            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), req2, req3);
+            await barrierTx.CommitAsync();
+
+            var distinctIds = await Task.WhenAll(req2, req3).WaitAsync(TimeSpan.FromSeconds(15));
+            distinctIds[0].Should().NotBe(distinctIds[1]);
+        }
+
+        await using var verifyCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
+        (await verifyCtx.Bookings.AsNoTracking().CountAsync(b => b.StudentProfileId == student.Id && b.ServiceId == service1.Id))
+            .Should().Be(1);
+        (await verifyCtx.Bookings.AsNoTracking().CountAsync(b => b.StudentProfileId == student.Id && b.Status == BookingStatus.Holding))
+            .Should().Be(3);
     }
 
     [Fact]

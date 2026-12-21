@@ -17,14 +17,14 @@ public class ScheduleSessionCommandHandler : IRequestHandler<ScheduleSessionComm
     private readonly IAppDbContext _context;
     private readonly ICurrentUserService _currentUserService;
     private readonly IClock _clock;
-    private readonly ISessionSchedulePolicy _policy;
+    private readonly SessionSchedulePolicy _policy;
 
     public ScheduleSessionCommandHandler(
         NotificationService notifications,
         IAppDbContext context,
         ICurrentUserService currentUserService,
         IClock clock,
-        ISessionSchedulePolicy policy,
+        SessionSchedulePolicy policy,
         ITransactionLock transactionLock)
     {
         _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
@@ -39,46 +39,58 @@ public class ScheduleSessionCommandHandler : IRequestHandler<ScheduleSessionComm
     {
         var userId = _currentUserService.UserIdOrThrow();
 
-        await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
-        await _transactionLock.LockRowAsync(_context,
-            $"SELECT 1 FROM \"Sessions\" WHERE \"Id\" = {request.SessionId} FOR UPDATE", cancellationToken);
-
-        var session = await _context.Sessions
-            .Include(s => s.Enrollment).ThenInclude(e => e.StudentProfile)
-            .Include(s => s.Enrollment).ThenInclude(e => e.TutorProfile).ThenInclude(t => t.User)
-            .FirstOrDefaultAsync(s => s.Id == request.SessionId, cancellationToken);
-
-        if (session == null)
-        {
-            throw new NotFoundException("Session", request.SessionId);
-        }
-
-        // 1. Tutor-only ownership check.
-        if (session.Enrollment.TutorProfile.UserId != userId)
-        {
-            throw new ForbiddenException("Only the tutor can schedule this session.");
-        }
-
-        // 2. Validate Enrollment state & exact package duration.
-        if (session.Enrollment.Status != EnrollmentStatus.Active)
-        {
-            throw new BadRequestException("Cannot schedule sessions for an inactive or cancelled enrollment.");
-        }
-
-        _policy.RequireDuration(request.StartAt, request.EndAt, session.Enrollment.SessionDurationMinutes);
-
-        var tutorProfileId = session.Enrollment.TutorProfileId;
-        var studentId = session.Enrollment.StudentProfileId;
+        await using var transaction = await _transactionLock.BeginTransactionAsync(_context, cancellationToken);
+        IReadOnlyList<NotificationMessage> messages;
+        Domain.Entities.Session session;
 
         try
         {
-            // 3. Acquire sorted advisory locks for both Tutor and Student before time-sensitive & overlap checks.
-            await _transactionLock.AcquireManyAsync(_context,
-                new[] { $"schedule:tutor:{tutorProfileId:D}", $"schedule:student:{studentId:D}" },
-                cancellationToken);
+            // Lock order (identical to ScheduleSessionsBatch):
+            // 1. Target Sessions (ORDER BY Id) -> 2. StudentProfiles (ORDER BY Id) -> 3. TutorProfiles (ORDER BY Id).
+            await SessionSchedulingLockHelper.LockSessionsAsync(
+                _context, _transactionLock, [request.SessionId], cancellationToken);
 
-            // 4. Validate minimum notice AFTER acquiring all locks so lock wait cannot bypass notice bounds.
-            _policy.RequireSchedulable(request.StartAt, request.EndAt);
+            var loadedSession = await _context.Sessions
+                .Include(s => s.Enrollment).ThenInclude(e => e.StudentProfile)
+                .Include(s => s.Enrollment).ThenInclude(e => e.TutorProfile).ThenInclude(t => t.User)
+                .FirstOrDefaultAsync(s => s.Id == request.SessionId, cancellationToken);
+
+            if (loadedSession == null)
+            {
+                throw new NotFoundException("Session", request.SessionId);
+            }
+
+            session = loadedSession;
+
+            // 1. Tutor-only ownership check.
+            if (session.Enrollment.TutorProfile.UserId != userId)
+            {
+                throw new ForbiddenException("Only the tutor can schedule this session.");
+            }
+
+            // 2. Validate Enrollment state & exact package duration.
+            if (session.Enrollment.Status != EnrollmentStatus.Active)
+            {
+                throw new BadRequestException("Cannot schedule sessions for an inactive or cancelled enrollment.");
+            }
+
+            _policy.RequireDuration(request.StartAt, request.EndAt, session.Enrollment.SessionDurationMinutes);
+
+            var tutorProfileId = session.Enrollment.TutorProfileId;
+            var studentId = session.Enrollment.StudentProfileId;
+
+            // 3. Acquire profile row locks in deterministic order (StudentProfiles -> TutorProfiles)
+            //    before time-sensitive & overlap checks so concurrent sessions for the same student or tutor serialize.
+            await SessionSchedulingLockHelper.LockProfilesAsync(
+                _context, _transactionLock, [studentId], [tutorProfileId], cancellationToken);
+
+            // 4. Validate status & minimum notice AFTER acquiring all locks so lock wait cannot bypass notice bounds.
+            if (session.Status != SessionStatus.Unscheduled && session.Status != SessionStatus.Scheduled)
+            {
+                throw new ConflictException($"Cannot schedule session in '{session.Status}' status.");
+            }
+
+            _policy.RequireMinimumNotice(request.StartAt, request.EndAt, "scheduled");
 
             var previousStartAt = session.StartAt;
             var previousEndAt = session.EndAt;
@@ -89,6 +101,7 @@ public class ScheduleSessionCommandHandler : IRequestHandler<ScheduleSessionComm
 
             // 5a. Overlap with the tutor's other Scheduled sessions in range (half-open [Start, End)).
             var tutorOverlap = await _context.Sessions
+                .AsNoTracking()
                 .AnyAsync(s => s.Id != session.Id &&
                                s.Enrollment.TutorProfileId == tutorProfileId &&
                                s.Status == SessionStatus.Scheduled &&
@@ -104,6 +117,7 @@ public class ScheduleSessionCommandHandler : IRequestHandler<ScheduleSessionComm
 
             // 5b. Overlap with the student's other Scheduled sessions in range (RM9).
             var studentOverlap = await _context.Sessions
+                .AsNoTracking()
                 .AnyAsync(s => s.Id != session.Id &&
                                s.Enrollment.StudentProfileId == studentId &&
                                s.Status == SessionStatus.Scheduled &&
@@ -125,13 +139,9 @@ public class ScheduleSessionCommandHandler : IRequestHandler<ScheduleSessionComm
                 {
                     session.Schedule(request.StartAt, request.EndAt, now);
                 }
-                else if (session.Status == SessionStatus.Scheduled)
-                {
-                    session.Reschedule(request.StartAt, request.EndAt, now);
-                }
                 else
                 {
-                    throw new ConflictException($"Cannot schedule session in '{session.Status}' status.");
+                    session.Reschedule(request.StartAt, request.EndAt, now);
                 }
             }
             catch (InvalidOperationException ex)
@@ -143,7 +153,6 @@ public class ScheduleSessionCommandHandler : IRequestHandler<ScheduleSessionComm
                 await ReminderSchedulingService.CancelPendingAsync(_context, [session.Id], cancellationToken);
             ReminderSchedulingService.ScheduleClass(_context, session.Id, request.StartAt, now);
 
-            IReadOnlyList<NotificationMessage> messages;
             if (previousStartAt.HasValue && previousEndAt.HasValue)
             {
                 messages = await _notifications.CreateAsync(new SessionRescheduledNotice(
@@ -160,14 +169,17 @@ public class ScheduleSessionCommandHandler : IRequestHandler<ScheduleSessionComm
             }
 
             await _context.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-            await _notifications.SendAsync(messages, cancellationToken);
+            if (transaction != null)
+                await transaction.CommitAsync(cancellationToken);
         }
         catch
         {
-            await transaction.RollbackAsync(cancellationToken);
+            if (transaction != null)
+                await transaction.RollbackAsync(cancellationToken);
             throw;
         }
+
+        await _notifications.SendAsync(messages, cancellationToken);
 
         return SessionMapper.ToDto(session);
     }

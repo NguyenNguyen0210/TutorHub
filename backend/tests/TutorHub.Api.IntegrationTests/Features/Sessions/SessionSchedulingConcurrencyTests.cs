@@ -24,6 +24,7 @@ using TutorHub.Application.Features.Tutors.GetTutorBusySlots;
 using TutorHub.Application.Options;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
+using TutorHub.Infrastructure.Persistence;
 
 namespace TutorHub.Api.IntegrationTests;
 
@@ -44,12 +45,57 @@ public class SessionSchedulingConcurrencyTests : IntegrationTestBase
     public SessionSchedulingConcurrencyTests(IntegrationWebApplicationFactory factory) : base(factory) { }
 
     private async Task<(User TutorUser, TutorProfile Tutor, User StudentUser, Enrollment Enrollment, List<Session> Sessions)>
-        SeedActiveEnrollmentAsync(User? existingStudentUser = null, StudentProfile? existingStudentProfile = null)
+        SeedActiveEnrollmentAsync(
+            User? existingStudentUser = null,
+            StudentProfile? existingStudentProfile = null,
+            User? existingTutorUser = null,
+            TutorProfile? existingTutorProfile = null,
+            int totalSessions = 3)
     {
-        var (tutorUser, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
-        var (seededStudentUser, seededStudentProfile, service) = await SeedHelper.SeedMarketplaceAsync(Db, tutor, admin.Id);
-        var studentUser = existingStudentUser ?? seededStudentUser;
-        var studentProfile = existingStudentProfile ?? seededStudentProfile;
+        User tutorUser;
+        TutorProfile tutor;
+        User studentUser;
+        StudentProfile studentProfile;
+        Service service;
+
+        if (existingTutorUser != null && existingTutorProfile != null)
+        {
+            tutorUser = existingTutorUser;
+            tutor = existingTutorProfile;
+            service = await Db.Services.FirstAsync(s => s.TutorProfileId == tutor.Id);
+            if (existingStudentUser != null && existingStudentProfile != null)
+            {
+                studentUser = existingStudentUser;
+                studentProfile = existingStudentProfile;
+            }
+            else
+            {
+                studentUser = new User
+                {
+                    Id = Guid.NewGuid(),
+                    Email = $"sched_student_{Guid.NewGuid():N}@test.local",
+                    FullName = "Scheduled Student",
+                    PasswordHash = SeedHelper.DemoPasswordHash,
+                    Role = UserRole.Student,
+                    Status = AccountStatus.Active,
+                    CreatedAt = DateTime.UtcNow
+                };
+                studentProfile = new StudentProfile { Id = Guid.NewGuid(), UserId = studentUser.Id };
+                Db.Users.Add(studentUser);
+                Db.StudentProfiles.Add(studentProfile);
+                await Db.SaveChangesAsync();
+            }
+        }
+        else
+        {
+            var (seededTutorUser, seededTutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
+            tutorUser = seededTutorUser;
+            tutor = seededTutor;
+            var (seededStudentUser, seededStudentProfile, seededService) = await SeedHelper.SeedMarketplaceAsync(Db, tutor, admin.Id);
+            studentUser = existingStudentUser ?? seededStudentUser;
+            studentProfile = existingStudentProfile ?? seededStudentProfile;
+            service = seededService;
+        }
 
         var now = DateTime.UtcNow;
         var booking = new Booking
@@ -60,7 +106,7 @@ public class SessionSchedulingConcurrencyTests : IntegrationTestBase
             ServiceId = service.Id,
             SubjectId = service.SubjectId,
             TotalPrice = service.Price,
-            TotalSessions = service.TotalSessions,
+            TotalSessions = totalSessions,
             SessionDurationMinutes = service.SessionDurationMinutes,
             CreatedAt = now
         };
@@ -74,7 +120,7 @@ public class SessionSchedulingConcurrencyTests : IntegrationTestBase
             .SingleAsync(b => b.Id == booking.Id);
 
         var activation = Scope.ServiceProvider.GetRequiredService<IEnrollmentActivationService>();
-        var enrollment = await activation.ActivateAsync(loadedBooking, now, CancellationToken.None);
+        var enrollment = await activation.ActivateAsync(loadedBooking, now);
         await Db.SaveChangesAsync();
 
         var sessions = await Db.Sessions.AsNoTracking()
@@ -155,7 +201,7 @@ public class SessionSchedulingConcurrencyTests : IntegrationTestBase
                 scope.ServiceProvider.GetRequiredService<IAppDbContext>(),
                 currentUser,
                 scope.ServiceProvider.GetRequiredService<IClock>(),
-                scope.ServiceProvider.GetRequiredService<ISessionSchedulePolicy>(),
+                scope.ServiceProvider.GetRequiredService<SessionSchedulePolicy>(),
                 scope.ServiceProvider.GetRequiredService<ITransactionLock>());
             try
             {
@@ -168,9 +214,19 @@ public class SessionSchedulingConcurrencyTests : IntegrationTestBase
             }
         }
 
-        var outcomes = await Task.WhenAll(
-            TryScheduleInOwnScopeAsync(tutorAUser.Id, sessionsA[0].Id),
-            TryScheduleInOwnScopeAsync(tutorBUser.Id, sessionsB[0].Id));
+        var connString = Db.Database.GetConnectionString()!;
+        await using var barrierCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
+        await using var barrierTx = await barrierCtx.Database.BeginTransactionAsync();
+        await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT 1 FROM \"StudentProfiles\" WHERE \"Id\" = {studentProfile.Id} FOR UPDATE");
+
+        var t1 = Task.Run(() => TryScheduleInOwnScopeAsync(tutorAUser.Id, sessionsA[0].Id));
+        var t2 = Task.Run(() => TryScheduleInOwnScopeAsync(tutorBUser.Id, sessionsB[0].Id));
+
+        await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), t1, t2);
+        await barrierTx.CommitAsync();
+
+        var outcomes = await Task.WhenAll(t1, t2).WaitAsync(TimeSpan.FromSeconds(15));
 
         outcomes.Should().BeEquivalentTo([true, false]);
 
@@ -254,7 +310,7 @@ public class SessionSchedulingConcurrencyTests : IntegrationTestBase
         var initialNow = new DateTime(2030, 5, 1, 10, 0, 0, DateTimeKind.Utc);
         var mutableClock = new MutableClock(initialNow);
         // Start is 2h01m from initialNow (valid BEFORE waiting for lock),
-        // but becomes 1h59m (invalid!) while waiting on AcquireManyAsync.
+        // but becomes 1h59m (invalid!) while waiting on the profile row lock.
         var start = initialNow.AddHours(2).AddMinutes(1);
         var end = start.AddMinutes(60);
 
@@ -362,27 +418,221 @@ public class SessionSchedulingConcurrencyTests : IntegrationTestBase
             n.Type == NotificationTypes.SessionReminderDue)).Should().BeFalse();
     }
 
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
+    public async Task Barriered_SameTutorDifferentStudents_OverlappingRejectsOne_AndNonOverlappingBothSucceed()
+    {
+        var (tutorUser, tutor, _, enrollmentA, sessionsA) = await SeedActiveEnrollmentAsync();
+        var (_, _, _, _, sessionsB) = await SeedActiveEnrollmentAsync(
+            existingTutorUser: tutorUser,
+            existingTutorProfile: tutor);
+        Db.ChangeTracker.Clear();
+
+        var connString = Db.Database.GetConnectionString()!;
+        var overlapStart = DateTime.UtcNow.AddDays(8);
+        var overlapEnd = overlapStart.AddMinutes(60);
+
+        async Task<bool> TryScheduleAsync(Guid sessionId, DateTime startAt, DateTime endAt)
+        {
+            using var scope = Factory.Services.CreateScope();
+            var actor = new TestCurrentUserService();
+            actor.Set(tutorUser.Id, UserRole.Tutor);
+            var handler = new ScheduleSessionCommandHandler(
+                new RecordingEmailSender().CreateService(scope.ServiceProvider.GetRequiredService<IAppDbContext>()),
+                scope.ServiceProvider.GetRequiredService<IAppDbContext>(),
+                actor,
+                scope.ServiceProvider.GetRequiredService<IClock>(),
+                scope.ServiceProvider.GetRequiredService<SessionSchedulePolicy>(),
+                scope.ServiceProvider.GetRequiredService<ITransactionLock>());
+            try
+            {
+                await handler.Handle(new ScheduleSessionCommand(sessionId, startAt, endAt), CancellationToken.None);
+                return true;
+            }
+            catch (ConflictException)
+            {
+                return false;
+            }
+        }
+
+        // Part 1: Overlapping slot for SAME tutor, DIFFERENT students -> barriered on TutorProfiles FOR UPDATE -> only 1 wins.
+        await using (var barrierCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        await using (var barrierTx = await barrierCtx.Database.BeginTransactionAsync())
+        {
+            await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"TutorProfiles\" WHERE \"Id\" = {tutor.Id} FOR UPDATE");
+
+            var t1 = Task.Run(() => TryScheduleAsync(sessionsA[0].Id, overlapStart, overlapEnd));
+            var t2 = Task.Run(() => TryScheduleAsync(sessionsB[0].Id, overlapStart, overlapEnd));
+
+            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), t1, t2);
+            await barrierTx.CommitAsync();
+
+            var outcomes = await Task.WhenAll(t1, t2).WaitAsync(TimeSpan.FromSeconds(15));
+            outcomes.Should().BeEquivalentTo([true, false]);
+        }
+
+        // Part 2: Adjacent half-open [Start, End) valid slots concurrently -> BOTH succeed!
+        var slot1Start = DateTime.UtcNow.AddDays(9);
+        var slot1End = slot1Start.AddMinutes(60);
+        var slot2Start = slot1End; // adjacent
+        var slot2End = slot2Start.AddMinutes(60);
+
+        await using (var barrierCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        await using (var barrierTx = await barrierCtx.Database.BeginTransactionAsync())
+        {
+            await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"TutorProfiles\" WHERE \"Id\" = {tutor.Id} FOR UPDATE");
+
+            var t1 = Task.Run(() => TryScheduleAsync(sessionsA[1].Id, slot1Start, slot1End));
+            var t2 = Task.Run(() => TryScheduleAsync(sessionsB[1].Id, slot2Start, slot2End));
+
+            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), t1, t2);
+            await barrierTx.CommitAsync();
+
+            var outcomes = await Task.WhenAll(t1, t2).WaitAsync(TimeSpan.FromSeconds(15));
+            outcomes.Should().AllBeEquivalentTo(true);
+        }
+
+        await using var verifyCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
+        (await verifyCtx.Sessions.AsNoTracking().CountAsync(s =>
+            (s.Id == sessionsA[0].Id || s.Id == sessionsB[0].Id) && s.Status == SessionStatus.Scheduled)).Should().Be(1);
+        (await verifyCtx.Sessions.AsNoTracking().CountAsync(s =>
+            (s.Id == sessionsA[1].Id || s.Id == sessionsB[1].Id) && s.Status == SessionStatus.Scheduled)).Should().Be(2);
+    }
+
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
+    public async Task Barriered_BatchVsBatch_ReversedSessionAndStudentOrder_ZeroDeadlockAndEnforcesOverlapAtomicity()
+    {
+        var (tutorUser, tutor, _, enrollmentA, sessionsA) = await SeedActiveEnrollmentAsync(totalSessions: 4);
+        var (_, _, _, enrollmentB, sessionsB) = await SeedActiveEnrollmentAsync(
+            existingTutorUser: tutorUser,
+            existingTutorProfile: tutor,
+            totalSessions: 4);
+        Db.ChangeTracker.Clear();
+
+        var connString = Db.Database.GetConnectionString()!;
+        var firstStudentId = enrollmentA.StudentProfileId.CompareTo(enrollmentB.StudentProfileId) < 0
+            ? enrollmentA.StudentProfileId
+            : enrollmentB.StudentProfileId;
+
+        async Task<bool> TryBatchAsync(List<SessionScheduleItem> items)
+        {
+            using var scope = Factory.Services.CreateScope();
+            var actor = new TestCurrentUserService();
+            actor.Set(tutorUser.Id, UserRole.Tutor);
+            var handler = new ScheduleSessionsBatchHandler(
+                new RecordingEmailSender().CreateService(scope.ServiceProvider.GetRequiredService<IAppDbContext>()),
+                scope.ServiceProvider.GetRequiredService<IAppDbContext>(),
+                actor,
+                scope.ServiceProvider.GetRequiredService<IClock>(),
+                scope.ServiceProvider.GetRequiredService<SessionSchedulePolicy>(),
+                scope.ServiceProvider.GetRequiredService<ITransactionLock>());
+            try
+            {
+                await handler.Handle(new ScheduleSessionsBatchCommand(items), CancellationToken.None);
+                return true;
+            }
+            catch (ConflictException)
+            {
+                return false;
+            }
+        }
+
+        // Part 1: Two batches spanning BOTH students in REVERSED item order with valid non-overlapping slots -> BOTH succeed, ZERO deadlock!
+        var baseTime = DateTime.UtcNow.AddDays(10);
+        var batch1Items = new List<SessionScheduleItem>
+        {
+            new(sessionsA[0].Id, baseTime, baseTime.AddMinutes(60)),
+            new(sessionsB[0].Id, baseTime.AddHours(1), baseTime.AddHours(2))
+        };
+        var batch2Items = new List<SessionScheduleItem>
+        {
+            new(sessionsB[1].Id, baseTime.AddHours(2), baseTime.AddHours(3)),
+            new(sessionsA[1].Id, baseTime.AddHours(3), baseTime.AddHours(4))
+        };
+
+        await using (var barrierCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        await using (var barrierTx = await barrierCtx.Database.BeginTransactionAsync())
+        {
+            await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"StudentProfiles\" WHERE \"Id\" = {firstStudentId} FOR UPDATE");
+
+            var b1 = Task.Run(() => TryBatchAsync(batch1Items));
+            var b2 = Task.Run(() => TryBatchAsync(batch2Items));
+
+            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), b1, b2);
+            await barrierTx.CommitAsync();
+
+            var outcomes = await Task.WhenAll(b1, b2).WaitAsync(TimeSpan.FromSeconds(15));
+            outcomes.Should().AllBeEquivalentTo(true);
+        }
+
+        // Part 2: Two batches spanning BOTH students in REVERSED order with an OVERLAPPING slot -> strictly 1 succeeds, loser rolls back completely!
+        var conflictStart = DateTime.UtcNow.AddDays(12);
+        var overlapBatch1 = new List<SessionScheduleItem>
+        {
+            new(sessionsA[2].Id, conflictStart, conflictStart.AddMinutes(60)),
+            new(sessionsB[2].Id, conflictStart.AddHours(2), conflictStart.AddHours(3))
+        };
+        var overlapBatch2 = new List<SessionScheduleItem>
+        {
+            new(sessionsB[3].Id, conflictStart.AddHours(4), conflictStart.AddHours(5)),
+            new(sessionsA[3].Id, conflictStart.AddMinutes(30), conflictStart.AddMinutes(90))
+        };
+
+        await using (var barrierCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        await using (var barrierTx = await barrierCtx.Database.BeginTransactionAsync())
+        {
+            await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"StudentProfiles\" WHERE \"Id\" = {firstStudentId} FOR UPDATE");
+
+            var b1 = Task.Run(() => TryBatchAsync(overlapBatch1));
+            var b2 = Task.Run(() => TryBatchAsync(overlapBatch2));
+
+            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), b1, b2);
+            await barrierTx.CommitAsync();
+
+            var outcomes = await Task.WhenAll(b1, b2).WaitAsync(TimeSpan.FromSeconds(15));
+            outcomes.Should().BeEquivalentTo([true, false]);
+        }
+
+        await using var verifyCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
+        var validScheduled = await verifyCtx.Sessions.AsNoTracking().CountAsync(s =>
+            (s.Id == sessionsA[0].Id || s.Id == sessionsA[1].Id || s.Id == sessionsB[0].Id || s.Id == sessionsB[1].Id)
+            && s.Status == SessionStatus.Scheduled);
+        validScheduled.Should().Be(4);
+
+        var conflictGroupScheduled = await verifyCtx.Sessions.AsNoTracking().CountAsync(s =>
+            (s.Id == sessionsA[2].Id || s.Id == sessionsB[2].Id || s.Id == sessionsA[3].Id || s.Id == sessionsB[3].Id)
+            && s.Status == SessionStatus.Scheduled);
+        conflictGroupScheduled.Should().Be(2);
+    }
+
     private sealed class MutableClock(DateTime current) : IClock
     {
         public DateTime UtcNow { get; private set; } = current;
         public void Advance(TimeSpan delta) => UtcNow = UtcNow.Add(delta);
     }
 
-    private sealed class ClockAdvancingTransactionLock(ITransactionLock inner, Action onAcquireMany) : ITransactionLock
+    private sealed class ClockAdvancingTransactionLock(ITransactionLock inner, Action onProfileLock) : ITransactionLock
     {
         public bool IsPostgres(IAppDbContext context) => inner.IsPostgres(context);
         public Task<IDbContextTransaction?> BeginTransactionAsync(IAppDbContext context, CancellationToken cancellationToken)
             => inner.BeginTransactionAsync(context, cancellationToken);
         public Task LockRowAsync(IAppDbContext context, FormattableString command, CancellationToken cancellationToken)
             => inner.LockRowAsync(context, command, cancellationToken);
+        public async Task<IReadOnlyList<Guid>> LockRowIdsAsync(IAppDbContext context, FormattableString query, CancellationToken cancellationToken)
+        {
+            var ids = await inner.LockRowIdsAsync(context, query, cancellationToken);
+            if (query.Format.Contains("\"TutorProfiles\"", StringComparison.Ordinal))
+            {
+                onProfileLock();
+            }
+            return ids;
+        }
         public Task LockEnrollmentForSessionAsync(IAppDbContext context, Guid sessionId, CancellationToken cancellationToken)
             => inner.LockEnrollmentForSessionAsync(context, sessionId, cancellationToken);
-        public Task AcquireAsync(IAppDbContext context, string resource, CancellationToken cancellationToken)
-            => inner.AcquireAsync(context, resource, cancellationToken);
-        public async Task AcquireManyAsync(IAppDbContext context, IEnumerable<string> resources, CancellationToken cancellationToken)
-        {
-            await inner.AcquireManyAsync(context, resources, cancellationToken);
-            onAcquireMany();
-        }
     }
 }

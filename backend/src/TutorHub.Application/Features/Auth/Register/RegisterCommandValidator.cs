@@ -20,7 +20,7 @@ public class RegisterCommandValidator : AbstractValidator<RegisterCommand>
         RuleFor(x => x.Password)
             .NotEmpty().WithMessage("Password is required.")
             .MinimumLength(PasswordPolicy.MinimumLength).WithMessage("Password must be at least {MinLength} characters long.")
-            .Must(PasswordByteLimit.IsWithinBcryptByteLimit)
+            .Must(PasswordPolicy.IsWithinBcryptByteLimit)
             .WithMessage("Password must not exceed 72 UTF-8 bytes.");
 
         RuleFor(x => x.FullName)

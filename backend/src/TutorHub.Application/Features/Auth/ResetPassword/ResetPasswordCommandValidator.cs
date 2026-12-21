@@ -17,7 +17,7 @@ public class ResetPasswordCommandValidator : AbstractValidator<ResetPasswordComm
         RuleFor(x => x.NewPassword)
             .NotEmpty().WithMessage("Mật khẩu mới không được để trống.")
             .MinimumLength(PasswordPolicy.MinimumLength).WithMessage("Mật khẩu mới phải có ít nhất {MinLength} ký tự.")
-            .Must(PasswordByteLimit.IsWithinBcryptByteLimit)
+            .Must(PasswordPolicy.IsWithinBcryptByteLimit)
             .WithMessage("Password must not exceed 72 UTF-8 bytes.")
             .Matches(@"[A-Z]").WithMessage("Mật khẩu phải chứa ít nhất một chữ hoa.")
             .Matches(@"[a-z]").WithMessage("Mật khẩu phải chứa ít nhất một chữ thường.")

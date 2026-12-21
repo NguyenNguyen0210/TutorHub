@@ -22,10 +22,11 @@ public class TutorApplicationConfiguration : IEntityTypeConfiguration<TutorAppli
             .HasForeignKey(a => a.ReviewedByAdminId)
             .OnDelete(DeleteBehavior.Restrict);
 
-        // Status stored as string
+        // Status stored as string; concurrency token guards Pending -> Approved/Rejected transitions
         builder.Property(a => a.Status)
             .HasConversion<string>()
             .HasMaxLength(20)
+            .IsConcurrencyToken()
             .IsRequired();
 
         builder.HasIndex(a => a.Status);

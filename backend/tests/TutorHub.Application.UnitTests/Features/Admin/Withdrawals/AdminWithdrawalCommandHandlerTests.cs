@@ -1,5 +1,6 @@
 using FluentAssertions;
 using MediatR;
+using Microsoft.EntityFrameworkCore;
 using Moq;
 using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Common.Exceptions;
@@ -79,7 +80,7 @@ public class AdminWithdrawalCommandHandlerTests
         _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { admin }).Object);
 
         _currentUser.Set(admin.Id, UserRole.Admin);
-        var handler = new ProcessWithdrawalCommandHandler(_contextMock.Object, _auditLogServiceMock.Object, _currentUser, StubClock.Instance, NoOpTransactionLock.Instance);
+        var handler = new ProcessWithdrawalCommandHandler(_contextMock.Object, _auditLogServiceMock.Object, _currentUser, StubClock.Instance);
         var command = new ProcessWithdrawalCommand(withdrawal.Id);
 
         // Act
@@ -88,6 +89,24 @@ public class AdminWithdrawalCommandHandlerTests
         // Assert
         var ex = await act.Should().ThrowAsync<ConflictException>();
         ex.Which.Errors.Should().ContainMatch("*Must be in Pending status*");
+    }
+
+    [Fact]
+    public async Task ProcessWithdrawal_WhenStatusConcurrencyTokenConflicts_ThrowsConflictException()
+    {
+        var (withdrawal, _, admin) = CreateTestAggregate(WithdrawalStatus.Pending);
+
+        _contextMock.Setup(c => c.Withdrawals).Returns(MockDbSetHelper.CreateMockDbSet(new List<Withdrawal> { withdrawal }).Object);
+        _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { admin }).Object);
+        _contextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new DbUpdateConcurrencyException("Concurrent claim"));
+
+        _currentUser.Set(admin.Id, UserRole.Admin);
+        var handler = new ProcessWithdrawalCommandHandler(_contextMock.Object, _auditLogServiceMock.Object, _currentUser, StubClock.Instance);
+
+        var act = () => handler.Handle(new ProcessWithdrawalCommand(withdrawal.Id), CancellationToken.None);
+
+        await act.Should().ThrowAsync<ConflictException>();
     }
 
     [Fact]

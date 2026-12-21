@@ -111,8 +111,13 @@ public class CreateBookingCommandHandlerTests
         // Assert
         result.Should().NotBeNull();
         result.ServiceId.Should().Be(service.Id);
-        _transactionLock.Verify(l => l.AcquireAsync(
-            _contextMock.Object, $"booking-hold:{studentProfile.Id:D}:{service.Id:D}", CancellationToken.None), Times.Once);
+        _transactionLock.Verify(l => l.LockRowAsync(
+            _contextMock.Object,
+            It.Is<FormattableString>(sql =>
+                sql.Format.Contains("\"StudentProfiles\"") &&
+                sql.Format.Contains("FOR UPDATE") &&
+                sql.GetArguments().Contains(studentProfile.Id)),
+            CancellationToken.None), Times.Once);
         result.TotalPrice.Should().Be(3_500_000m);
         result.TotalSessions.Should().Be(10);
         result.SessionDurationMinutes.Should().Be(60);

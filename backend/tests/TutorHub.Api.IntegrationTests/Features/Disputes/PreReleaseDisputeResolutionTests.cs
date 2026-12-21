@@ -73,7 +73,7 @@ public class PreReleaseDisputeResolutionTests : IntegrationTestBase
             .FirstAsync(b => b.Id == bookingDto.Id);
 
         var activation = Scope.ServiceProvider.GetRequiredService<IEnrollmentActivationService>();
-        await activation.ActivateAsync(booking, DateTime.UtcNow, CancellationToken.None);
+        await activation.ActivateAsync(booking, DateTime.UtcNow);
         booking.MarkPaid(DateTime.UtcNow);
         await Db.SaveChangesAsync();
 
@@ -241,8 +241,14 @@ public class PreReleaseDisputeResolutionTests : IntegrationTestBase
 
         var refundLedger = await Db.WalletTransactions.AsNoTracking()
             .SingleAsync(wt => wt.ReferenceId == dispute.Id && wt.Type == WalletTransactionType.RefundCredit);
+        refundLedger.ReferenceType.Should().Be("DisputeResolution");
+        refundLedger.Description.Should().Be($"Hoàn tiền giải quyết tranh chấp Buổi #{session.SessionNumber}");
+        refundLedger.Reason.Should().BeNull();
+        refundLedger.WithdrawalId.Should().BeNull();
         refundLedger.DisputeId.Should().Be(dispute.Id);
         refundLedger.CreatedByUserId.Should().Be(adminId);
+        refundLedger.BalanceBefore.Should().Be(0m);
+        refundLedger.BalanceAfter.Should().Be(100_000m);
     }
 
     [Fact]

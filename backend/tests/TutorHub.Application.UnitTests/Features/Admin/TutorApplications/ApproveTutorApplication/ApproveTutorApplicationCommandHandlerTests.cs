@@ -23,7 +23,7 @@ public class ApproveTutorApplicationCommandHandlerTests
     public ApproveTutorApplicationCommandHandlerTests()
     {
         var clock = Mock.Of<IClock>(c => c.UtcNow == new DateTime(2026, 12, 15, 10, 0, 0, DateTimeKind.Utc));
-        _handler = new ApproveTutorApplicationCommandHandler(new RecordingEmailSender().CreateService(_contextMock.Object), _contextMock.Object, clock, _currentUser, NoOpTransactionLock.Instance, _auditLogMock.Object);
+        _handler = new ApproveTutorApplicationCommandHandler(new RecordingEmailSender().CreateService(_contextMock.Object), _contextMock.Object, clock, _currentUser, _auditLogMock.Object);
     }
 
     [Fact]
@@ -98,6 +98,37 @@ public class ApproveTutorApplicationCommandHandlerTests
         _contextMock.Setup(c => c.Notifications).Returns(MockDbSetHelper.CreateMockDbSet(new List<Notification>()).Object);
         _contextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()))
             .ThrowsAsync(new DbUpdateException("Duplicate", new FakePostgresUniqueException("23505", DbUpdateExceptionExtensions.WalletsUserIdIndex)));
+
+        var act = () => _handler.Handle(new ApproveTutorApplicationCommand(pendingApp.Id), CancellationToken.None);
+
+        await act.Should().ThrowAsync<ConflictException>();
+    }
+
+    [Fact]
+    public async Task Handle_WhenStatusConcurrencyTokenConflicts_ThrowsConflictException()
+    {
+        var adminId = Guid.NewGuid();
+        _currentUser.Set(adminId, UserRole.Admin);
+
+        var applicant = new UserBuilder().WithRole(UserRole.Student).Build();
+        _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { applicant }).Object);
+        var pendingApp = new TutorApplication
+        {
+            Id = Guid.NewGuid(),
+            UserId = applicant.Id,
+            User = applicant,
+            Bio = "Experienced tutor",
+            Education = "BSc Mathematics",
+            ExperienceYears = 4,
+            SubmittedAt = DateTime.UtcNow
+        };
+
+        _contextMock.Setup(c => c.TutorApplications).Returns(MockDbSetHelper.CreateMockDbSet(new List<TutorApplication> { pendingApp }).Object);
+        _contextMock.Setup(c => c.TutorProfiles).Returns(MockDbSetHelper.CreateMockDbSet(new List<TutorProfile>()).Object);
+        _contextMock.Setup(c => c.Wallets).Returns(MockDbSetHelper.CreateMockDbSet(new List<Wallet>()).Object);
+        _contextMock.Setup(c => c.Notifications).Returns(MockDbSetHelper.CreateMockDbSet(new List<Notification>()).Object);
+        _contextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new DbUpdateConcurrencyException("Concurrent status update"));
 
         var act = () => _handler.Handle(new ApproveTutorApplicationCommand(pendingApp.Id), CancellationToken.None);
 

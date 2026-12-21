@@ -16,10 +16,10 @@
   * `<UseCase>CommandHandler.cs` / `<UseCase>QueryHandler.cs`
   * `<UseCase>CommandValidator.cs` / `<UseCase>QueryValidator.cs` (when validation is needed)
 * Keep slice-only DTOs/requests inside the slice folder; place shared feature models in `Features/<Capability>/DTOs/` or `Shared/`.
-* Keep feature DI extensions concise (`AuthExtensions.cs`, `WalletExtensions.cs`).
+* Register straightforward options and application services directly in `ApplicationServiceCollectionExtensions.cs`; keep separate feature DI extension files only when options require custom binding or legacy compatibility (`AuthExtensions.cs`, `ReviewExtensions.cs`, `StudentWalletExtensions.cs`).
 
 ### Concurrency & Logging Rules
-* Inject `ITransactionLock` (`Abstractions/Concurrency/ITransactionLock.cs`) in Application handlers; never reference `PostgresAdvisoryLock` directly from `Application`.
+* Inject `ITransactionLock` (`Abstractions/Concurrency/ITransactionLock.cs`) in Application handlers; never reference `PostgresTransactionLock` directly from `Application`.
 * Always inject `Microsoft.Extensions.Logging.ILogger<T>` in `Application` and `Infrastructure`; never reference `Serilog` outside `TutorHub.Api`.
 * Use structured message templates (`"Order {OrderId} created"`), **never** string interpolation (`$"..."`).
 * Never log `{@Request}`, `{@Response}`, passwords, OTPs, tokens, or connection strings.

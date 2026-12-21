@@ -2,7 +2,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Abstractions.Auditing;
 using TutorHub.Application.Abstractions.Concurrency;
-using TutorHub.Application.Features.Tutors.Common;
+using TutorHub.Application.Features.Users.Common;
 using TutorHub.Application.Features.Users.DTOs;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
@@ -36,34 +36,21 @@ public class SuspendUserCommandHandler : IRequestHandler<SuspendUserCommand, Adm
         var adminId = _currentUserService.UserIdOrThrow();
 
         await using var transaction = await _transactionLock.BeginTransactionAsync(_context, cancellationToken);
-        await _transactionLock.AcquireAsync(_context, "admin:last-active", cancellationToken);
 
-        // 1. Self-lockout Invariant: Admin cannot suspend themselves
-        if (request.UserId == adminId)
-        {
-            throw new ConflictException("Admin cannot suspend their own account.");
-        }
-
-        // 2. Find target user
-        var user = await _context.Users
-            .Include(u => u.TutorApplications)
-            .FirstOrDefaultAsync(u => u.Id == request.UserId, cancellationToken);
+        // 1-3. Self-lockout, row lock (Admin set ORDER BY Id if Admin; single target row otherwise),
+        //      and fresh post-lock last-active-admin validation.
+        var user = await UserModerationLockHelper.LockAndValidateTargetForDisableAsync(
+            _context,
+            _transactionLock,
+            request.UserId,
+            adminId,
+            actionVerb: "suspend",
+            includeTutorApplications: true,
+            cancellationToken);
 
         if (user == null)
         {
             throw new NotFoundException("User", request.UserId);
-        }
-
-        // 3. Last Active Admin Invariant
-        if (user.Role == UserRole.Admin && user.Status == AccountStatus.Active)
-        {
-            var activeAdminCount = await _context.Users
-                .CountAsync(u => u.Role == UserRole.Admin && u.Status == AccountStatus.Active, cancellationToken);
-
-            if (activeAdminCount <= 1)
-            {
-                throw new ConflictException("Cannot suspend the last active administrator on the platform.");
-            }
         }
 
         var previousStatus = user.Status;

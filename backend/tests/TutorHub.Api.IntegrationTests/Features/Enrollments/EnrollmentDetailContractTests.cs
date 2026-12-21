@@ -43,7 +43,7 @@ public class EnrollmentDetailContractTests(IntegrationWebApplicationFactory fact
         var booking = await Db.Bookings.Include(b => b.StudentProfile).Include(b => b.TutorProfile)
             .SingleAsync(b => b.Id == created.Id);
         var activation = Scope.ServiceProvider.GetRequiredService<IEnrollmentActivationService>();
-        var enrollment = await activation.ActivateAsync(booking, DateTime.UtcNow, CancellationToken.None);
+        var enrollment = await activation.ActivateAsync(booking, DateTime.UtcNow);
         booking.MarkPaid(DateTime.UtcNow);
         await Db.SaveChangesAsync();
 

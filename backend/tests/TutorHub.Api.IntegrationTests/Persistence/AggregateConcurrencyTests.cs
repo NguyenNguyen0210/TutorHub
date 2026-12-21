@@ -8,13 +8,17 @@ using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Bookings.CreateBooking;
 using TutorHub.Application.Features.Enrollments.Common;
 using TutorHub.Application.Features.Disputes.AdminResolveDispute;
+using TutorHub.Application.Features.Reports.ResolveReport;
 using TutorHub.Application.Features.Reviews.AdminModerateReview;
 using TutorHub.Application.Features.Reviews.CreateEnrollmentReview;
 using TutorHub.Application.Features.Tutors.GetMyProfile;
 using TutorHub.Application.Features.Tutors.GetTutorById;
 using TutorHub.Application.Features.Users.BanUser;
+using TutorHub.Application.Features.Users.ReactivateUser;
+using TutorHub.Application.Features.Users.SuspendUser;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
+using TutorHub.Infrastructure.Persistence;
 
 namespace TutorHub.Api.IntegrationTests;
 
@@ -31,7 +35,7 @@ public class AggregateConcurrencyTests : IntegrationTestBase
         SetCurrentUser(studentUser.Id, UserRole.Student);
         var purchase = await SendAsync(new CreateBookingCommand(service.Id));
         var booking = await Db.Bookings.Include(b => b.StudentProfile).Include(b => b.TutorProfile).SingleAsync(b => b.Id == purchase.Id);
-        var enrollment = await Scope.ServiceProvider.GetRequiredService<IEnrollmentActivationService>().ActivateAsync(booking, DateTime.UtcNow, CancellationToken.None);
+        var enrollment = await Scope.ServiceProvider.GetRequiredService<IEnrollmentActivationService>().ActivateAsync(booking, DateTime.UtcNow);
         booking.MarkPaid(DateTime.UtcNow);
         var now = DateTime.UtcNow; var disputes = new List<Dispute>();
         foreach (var session in enrollment.Sessions)
@@ -71,7 +75,7 @@ public class AggregateConcurrencyTests : IntegrationTestBase
         {
             var purchase = await SendAsync(new CreateBookingCommand(service.Id));
             var booking = await Db.Bookings.Include(b => b.StudentProfile).Include(b => b.TutorProfile).SingleAsync(b => b.Id == purchase.Id);
-            var enrollment = await Scope.ServiceProvider.GetRequiredService<IEnrollmentActivationService>().ActivateAsync(booking, DateTime.UtcNow, CancellationToken.None);
+            var enrollment = await Scope.ServiceProvider.GetRequiredService<IEnrollmentActivationService>().ActivateAsync(booking, DateTime.UtcNow);
             booking.MarkPaid(DateTime.UtcNow);
             var session = enrollment.Sessions.Single();
             session.Schedule(DateTime.UtcNow.AddDays(-2), DateTime.UtcNow.AddDays(-2).AddHours(1));
@@ -113,7 +117,7 @@ public class AggregateConcurrencyTests : IntegrationTestBase
         SetCurrentUser(studentUser.Id, UserRole.Student);
         var purchase = await SendAsync(new CreateBookingCommand(service.Id));
         var booking = await Db.Bookings.Include(b => b.StudentProfile).Include(b => b.TutorProfile).SingleAsync(b => b.Id == purchase.Id);
-        var enrollment = await Scope.ServiceProvider.GetRequiredService<IEnrollmentActivationService>().ActivateAsync(booking, DateTime.UtcNow, CancellationToken.None);
+        var enrollment = await Scope.ServiceProvider.GetRequiredService<IEnrollmentActivationService>().ActivateAsync(booking, DateTime.UtcNow);
         booking.MarkPaid(DateTime.UtcNow);
         var session = enrollment.Sessions.Single();
         session.Schedule(DateTime.UtcNow.AddDays(-2), DateTime.UtcNow.AddDays(-2).AddHours(1));
@@ -306,5 +310,282 @@ public class AggregateConcurrencyTests : IntegrationTestBase
 
         Assert.Equal(admin1.Id, audit1.UserId);
         Assert.Equal(admin2.Id, audit2.UserId);
+    }
+
+    [Fact]
+    public async Task Barriered_TwoLastAdmins_CrossBanSuspendAndResolveReport_AlwaysKeepOneActiveAdminWithoutDeadlock()
+    {
+        var priorActiveAdminIds = await Db.Users.AsNoTracking()
+            .Where(u => u.Role == UserRole.Admin && u.Status == AccountStatus.Active)
+            .Select(u => u.Id)
+            .ToListAsync();
+
+        if (priorActiveAdminIds.Count > 0)
+        {
+            await Db.Users
+                .Where(u => priorActiveAdminIds.Contains(u.Id))
+                .ExecuteUpdateAsync(s => s.SetProperty(u => u.Status, AccountStatus.Suspended));
+        }
+
+        try
+        {
+            var connString = Db.Database.GetConnectionString()!;
+
+            // Part 1: Barriered BanUser vs SuspendUser between the last two active admins.
+            var adminA = new User
+            {
+                Id = Guid.NewGuid(),
+                Email = $"last_a_{Guid.NewGuid():N}@test.com",
+                PasswordHash = "hash",
+                FullName = "Last Admin A",
+                Role = UserRole.Admin,
+                Status = AccountStatus.Active
+            };
+            var adminB = new User
+            {
+                Id = Guid.NewGuid(),
+                Email = $"last_b_{Guid.NewGuid():N}@test.com",
+                PasswordHash = "hash",
+                FullName = "Last Admin B",
+                Role = UserRole.Admin,
+                Status = AccountStatus.Active
+            };
+            Db.Users.AddRange(adminA, adminB);
+            await Db.SaveChangesAsync();
+            Db.ChangeTracker.Clear();
+
+            var firstAdminId = adminA.Id.CompareTo(adminB.Id) < 0 ? adminA.Id : adminB.Id;
+            await using (var barrierCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+            await using (var barrierTx = await barrierCtx.Database.BeginTransactionAsync())
+            {
+                await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT 1 FROM \"Users\" WHERE \"Id\" = {firstAdminId} FOR UPDATE");
+
+                var banTask = Task.Run(async () =>
+                {
+                    try { await SendAsAsync(adminA.Id, UserRole.Admin, new BanUserCommand(adminB.Id, "Cross ban")); return true; }
+                    catch (ConflictException) { return false; }
+                });
+                var suspendTask = Task.Run(async () =>
+                {
+                    try { await SendAsAsync(adminB.Id, UserRole.Admin, new SuspendUserCommand(adminA.Id, "Cross suspend")); return true; }
+                    catch (ConflictException) { return false; }
+                });
+
+                await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), banTask, suspendTask);
+                await barrierTx.CommitAsync();
+
+                var outcomes = await Task.WhenAll(banTask, suspendTask).WaitAsync(TimeSpan.FromSeconds(15));
+                Assert.Equal(1, outcomes.Count(ok => ok));
+                Assert.Equal(1, outcomes.Count(ok => !ok));
+            }
+
+            await using (var verifyCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+            {
+                var remainingActive = await verifyCtx.Users.AsNoTracking()
+                    .Where(u => (u.Id == adminA.Id || u.Id == adminB.Id) && u.Status == AccountStatus.Active)
+                    .ToListAsync();
+                Assert.Single(remainingActive);
+            }
+
+            // Part 2: Re-activate both so there are 2 active admins again, then race ResolveReport(SuspendUser) vs ResolveReport(BanUser).
+            await Db.Users
+                .Where(u => u.Id == adminA.Id || u.Id == adminB.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(u => u.Status, AccountStatus.Active));
+
+            var reporter = new User
+            {
+                Id = Guid.NewGuid(),
+                Email = $"rep_{Guid.NewGuid():N}@test.com",
+                PasswordHash = "hash",
+                FullName = "Reporter User",
+                Role = UserRole.Student,
+                Status = AccountStatus.Active
+            };
+            Db.Users.Add(reporter);
+            var reportAgainstB = new Report
+            {
+                Id = Guid.NewGuid(),
+                ReportType = TrustReportType.UserConduct,
+                ReporterUserId = reporter.Id,
+                ReportedUserId = adminB.Id,
+                Status = ReportStatus.Open,
+                Description = "Report against Admin B",
+                CreatedAt = DateTime.UtcNow
+            };
+            var reportAgainstA = new Report
+            {
+                Id = Guid.NewGuid(),
+                ReportType = TrustReportType.UserConduct,
+                ReporterUserId = reporter.Id,
+                ReportedUserId = adminA.Id,
+                Status = ReportStatus.Open,
+                Description = "Report against Admin A",
+                CreatedAt = DateTime.UtcNow
+            };
+            Db.Reports.AddRange(reportAgainstB, reportAgainstA);
+            await Db.SaveChangesAsync();
+            Db.ChangeTracker.Clear();
+
+            await using (var barrierCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+            await using (var barrierTx = await barrierCtx.Database.BeginTransactionAsync())
+            {
+                await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT 1 FROM \"Users\" WHERE \"Id\" = {firstAdminId} FOR UPDATE");
+
+                var resolveB = Task.Run(async () =>
+                {
+                    try { await SendAsAsync(adminA.Id, UserRole.Admin, new ResolveReportCommand(reportAgainstB.Id, ReportDecision.BanUser, "Ban via report")); return true; }
+                    catch (ConflictException) { return false; }
+                });
+                var resolveA = Task.Run(async () =>
+                {
+                    try { await SendAsAsync(adminB.Id, UserRole.Admin, new ResolveReportCommand(reportAgainstA.Id, ReportDecision.SuspendUser, "Suspend via report")); return true; }
+                    catch (ConflictException) { return false; }
+                });
+
+                await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), resolveB, resolveA);
+                await barrierTx.CommitAsync();
+
+                var outcomes = await Task.WhenAll(resolveB, resolveA).WaitAsync(TimeSpan.FromSeconds(15));
+                Assert.Equal(1, outcomes.Count(ok => ok));
+                Assert.Equal(1, outcomes.Count(ok => !ok));
+            }
+
+            await using (var verifyCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+            {
+                var pair = await verifyCtx.Users.AsNoTracking()
+                    .Where(u => u.Id == adminA.Id || u.Id == adminB.Id)
+                    .ToListAsync();
+                Assert.Single(pair, u => u.Status == AccountStatus.Active);
+                Assert.Single(pair, u => u.Status != AccountStatus.Active);
+
+                var reports = await verifyCtx.Reports.AsNoTracking()
+                    .Where(r => r.Id == reportAgainstA.Id || r.Id == reportAgainstB.Id)
+                    .ToListAsync();
+                Assert.Single(reports, r => r.Status == ReportStatus.Resolved);
+                Assert.Single(reports, r => r.Status == ReportStatus.Open);
+            }
+        }
+        finally
+        {
+            if (priorActiveAdminIds.Count > 0)
+            {
+                await Db.Users
+                    .Where(u => priorActiveAdminIds.Contains(u.Id))
+                    .ExecuteUpdateAsync(s => s.SetProperty(u => u.Status, AccountStatus.Active));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Barriered_BanUserVsReactivateUser_OnSuspendedUser_NeverOverwritesBanBackToActive()
+    {
+        var (_, _, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
+        var target = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = $"ban_reactivate_{Guid.NewGuid():N}@test.com",
+            PasswordHash = "hash",
+            FullName = "Suspended Target",
+            Role = UserRole.Student,
+            Status = AccountStatus.Suspended
+        };
+        Db.Users.Add(target);
+        await Db.SaveChangesAsync();
+        Db.ChangeTracker.Clear();
+
+        var connString = Db.Database.GetConnectionString()!;
+        await using var barrierCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
+        await using var barrierTx = await barrierCtx.Database.BeginTransactionAsync();
+        await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT 1 FROM \"Users\" WHERE \"Id\" = {target.Id} FOR UPDATE");
+
+        var banTask = Task.Run(async () =>
+        {
+            await SendAsAsync(admin.Id, UserRole.Admin, new BanUserCommand(target.Id, "Escalated to permanent ban"));
+            return true;
+        });
+
+        var reactivateTask = Task.Run(async () =>
+        {
+            try
+            {
+                await SendAsAsync(admin.Id, UserRole.Admin, new ReactivateUserCommand(target.Id));
+                return true;
+            }
+            catch (ConflictException)
+            {
+                return false;
+            }
+        });
+
+        await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), banTask, reactivateTask);
+        await barrierTx.CommitAsync();
+
+        var banSucceeded = await banTask.WaitAsync(TimeSpan.FromSeconds(15));
+        var reactivateSucceeded = await reactivateTask.WaitAsync(TimeSpan.FromSeconds(15));
+
+        Assert.True(banSucceeded);
+
+        await using var verifyCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
+        var finalUser = await verifyCtx.Users.AsNoTracking().SingleAsync(u => u.Id == target.Id);
+        // Whether Ban ran first (Reactivate rejected with Conflict) or Reactivate ran first (Suspended->Active then Active->Banned),
+        // Reactivate must NEVER overwrite Banned back to Active from a stale read.
+        Assert.Equal(AccountStatus.Banned, finalUser.Status);
+
+        var banAudits = await verifyCtx.AuditLogs.AsNoTracking()
+            .Where(a => a.Action == "USER_BANNED" && a.EntityId == target.Id.ToString())
+            .ToListAsync();
+        Assert.Single(banAudits);
+        var reactivateAudits = await verifyCtx.AuditLogs.AsNoTracking()
+            .Where(a => a.Action == "USER_REACTIVATED" && a.EntityId == target.Id.ToString())
+            .ToListAsync();
+        Assert.Equal(reactivateSucceeded ? 1 : 0, reactivateAudits.Count);
+    }
+
+    [Fact]
+    public async Task RegularUserModeration_DoesNotWaitForLockedAdminRows()
+    {
+        var (_, _, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
+        var student1 = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = $"nonblock1_{Guid.NewGuid():N}@test.com",
+            PasswordHash = "hash",
+            FullName = "Student One",
+            Role = UserRole.Student,
+            Status = AccountStatus.Active
+        };
+        var student2 = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = $"nonblock2_{Guid.NewGuid():N}@test.com",
+            PasswordHash = "hash",
+            FullName = "Student Two",
+            Role = UserRole.Student,
+            Status = AccountStatus.Active
+        };
+        Db.Users.AddRange(student1, student2);
+        await Db.SaveChangesAsync();
+        Db.ChangeTracker.Clear();
+
+        var connString = Db.Database.GetConnectionString()!;
+        await using var adminLockCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
+        await using var adminLockTx = await adminLockCtx.Database.BeginTransactionAsync();
+        // Hold the exact Admin-set lock (FOR NO KEY UPDATE) that an in-flight Admin ban/suspend acquires,
+        // proving regular Student/Tutor moderation (including AuditLogs FK checks) never waits on it.
+        await adminLockCtx.Database.ExecuteSqlRawAsync(
+            "SELECT 1 FROM \"Users\" WHERE \"Role\" = 'Admin' AND \"Status\" = 'Active' ORDER BY \"Id\" FOR NO KEY UPDATE");
+
+        var results = await Task.WhenAll(
+            SendAsAsync(admin.Id, UserRole.Admin, new BanUserCommand(student1.Id, "Spam account 1")),
+            SendAsAsync(admin.Id, UserRole.Admin, new SuspendUserCommand(student2.Id, "Abuse account 2")))
+            .WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(AccountStatus.Banned, results[0].Status);
+        Assert.Equal(AccountStatus.Suspended, results[1].Status);
+
+        await adminLockTx.CommitAsync();
     }
 }
