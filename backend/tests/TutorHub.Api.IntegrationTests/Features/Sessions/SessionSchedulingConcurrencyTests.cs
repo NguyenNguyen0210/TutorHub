@@ -11,13 +11,12 @@ using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Events;
+using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Bookings.CreateBooking;
 using TutorHub.Application.Features.Enrollments.Common;
 using TutorHub.Application.Features.Enrollments.TutorCannotContinue;
 using TutorHub.Application.Features.LearningRecords.CreateLearningRecord;
-using TutorHub.Application.Features.Notifications.EventHandlers;
 using TutorHub.Application.Features.Sessions.ScheduleSession;
 using TutorHub.Application.Features.Sessions.ScheduleSessionsBatch;
 using TutorHub.Application.Features.Sessions.Scheduling;
@@ -152,6 +151,7 @@ public class SessionSchedulingConcurrencyTests : IntegrationTestBase
             var currentUser = new TestCurrentUserService();
             currentUser.Set(actingTutorUserId, UserRole.Tutor);
             var handler = new ScheduleSessionCommandHandler(
+                new RecordingEmailSender().CreateService(scope.ServiceProvider.GetRequiredService<IAppDbContext>()),
                 scope.ServiceProvider.GetRequiredService<IAppDbContext>(),
                 currentUser,
                 scope.ServiceProvider.GetRequiredService<IClock>(),
@@ -267,7 +267,7 @@ public class SessionSchedulingConcurrencyTests : IntegrationTestBase
             mutableClock);
 
         SetCurrentUser(tutorUser.Id, UserRole.Tutor);
-        var handler = new ScheduleSessionCommandHandler(db, Factory.CurrentUser, mutableClock, policy, advancingLock);
+        var handler = new ScheduleSessionCommandHandler(new RecordingEmailSender().CreateService(db), db, Factory.CurrentUser, mutableClock, policy, advancingLock);
 
         var act = () => handler.Handle(new ScheduleSessionCommand(sessions[0].Id, start, end), CancellationToken.None);
 
@@ -336,49 +336,30 @@ public class SessionSchedulingConcurrencyTests : IntegrationTestBase
         var (tutorUser, _, studentUser, enrollment, sessions) = await SeedActiveEnrollmentAsync();
         SetCurrentUser(tutorUser.Id, UserRole.Tutor);
 
-        // 1. Schedule >24h ahead -> creates 1 pending SessionReminderDue outbox row.
         var firstStart = DateTime.UtcNow.AddDays(3);
         await SendAsync(new ScheduleSessionCommand(sessions[0].Id, firstStart, firstStart.AddMinutes(60)));
 
-        var firstReminder = await Db.OutboxMessages.AsNoTracking()
-            .SingleAsync(m => m.AggregateId == sessions[0].Id && m.EventType == BusinessEventTypes.SessionReminderDue);
-        firstReminder.Status.Should().Be(OutboxMessageStatus.Pending);
+        var first = await Db.Sessions.AsNoTracking().SingleAsync(s => s.Id == sessions[0].Id);
+        var reminders = Db.Reminders.AsNoTracking().Where(r => r.SessionId == first.Id);
+        var original = await reminders.SingleAsync();
+        original.DueAt.Should().Be(first.StartAt!.Value.AddHours(-24));
+        original.Status.Should().Be(ReminderStatus.Pending);
 
-        // 2. Reschedule to another slot >24h ahead -> old reminder cancelled, new reminder pending.
         var secondStart = DateTime.UtcNow.AddDays(4);
         await SendAsync(new ScheduleSessionCommand(sessions[0].Id, secondStart, secondStart.AddMinutes(60)));
 
-        var afterReschedule = await Db.OutboxMessages.AsNoTracking()
-            .Where(m => m.AggregateId == sessions[0].Id && m.EventType == BusinessEventTypes.SessionReminderDue)
-            .ToListAsync();
-        afterReschedule.Single(m => m.Id == firstReminder.Id).Status.Should().Be(OutboxMessageStatus.Cancelled);
-        afterReschedule.Count(m => m.Status == OutboxMessageStatus.Pending).Should().Be(1);
-
-        // Even if the stale firstReminder event was already dequeued, handler skips it because StartAt no longer matches!
-        var writer = new TutorHub.Application.Features.Notifications.NotificationWriter(
-            Db,
-            StubIntegrationClock.Instance,
-            Microsoft.Extensions.Options.Options.Create(new TutorHub.Application.Options.EmailOptions { SiteUrl = "http://localhost:5173" }),
-            NullLogger<TutorHub.Application.Features.Notifications.NotificationWriter>.Instance);
-        var notifHandler = new SessionNotificationHandler(
-            writer, Db, StubIntegrationClock.Instance, NullLogger<SessionNotificationHandler>.Instance);
-        await notifHandler.Handle(new SessionReminderDueEvent(
-            sessions[0].Id, enrollment.Id, studentUser.Id, tutorUser.Id, firstStart), CancellationToken.None);
-        (await Db.Notifications.AsNoTracking().CountAsync(n => n.Type == BusinessEventTypes.SessionReminderDue)).Should().Be(0);
+        var moved = await Db.Sessions.AsNoTracking().SingleAsync(s => s.Id == sessions[0].Id);
+        (await reminders.SingleAsync(r => r.Id == original.Id)).Status.Should().Be(ReminderStatus.Cancelled);
+        var pending = await reminders.SingleAsync(r => r.Status == ReminderStatus.Pending);
+        pending.DueAt.Should().Be(moved.StartAt!.Value.AddHours(-24));
+        pending.DueAt.Should().NotBe(original.DueAt);
 
         // 3. TutorCannotContinue cancels enrollment -> ALL pending reminders for cancelled sessions are cancelled.
         await SendAsync(new TutorCannotContinueCommand(enrollment.Id, "Personal medical leave"));
 
-        var pendingRemindersAfterCancel = await Db.OutboxMessages.AsNoTracking()
-            .CountAsync(m => m.AggregateId == sessions[0].Id
-                && m.EventType == BusinessEventTypes.SessionReminderDue
-                && m.Status == OutboxMessageStatus.Pending);
-        pendingRemindersAfterCancel.Should().Be(0);
-
-        // Stale handler check also skips secondStart now that session is Cancelled.
-        await notifHandler.Handle(new SessionReminderDueEvent(
-            sessions[0].Id, enrollment.Id, studentUser.Id, tutorUser.Id, secondStart), CancellationToken.None);
-        (await Db.Notifications.AsNoTracking().CountAsync(n => n.Type == BusinessEventTypes.SessionReminderDue)).Should().Be(0);
+        (await reminders.ToListAsync()).Should().HaveCount(2).And.OnlyContain(r => r.Status == ReminderStatus.Cancelled);
+        (await Db.Notifications.AnyAsync(n => n.UserId == studentUser.Id &&
+            n.Type == NotificationTypes.SessionReminderDue)).Should().BeFalse();
     }
 
     private sealed class MutableClock(DateTime current) : IClock

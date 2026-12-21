@@ -3,20 +3,10 @@ using FluentAssertions;
 using Microsoft.Extensions.Options;
 using Moq;
 using TutorHub.Application.Common.Exceptions;
-using TutorHub.Application.Abstractions.Auditing;
 using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
 using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Common.Security;
 using TutorHub.Application.Features.Auth.RefreshToken;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Domain.UnitTests.Common.Builders;
@@ -180,7 +170,6 @@ public class RefreshTokenCommandHandlerTests
             RevokedAt = null // Should remain untouched
         };
 
-        var initialVersionA = userA.TokenVersion;
         var tokensList = new List<Domain.Entities.RefreshToken> { compromisedTokenA, activeSiblingTokenA, activeTokenUserB };
         _contextMock.Setup(c => c.RefreshTokens).Returns(MockDbSetHelper.CreateMockDbSet(tokensList).Object);
         _contextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
@@ -192,16 +181,15 @@ public class RefreshTokenCommandHandlerTests
 
         // Assert
         var ex = await act.Should().ThrowAsync<UnauthorizedException>();
-        ex.Which.Errors.Should().Contain("Security Alert: Invalid refresh token reuse detected. All active sessions have been terminated.");
+        ex.Which.Errors.Should().Contain("Security Alert: Invalid refresh token reuse detected. All active refresh tokens have been revoked.");
 
         // Verify side effects:
         // 1. Compromised token marked handled so future replays cannot kill subsequent logins
         compromisedTokenA.RevocationReason.Should().Be(RevocationReason.TokenReuseDetected);
 
-        // 2. Compromised user's active sibling token MUST now be revoked AND TokenVersion incremented
+        // 2. Compromised user's active sibling token MUST now be revoked
         activeSiblingTokenA.RevokedAt.Should().NotBeNull();
         activeSiblingTokenA.RevocationReason.Should().Be(RevocationReason.TokenReuseDetected);
-        userA.TokenVersion.Should().Be(initialVersionA + 1);
 
         // 3. Unrelated user B's token MUST remain active (Isolation check)
         activeTokenUserB.RevokedAt.Should().BeNull();
@@ -214,11 +202,10 @@ public class RefreshTokenCommandHandlerTests
     [InlineData(RevocationReason.PasswordChanged)]
     [InlineData(RevocationReason.AccountDisabled)]
     [InlineData(RevocationReason.TokenReuseDetected)]
-    public async Task Handle_WhenNonRotatedRevokedTokenIsReplayed_ShouldNotKillOtherActiveSessionsOrBumpTokenVersion(
+    public async Task Handle_WhenNonRotatedRevokedTokenIsReplayed_ShouldNotKillOtherActiveSessions(
         RevocationReason priorReason)
     {
         var user = new UserBuilder().WithEmail("multi-device@example.com").Build();
-        user.TokenVersion = 4;
 
         var oldRevokedToken = new Domain.Entities.RefreshToken
         {
@@ -252,7 +239,6 @@ public class RefreshTokenCommandHandlerTests
         ex.Which.Errors.Should().ContainMatch("*revoked*");
 
         validOtherDeviceToken.RevokedAt.Should().BeNull();
-        user.TokenVersion.Should().Be(4);
         _contextMock.Verify(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 

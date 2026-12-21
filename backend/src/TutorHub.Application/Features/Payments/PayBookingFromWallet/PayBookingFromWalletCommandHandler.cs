@@ -2,23 +2,12 @@ using System.Data;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using TutorHub.Application.Common.Events;
-using TutorHub.Application.Common.Exceptions;
-using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
+using TutorHub.Application.Abstractions.Concurrency;
+using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Features.Bookings;
 using TutorHub.Application.Features.Enrollments.Common;
+using TutorHub.Application.Features.Notifications;
 using TutorHub.Application.Features.Wallets.Common;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 
@@ -26,6 +15,7 @@ namespace TutorHub.Application.Features.Payments.PayBookingFromWallet;
 
 public class PayBookingFromWalletCommandHandler : IRequestHandler<PayBookingFromWalletCommand, PayBookingFromWalletResultDto>
 {
+    private readonly NotificationService _notifications;
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly ICurrentUserService _currentUserService;
@@ -34,6 +24,7 @@ public class PayBookingFromWalletCommandHandler : IRequestHandler<PayBookingFrom
     private readonly ITransactionLock _transactionLock;
 
     public PayBookingFromWalletCommandHandler(
+        NotificationService notifications,
         IAppDbContext context,
         IClock clock,
         ICurrentUserService currentUserService,
@@ -41,6 +32,7 @@ public class PayBookingFromWalletCommandHandler : IRequestHandler<PayBookingFrom
         ILogger<PayBookingFromWalletCommandHandler> logger,
         ITransactionLock transactionLock)
     {
+        _notifications = notifications;
         _context = context;
         _clock = clock;
         _currentUserService = currentUserService;
@@ -139,8 +131,9 @@ public class PayBookingFromWalletCommandHandler : IRequestHandler<PayBookingFrom
             // 8. Update Booking Status to Paid
             booking.MarkPaid(now);
 
-            // 9. Activate Enrollment (emits PaymentSucceededEvent for student and EnrollmentActivatedEvent for tutor)
-            await _activationService.ActivateAsync(booking, now, cancellationToken);
+            // 9. Activate Enrollment (emits PaymentSucceededNotice for student and EnrollmentActivatedNotice for tutor)
+            var activated = await _activationService.ActivateAsync(booking, now, cancellationToken);
+            var messages = await _notifications.CreateActivationAsync(booking, activated, cancellationToken);
 
             try
             {
@@ -154,6 +147,7 @@ public class PayBookingFromWalletCommandHandler : IRequestHandler<PayBookingFrom
             }
 
             await tx.CommitAsync(cancellationToken);
+            await _notifications.SendAsync(messages, cancellationToken);
 
             _logger.LogInformation("Wallet payment {Outcome} | BookingId={BookingId} TransactionId={TransactionId}",
                 "Succeeded", booking.Id, paymentTx.Id);

@@ -13,7 +13,6 @@ using TutorHub.Application.Features.Media.GenerateUploadUrl;
 using TutorHub.Application.Features.Media.GetMediaUrl;
 using TutorHub.Application.Features.Media.GetPublicDemoVideo;
 using TutorHub.Application.Features.Media.UploadMedia;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Domain.UnitTests.Common.Builders;

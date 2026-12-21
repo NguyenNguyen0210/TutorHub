@@ -1,12 +1,9 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
-using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Concurrency;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Events;
-using TutorHub.Application.Common.Exceptions;
+using TutorHub.Application.Common.Notifications;
+using TutorHub.Application.Features.Notifications;
 using TutorHub.Application.Features.Wallets.DTOs;
 using TutorHub.Application.Options;
 using TutorHub.Domain.Entities;
@@ -16,6 +13,7 @@ namespace TutorHub.Application.Features.Wallets.CreateWithdrawal;
 
 public class CreateWithdrawalCommandHandler : IRequestHandler<CreateWithdrawalCommand, WithdrawalDto>
 {
+    private readonly NotificationService _notifications;
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly ICurrentUserService _currentUserService;
@@ -23,12 +21,14 @@ public class CreateWithdrawalCommandHandler : IRequestHandler<CreateWithdrawalCo
     private readonly ITransactionLock _transactionLock;
 
     public CreateWithdrawalCommandHandler(
+        NotificationService notifications,
         IAppDbContext context,
         IClock clock,
         ICurrentUserService currentUserService,
         IOptions<WithdrawalOptions> withdrawalOptions,
         ITransactionLock transactionLock)
     {
+        _notifications = notifications;
         _context = context;
         _clock = clock;
         _currentUserService = currentUserService;
@@ -153,14 +153,15 @@ public class CreateWithdrawalCommandHandler : IRequestHandler<CreateWithdrawalCo
             _context.Withdrawals.Add(withdrawal);
             _context.WalletTransactions.Add(ledgerEntry);
 
-            _context.AddOutboxMessage(new WithdrawalRequestedEvent(
+            var messages = await _notifications.CreateAsync(new WithdrawalRequestedNotice(
                 withdrawal.Id,
                 tutor?.Id ?? Guid.Empty,
                 user.Id,
-                new MoneyDto(withdrawal.Amount)));
+                new MoneyDto(withdrawal.Amount)), cancellationToken);
 
             await _context.SaveChangesAsync(cancellationToken);
             if (tx is not null) await tx.CommitAsync(cancellationToken);
+            await _notifications.SendAsync(messages, cancellationToken);
 
             return new WithdrawalDto(
                 Id: withdrawal.Id,

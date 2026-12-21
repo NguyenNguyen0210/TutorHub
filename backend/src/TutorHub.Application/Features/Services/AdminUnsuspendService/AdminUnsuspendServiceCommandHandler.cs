@@ -1,10 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Services.DTOs;
 using TutorHub.Domain.Enums;
 
@@ -15,21 +11,15 @@ public class AdminUnsuspendServiceCommandHandler : IRequestHandler<AdminUnsuspen
     private readonly IAppDbContext _context;
     private readonly IAuditLogService _auditLogService;
     private readonly ICurrentUserService _currentUserService;
-    private readonly IServiceDetailCacheService _serviceCache;
-    private readonly ITutorProfileCacheService _tutorCache;
 
     public AdminUnsuspendServiceCommandHandler(
         IAppDbContext context,
         IAuditLogService auditLogService,
-        ICurrentUserService currentUserService,
-        IServiceDetailCacheService? serviceCache = null,
-        ITutorProfileCacheService? tutorCache = null)
+        ICurrentUserService currentUserService)
     {
         _context = context;
         _auditLogService = auditLogService;
         _currentUserService = currentUserService;
-        _serviceCache = serviceCache ?? NoOpServiceDetailCacheService.Instance;
-        _tutorCache = tutorCache ?? NoOpTutorProfileCacheService.Instance;
     }
 
     public async Task<ServiceDto> Handle(AdminUnsuspendServiceCommand request, CancellationToken cancellationToken)
@@ -69,8 +59,6 @@ public class AdminUnsuspendServiceCommandHandler : IRequestHandler<AdminUnsuspen
             cancellationToken: cancellationToken);
 
         await _context.SaveChangesAsync(cancellationToken);
-        await _serviceCache.InvalidateServiceDetailAsync(service.Id, cancellationToken);
-        await _tutorCache.InvalidateTutorProfileAsync(service.TutorProfileId, cancellationToken);
 
         return ServiceDtoMapper.FromService(
             service,

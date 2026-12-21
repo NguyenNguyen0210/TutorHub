@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Common.Exceptions;
+using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Features.Wallets.CompleteWithdrawal;
 using TutorHub.Application.Features.Wallets.CreateWithdrawal;
 using TutorHub.Application.Features.Wallets.FailWithdrawal;
@@ -44,6 +45,10 @@ public class StudentWithdrawalSettlementTests : IntegrationTestBase
         rejected.Which.Errors.Should().ContainSingle(error => error.Contains("at least"));
 
         var requested = await SendAsync(request);
+        var requestNotice = await Db.Notifications.AsNoTracking()
+            .SingleAsync(n => n.UserId == studentUser.Id && n.Type == NotificationTypes.WithdrawalRequested);
+        requestNotice.DeepLink.Should().Be($"/student/wallet?tab=withdrawals&recordId={requested.Id}");
+
         SetCurrentUser(admin.Id, UserRole.Admin);
 
         using var client = Factory.CreateClient();

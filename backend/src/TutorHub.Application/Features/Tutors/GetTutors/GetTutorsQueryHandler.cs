@@ -1,19 +1,9 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Common.Models;
 using TutorHub.Application.Common.Search;
 using TutorHub.Application.Features.Tutors.DTOs;
+using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 
 namespace TutorHub.Application.Features.Tutors.GetTutors;
@@ -22,9 +12,12 @@ public class GetTutorsQueryHandler : IRequestHandler<GetTutorsQuery, PagedResult
 {
     private readonly IAppDbContext _context;
 
-    public GetTutorsQueryHandler(IAppDbContext context)
+    private readonly IClock? _clock;
+
+    public GetTutorsQueryHandler(IAppDbContext context, IClock? clock = null)
     {
         _context = context;
+        _clock = clock;
     }
 
     public async Task<PagedResult<TutorSummaryDto>> Handle(GetTutorsQuery request, CancellationToken cancellationToken)
@@ -33,39 +26,8 @@ public class GetTutorsQueryHandler : IRequestHandler<GetTutorsQuery, PagedResult
         // Marketplace visibility: Approved Application + Active User + At least one Published Service
         var query = _context.TutorProfiles
             .AsNoTracking()
-            .Include(t => t.User)
-            .Include(t => t.TutorSubjects)
-                .ThenInclude(ts => ts.Subject)
-                    .ThenInclude(s => s.Category)
-            .Include(t => t.Services)
             .Where(t => t.User.Status == AccountStatus.Active &&
-                        t.User.TutorApplications.Any(a => a.Status == TutorApplicationStatus.Approved) &&
-                        t.Services.Any(s => s.Status == ServiceStatus.Published));
-
-        // Filter by Category
-        if (request.CategoryId.HasValue)
-        {
-            query = query.Where(t =>
-                t.Services.Any(s => s.Status == ServiceStatus.Published && s.Subject.CategoryId == request.CategoryId.Value) ||
-                t.TutorSubjects.Any(ts => ts.IsActive && ts.Subject.CategoryId == request.CategoryId.Value));
-        }
-
-        // Filter by Subject (either registered or offered via published service)
-        if (request.SubjectId.HasValue)
-        {
-            query = query.Where(t => t.Services.Any(s => s.Status == ServiceStatus.Published && s.SubjectId == request.SubjectId.Value) ||
-                                     t.TutorSubjects.Any(ts => ts.SubjectId == request.SubjectId.Value && ts.IsActive));
-        }
-
-        // Existential Price filter over published Services
-        if (request.MinPrice.HasValue || request.MaxPrice.HasValue)
-        {
-            query = query.Where(t => t.Services.Any(s =>
-                s.Status == ServiceStatus.Published &&
-                (!request.MinPrice.HasValue || s.Price >= request.MinPrice.Value) &&
-                (!request.MaxPrice.HasValue || s.Price <= request.MaxPrice.Value)));
-        }
-
+                        t.User.TutorApplications.Any(a => a.Status == TutorApplicationStatus.Approved));
 
         // Filter by Minimum Rating
         if (request.MinRating.HasValue)
@@ -84,126 +46,147 @@ public class GetTutorsQueryHandler : IRequestHandler<GetTutorsQuery, PagedResult
             query = query.Where(t => t.ExperienceYears <= request.MaxExperience.Value);
         }
 
-        // Filter by Degree Level from Approved Application
+        var today = DateOnly.FromDateTime(_clock?.UtcNow ?? DateTime.UtcNow);
         if (!string.IsNullOrWhiteSpace(request.DegreeLevel))
         {
-            // Term normalization is client-side by design; DB unaccent is authoritative column-side.
-            var pattern = "%" + VietnameseSearch.EscapeLikePattern(VietnameseSearch.NormalizeTerm(request.DegreeLevel)) + "%";
-            query = query.Where(t => t.User.TutorApplications.Any(a =>
-                a.Status == TutorApplicationStatus.Approved &&
-                ((a.DegreeLevel != null && EF.Functions.Like(VietnameseSearch.UnaccentImmutable(a.DegreeLevel)!.ToLower(), pattern, @"\")) ||
-                  EF.Functions.Like(VietnameseSearch.UnaccentImmutable(t.Education)!.ToLower(), pattern, @"\"))));
+            var pattern = VietnameseSearch.BuildContainsPattern(request.DegreeLevel);
+            query = query.Where(t => t.Educations.Any(a =>
+                a.Status == CredentialStatus.Approved && a.DegreeLevel != null &&
+                EF.Functions.Like(VietnameseSearch.UnaccentImmutable(a.DegreeLevel)!.ToLower(), pattern, @"\")));
         }
 
-        // Filter by University from Approved Application
         if (!string.IsNullOrWhiteSpace(request.University))
         {
-            // Term normalization is client-side by design; DB unaccent is authoritative column-side.
-            var pattern = "%" + VietnameseSearch.EscapeLikePattern(VietnameseSearch.NormalizeTerm(request.University)) + "%";
-            query = query.Where(t => t.User.TutorApplications.Any(a =>
-                a.Status == TutorApplicationStatus.Approved &&
-                ((a.University != null && EF.Functions.Like(VietnameseSearch.UnaccentImmutable(a.University)!.ToLower(), pattern, @"\")) ||
-                  EF.Functions.Like(VietnameseSearch.UnaccentImmutable(t.Education)!.ToLower(), pattern, @"\"))));
+            var pattern = VietnameseSearch.BuildContainsPattern(request.University);
+            query = query.Where(t => t.Educations.Any(a =>
+                a.Status == CredentialStatus.Approved && a.Institution != null &&
+                EF.Functions.Like(VietnameseSearch.UnaccentImmutable(a.Institution)!.ToLower(), pattern, @"\")));
         }
 
-        // Filter by Certification from Approved Application
         if (!string.IsNullOrWhiteSpace(request.Certification))
         {
-            // Term normalization is client-side by design; DB unaccent is authoritative column-side.
-            var pattern = "%" + VietnameseSearch.EscapeLikePattern(VietnameseSearch.NormalizeTerm(request.Certification)) + "%";
-            query = query.Where(t => t.User.TutorApplications.Any(a =>
-                a.Status == TutorApplicationStatus.Approved &&
-                ((a.Certifications != null && EF.Functions.Like(VietnameseSearch.UnaccentImmutable(a.Certifications)!.ToLower(), pattern, @"\")) ||
-                  EF.Functions.Like(VietnameseSearch.UnaccentImmutable(t.Bio)!.ToLower(), pattern, @"\") ||
-                  EF.Functions.Like(VietnameseSearch.UnaccentImmutable(t.Education)!.ToLower(), pattern, @"\"))));
+            var pattern = VietnameseSearch.BuildContainsPattern(request.Certification);
+            query = query.Where(t => t.Certifications.Any(a =>
+                a.Status == CredentialStatus.Approved && (a.ExpiresAt == null || a.ExpiresAt >= today) && a.Title != null &&
+                EF.Functions.Like(VietnameseSearch.UnaccentImmutable(a.Title)!.ToLower(), pattern, @"\")));
         }
 
-        // Search by keyword (tutor full name, service title, subject name, or category name)
-        if (!string.IsNullOrWhiteSpace(request.Search))
+        // All filters and tokens must match the same published service.
+        var offers = _context.Services.AsNoTracking().Where(s => s.Status == ServiceStatus.Published);
+        if (request.CategoryId.HasValue)
+            offers = offers.Where(s => s.Subject.CategoryId == request.CategoryId);
+        if (request.SubjectId.HasValue)
+            offers = offers.Where(s => s.SubjectId == request.SubjectId);
+        if (request.MinPrice.HasValue)
+            offers = offers.Where(s => s.Price >= request.MinPrice);
+        if (request.MaxPrice.HasValue)
+            offers = offers.Where(s => s.Price <= request.MaxPrice);
+
+        var term = VietnameseSearch.NormalizeTerm(request.Search);
+        var tokens = VietnameseSearch.SearchTokens(term);
+        var phrase = VietnameseSearch.BuildContainsPattern(term);
+        // For a known subject, ignore incidental title/category matches such as "hoàn toàn".
+        var subjectIds = term.Length == 0 ? Array.Empty<Guid>() : await _context.Subjects
+            .Where(s => VietnameseSearch.UnaccentImmutable(s.Name)!.ToLower() == term ||
+                VietnameseSearch.UnaccentImmutable(s.Name)!.ToLower().StartsWith(term + " "))
+            .Select(s => s.Id).ToArrayAsync(cancellationToken);
+        if (subjectIds.Length > 0)
         {
-            var term = VietnameseSearch.NormalizeTerm(request.Search);
-            // A subject query must match a subject actually taught, rather than
-            // a broad parent category or incidental words in a package title.
-            var subjectIds = await _context.Subjects.AsNoTracking()
-                .Where(s => VietnameseSearch.UnaccentImmutable(s.Name)!.ToLower() == term ||
-                    VietnameseSearch.UnaccentImmutable(s.Name)!.ToLower().StartsWith(term + " "))
-                .Select(s => s.Id).ToListAsync(cancellationToken);
-            if (subjectIds.Count > 0)
+            offers = offers.Where(s => subjectIds.Contains(s.SubjectId) ||
+                EF.Functions.Like(VietnameseSearch.UnaccentImmutable(s.TutorProfile.User.FullName)!.ToLower(), phrase, @"\"));
+        }
+        else
+        {
+            foreach (var token in tokens)
             {
-                query = query.Where(t =>
-                    t.Services.Any(s => s.Status == ServiceStatus.Published && subjectIds.Contains(s.SubjectId)) ||
-                    t.TutorSubjects.Any(ts => ts.IsActive && subjectIds.Contains(ts.SubjectId)));
-            }
-            else
-            {
-                var pattern = "%" + VietnameseSearch.EscapeLikePattern(term) + "%";
-                query = query.Where(t =>
-                    EF.Functions.Like(VietnameseSearch.UnaccentImmutable(t.User.FullName)!.ToLower(), pattern, @"\") ||
-                    t.Services.Any(s => s.Status == ServiceStatus.Published && (
-                        EF.Functions.Like(VietnameseSearch.UnaccentImmutable(s.Title)!.ToLower(), pattern, @"\") ||
-                        EF.Functions.Like(VietnameseSearch.UnaccentImmutable(s.Subject.Name)!.ToLower(), pattern, @"\"))) ||
-                    t.TutorSubjects.Any(ts => ts.IsActive && (
-                        EF.Functions.Like(VietnameseSearch.UnaccentImmutable(ts.Subject.Name)!.ToLower(), pattern, @"\") ||
-                        EF.Functions.Like(VietnameseSearch.UnaccentImmutable(ts.Subject.Category.Name)!.ToLower(), pattern, @"\"))));
+                var pattern = VietnameseSearch.BuildContainsPattern(token);
+                offers = offers.Where(s =>
+                    EF.Functions.Like(VietnameseSearch.UnaccentImmutable(s.TutorProfile.User.FullName)!.ToLower(), pattern, @"\") ||
+                    EF.Functions.Like(VietnameseSearch.UnaccentImmutable(s.Title)!.ToLower(), pattern, @"\") ||
+                    EF.Functions.Like(VietnameseSearch.UnaccentImmutable(s.Subject.Name)!.ToLower(), pattern, @"\") ||
+                    EF.Functions.Like(VietnameseSearch.UnaccentImmutable(s.Subject.Category.Name)!.ToLower(), pattern, @"\"));
             }
         }
 
-        // Sorting (deterministic: business key first, Id tiebreaker last per repo convention)
-        query = request.SortBy?.ToLower() switch
+        query = query.Where(t => offers.Any(s => s.TutorProfileId == t.Id));
+        var results = query.Select(t => new
         {
-            "price_asc" => query.OrderBy(t => t.Services.Where(s => s.Status == ServiceStatus.Published).Min(s => s.Price)).ThenBy(t => t.Id),
-            "price_desc" => query.OrderByDescending(t => t.Services.Where(s => s.Status == ServiceStatus.Published).Max(s => s.Price)).ThenBy(t => t.Id),
-            "reviews" => query.OrderByDescending(t => publicReviews.Count(r => r.Enrollment.TutorProfileId == t.Id)).ThenByDescending(t => (publicReviews.Where(r => r.Enrollment.TutorProfileId == t.Id).Average(r => (decimal?)r.Rating) ?? 0m)).ThenBy(t => t.Id),
-            "exp_desc" or "experience_desc" => query.OrderByDescending(t => t.ExperienceYears).ThenByDescending(t => (publicReviews.Where(r => r.Enrollment.TutorProfileId == t.Id).Average(r => (decimal?)r.Rating) ?? 0m)).ThenBy(t => t.Id),
-            "rating_desc" => query.OrderByDescending(t => (publicReviews.Where(r => r.Enrollment.TutorProfileId == t.Id).Average(r => (decimal?)r.Rating) ?? 0m)).ThenByDescending(t => publicReviews.Count(r => r.Enrollment.TutorProfileId == t.Id)).ThenBy(t => t.Id),
-            _ => query.OrderByDescending(t => (publicReviews.Where(r => r.Enrollment.TutorProfileId == t.Id).Average(r => (decimal?)r.Rating) ?? 0m)).ThenByDescending(t => publicReviews.Count(r => r.Enrollment.TutorProfileId == t.Id)).ThenBy(t => t.Id)
+            Tutor = t,
+            Price = offers.Where(s => s.TutorProfileId == t.Id).Min(s => s.Price),
+            Rating = publicReviews.Where(r => r.Enrollment.TutorProfileId == t.Id).Average(r => (decimal?)r.Rating) ?? 0m,
+            Reviews = publicReviews.Count(r => r.Enrollment.TutorProfileId == t.Id)
+        });
+        var totalCount = await results.CountAsync(cancellationToken);
+        var ordered = request.SortBy?.ToLowerInvariant() switch
+        {
+            "price_asc" => results.OrderBy(x => x.Price),
+            "price_desc" => results.OrderByDescending(x => x.Price),
+            "reviews" => results.OrderByDescending(x => x.Reviews).ThenByDescending(x => x.Rating),
+            "exp_desc" or "experience_desc" => results.OrderByDescending(x => x.Tutor.ExperienceYears).ThenByDescending(x => x.Rating),
+            "rating_desc" => results.OrderByDescending(x => x.Rating).ThenByDescending(x => x.Reviews),
+            _ when term.Length > 0 => results.OrderBy(x =>
+                VietnameseSearch.UnaccentImmutable(x.Tutor.User.FullName)!.ToLower() == term ? 0 :
+                subjectIds.Length > 0 && offers.Any(s => s.TutorProfileId == x.Tutor.Id && subjectIds.Contains(s.SubjectId)) ? 1 :
+                EF.Functions.Like(VietnameseSearch.UnaccentImmutable(x.Tutor.User.FullName)!.ToLower(), phrase, @"\") ? 2 : 3)
+                .ThenByDescending(x => x.Rating).ThenByDescending(x => x.Reviews),
+            _ => results.OrderByDescending(x => x.Rating).ThenByDescending(x => x.Reviews)
         };
-
-        var totalCount = await query.CountAsync(cancellationToken);
 
         var pageNumber = request.PageNumber < 1 ? 1 : request.PageNumber;
         var pageSize = request.PageSize < 1 ? 10 : (request.PageSize > 100 ? 100 : request.PageSize);
 
-        var items = (await query
+        var items = await ordered.ThenBy(x => x.Tutor.Id)
             .Skip((pageNumber - 1) * pageSize)
             .Take(pageSize)
-            .Select(t => new TutorSummaryDto(
-                t.Id,
-                t.UserId,
-                t.User.FullName,
-                t.User.AvatarUrl,
-                t.Bio,
-                t.Education,
-                t.ExperienceYears,
-                (publicReviews.Where(r => r.Enrollment.TutorProfileId == t.Id).Average(r => (decimal?)r.Rating) ?? 0m),
-                publicReviews.Count(r => r.Enrollment.TutorProfileId == t.Id),
-                t.TutorSubjects.Where(ts => ts.IsActive).Select(ts => ts.Subject.Name).ToList(),
-                t.Services.Where(s => s.Status == ServiceStatus.Published).Select(s => (decimal?)s.Price).Min(),
-                t.User.TutorApplications.Any(a => a.Status == TutorApplicationStatus.Approved),
-                t.User.TutorApplications
-                    .Where(a => a.Status == TutorApplicationStatus.Approved)
-                    .Select(a => a.University)
+            .Select(x => new TutorSummaryDto(
+                x.Tutor.Id,
+                x.Tutor.UserId,
+                x.Tutor.User.FullName,
+                x.Tutor.User.AvatarUrl,
+                x.Tutor.Bio,
+                x.Tutor.Educations.Where(a => a.Status == CredentialStatus.Approved)
+                    .OrderByDescending(a => a.ReviewedAt).ThenBy(a => a.Id).Select(a => a.Title).FirstOrDefault()
+                    ?? (x.Tutor.User.TutorApplications.Any(a => a.Status == TutorApplicationStatus.Approved && a.Education == x.Tutor.Education)
+                        ? string.Empty : x.Tutor.Education),
+                x.Tutor.ExperienceYears,
+                x.Rating,
+                x.Reviews,
+                x.Tutor.Services.Where(s => s.Status == ServiceStatus.Published)
+                    .Select(s => s.Subject.Name).ToList(),
+                x.Price,
+                x.Tutor.User.TutorApplications.Any(a => a.Status == TutorApplicationStatus.Approved),
+                x.Tutor.Educations
+                    .Where(a => a.Status == CredentialStatus.Approved)
+                    .OrderByDescending(a => a.ReviewedAt).ThenBy(a => a.Id)
+                    .Select(a => a.Institution)
                     .FirstOrDefault(),
-                t.User.TutorApplications
-                    .Where(a => a.Status == TutorApplicationStatus.Approved)
+                x.Tutor.Educations
+                    .Where(a => a.Status == CredentialStatus.Approved)
+                    .OrderByDescending(a => a.ReviewedAt).ThenBy(a => a.Id)
                     .Select(a => a.Major)
                     .FirstOrDefault(),
-                t.User.TutorApplications
-                    .Where(a => a.Status == TutorApplicationStatus.Approved)
+                x.Tutor.Educations
+                    .Where(a => a.Status == CredentialStatus.Approved)
+                    .OrderByDescending(a => a.ReviewedAt).ThenBy(a => a.Id)
                     .Select(a => a.DegreeLevel)
                     .FirstOrDefault(),
-                t.User.TutorApplications
-                    .Where(a => a.Status == TutorApplicationStatus.Approved)
-                    .Select(a => a.Certifications)
+                x.Tutor.Certifications
+                    .Where(a => a.Status == CredentialStatus.Approved && (a.ExpiresAt == null || a.ExpiresAt >= today))
+                    .OrderByDescending(a => a.ReviewedAt).ThenBy(a => a.Id)
+                    .Select(a => a.Title)
                     .FirstOrDefault(),
-                t.User.TutorApplications
+                x.Tutor.User.TutorApplications
                     .Where(a => a.Status == TutorApplicationStatus.Approved)
                     .Select(a => a.Achievements)
                     .FirstOrDefault()
             ))
-            .ToListAsync(cancellationToken))
-            .Select(item => item with { RatingAvg = Math.Round(item.RatingAvg, 2) })
-            .ToList();
+            .ToListAsync(cancellationToken);
+
+        items = items.Select(item => item with
+        {
+            RatingAvg = Math.Round(item.RatingAvg, 2),
+            Subjects = item.Subjects.Distinct().ToList()
+        }).ToList();
 
         return new PagedResult<TutorSummaryDto>(items, totalCount, pageNumber, pageSize);
     }

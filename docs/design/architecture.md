@@ -63,12 +63,16 @@ These rules are enforced automatically by `TutorHub.ArchitectureTests` (`Depende
    - Must **not** reference `TutorHub.Application`, `TutorHub.Infrastructure`, `TutorHub.Api`, `Microsoft.AspNetCore.*`, or `Serilog`.
 2. **`TutorHub.Application`**
    - Organized by **business capability** under `Features/` (`Auth`, `Bookings`, `Categories`, `Conversations`, `Disputes`, `Enrollments`, `LearningRecords`, `Media`, `Notifications`, `Payments`, `PlatformSettings`, `Reports`, `Reviews`, `Services`, `Sessions`, `StudentWallets`, `Subjects`, `Transactions`, `TutorApplications`, `Tutors`, `Users`, `Wallets`, `Wishlist`, `Administration`).
+   - Handlers save in-app notifications with business changes and await email and SignalR after commit. See [ADR-0008](../adr/0008-direct-notifications.md).
+   - `Features/Reminders` schedules and cancels reminders in the same transaction as the session change. The infrastructure worker scans due reminders and uses the same delivery service.
+   - Public tutor profiles and service details read PostgreSQL on each request. The handlers check visibility for the current viewer and exclude removed reviews.
    - MediatR pipeline runs `LoggingBehavior<,>` then `ValidationBehavior<,>`.
    - Uses abstractions under `Abstractions/` (`IAppDbContext`, `ITransactionLock`, `ICurrentUserService`, `IEmailSender`, `IPaymentGateway`, `IObjectStorageService`, `IIdempotencyStore`, `IClock`).
    - Must **not** reference `TutorHub.Infrastructure`, `TutorHub.Api`, or `Serilog`.
 3. **`TutorHub.Infrastructure`**
-   - Implements persistence (`AppDbContext`), concurrency (`PostgresTransactionLock` / `PostgresAdvisoryLock`), Redis caching/locks/backplane, VNPay, Cloudflare R2, MailKit email, and 5 hosted background jobs (`AutoPayoutJob`, `BookingTimeoutBackgroundService`, `OutboxDispatcherJob`, `EmailDeliveryJob`, `IdempotencyCleanupJob`).
+   - Implements persistence (`AppDbContext`), concurrency (`PostgresTransactionLock` / `PostgresAdvisoryLock`), Redis password reset storage, VNPay, Cloudflare R2, MailKit email, and 5 hosted background jobs (`AutoPayoutJob`, `BookingTimeoutBackgroundService`, `SessionReminderJob`, `RefreshTokenCleanupJob`, `IdempotencyCleanupJob`).
    - Must **not** reference `TutorHub.Api`.
 4. **`TutorHub.Api`**
    - Composition root and inbound adapter layer: REST controllers (`Controllers/`, `Controllers/Admin/`, `Controllers/Dev/`), SignalR hubs (`Realtime/`), JWT auth & `CurrentUserService` (`Authentication/`), Serilog & correlation (`Logging/`), `[Idempotent]` filter (`Idempotency/`), CORS (`Cors/`), and `GlobalExceptionHandler` (`Exceptions/`).
+   - Chat and notification hubs use in-process SignalR delivery. Run a single API instance until cross-instance delivery is configured and tested.
    - Controllers must **not** inject `AppDbContext` directly; all commands and queries dispatch through MediatR `ISender`.

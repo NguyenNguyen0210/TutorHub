@@ -1,7 +1,5 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Categories.DTOs;
 
 namespace TutorHub.Application.Features.Categories.UpdateCategory;

@@ -24,6 +24,7 @@ public class TransactionLockRegistrationTests(IntegrationWebApplicationFactory f
 
         using var withoutLock = new ServiceCollection()
             .AddSingleton<IAppDbContext>(Db)
+            .AddSingleton(provider.GetRequiredService<TutorHub.Application.Features.Notifications.NotificationService>())
             .AddSingleton(provider.GetRequiredService<IClock>())
             .AddSingleton(provider.GetRequiredService<ICurrentUserService>())
             .AddLogging()

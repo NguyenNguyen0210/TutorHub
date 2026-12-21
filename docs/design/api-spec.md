@@ -49,3 +49,19 @@ The endpoint signs a VNPay-shaped callback and sends it through the payment webh
 `GET /api/v1/enrollments/{id}` returns `EnrollmentDetailDto` to participants and admins. It adds studentName, tutorName, nullable studentAvatarUrl and tutorAvatarUrl, releasedAmount and refundedAmount to the enrollment fields. Released tuition is gross before platform fees. Refunds exclude returned excess payments. A split settlement contributes only the tutor gross to released tuition.
 
 Cancellation and tutor-cannot-continue POSTs still return `EnrollmentDto`. Refresh the detail GET after success to read current totals. Regenerate [openapi.json](openapi.json) from `/swagger/v1/swagger.json` on the Development API when contracts change.
+
+## Tutor professional history
+
+All paths use the /api/v1 prefix. See [OpenAPI](openapi.json) for request schemas.
+
+| Method | Route | Authorization and effect |
+| --- | --- | --- |
+| GET | /tutors/me/resume | Approved tutor sees their entries, including pending and rejected submissions |
+| POST | /tutors/me/educations or /tutors/me/certifications | Submit private Certificate media ID and optional replacesId for a pending review |
+| DELETE | /tutors/me/qualifications/{kind}/{id} | Withdraw a pending item or remove an approved entry from publication |
+| POST | /tutors/me/experiences | Publish self-reported work experience |
+| PUT, DELETE | /tutors/me/experiences/{id} | Owner edits or removes experience |
+| GET | /admin/tutor-qualifications | Admin sees the oldest 100 pending submissions |
+| POST | /admin/tutor-qualifications/{kind}/{id}/review | Admin submits approve and a mandatory reason for rejection |
+
+The kind path segment accepts educations or certifications. A duplicate review or a second pending revision returns 409. GET /tutors/{id} exposes only public credential fields and self-reported experiences. Evidence and review comments remain private.

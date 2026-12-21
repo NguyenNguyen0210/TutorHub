@@ -5,6 +5,7 @@ using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Abstractions.Time;
 using TutorHub.Application.Common.Exceptions;
+using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Features.Bookings.CreateBooking;
 using TutorHub.Application.Features.Disputes.AdminMoveDisputeUnderReview;
 using TutorHub.Application.Features.Disputes.AdminResolveDispute;
@@ -58,6 +59,25 @@ public class DisputeFlowTests : IntegrationTestBase
         await Db.SaveChangesAsync();
 
         return (admin.Id, studentUser.Id, session);
+    }
+
+    [Fact]
+    public async Task ReportingAnIssue_NotifiesEachParticipantOnce()
+    {
+        var (_, studentId, session) = await SetupPaidSessionAsync();
+        var tutorId = session.Enrollment.TutorProfile.UserId;
+
+        var dispute = await SendAsync(new CreateDisputeCommand(
+            session.Id, DisputeReason.QualityIssue, "The session ended earlier than scheduled."));
+
+        var notices = await Db.Notifications.AsNoTracking()
+            .Where(n => n.UserId == studentId || n.UserId == tutorId)
+            .Where(n => n.Type == NotificationTypes.DisputeCreated || n.Type == "SessionIssueReported")
+            .ToListAsync();
+
+        notices.Select(n => n.UserId).Should().BeEquivalentTo(new[] { studentId, tutorId });
+        notices.Should().OnlyContain(n => n.Type == NotificationTypes.DisputeCreated &&
+            n.IsCritical && n.DeepLink == $"/app/disputes/{dispute.Id}");
     }
 
     [Fact]
@@ -227,6 +247,7 @@ public class DisputeFlowTests : IntegrationTestBase
             var actor = new TestCurrentUserService();
             actor.Set(actorId, role);
             var handler = new CreateDisputeCommandHandler(
+                new RecordingEmailSender().CreateService(scope.ServiceProvider.GetRequiredService<IAppDbContext>()),
                 scope.ServiceProvider.GetRequiredService<IAppDbContext>(),
                 scope.ServiceProvider.GetRequiredService<IClock>(),
                 actor,

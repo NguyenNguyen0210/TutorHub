@@ -3,12 +3,8 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Time;
 using TutorHub.Application.Common.Email;
-using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Options;
 using TutorHub.Domain.Enums;
 

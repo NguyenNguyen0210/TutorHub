@@ -8,7 +8,6 @@ using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Common.Files;
 using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Features.Disputes.UploadDisputeEvidence;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using Xunit;

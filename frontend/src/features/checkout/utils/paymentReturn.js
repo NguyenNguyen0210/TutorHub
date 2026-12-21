@@ -1,5 +1,53 @@
 import { userFacingError } from '../../../shared/utils/userFacingError.js';
 
+const POLL_INTERVAL_MS = 3000;
+const MAX_POLLS = 10;
+
+// Check once immediately. Only a confirmed Pending response starts automatic reads.
+export function watchPaymentReturn(read, onResult, { autoPoll = true } = {}) {
+  const controller = new AbortController();
+  let timer;
+  let startedAt;
+  let poll = 0;
+
+  async function check() {
+    let result;
+    try {
+      result = await read(controller.signal);
+    } catch (error) {
+      result = createUnverifiedPaymentResult(error);
+    }
+    if (controller.signal.aborted) return;
+
+    if (autoPoll && result?.status === 'Pending') {
+      // Anchor to the first Pending result. Skip slots spent waiting for a slow response.
+      const now = Date.now();
+      startedAt ??= now;
+      const elapsed = Math.max(0, now - startedAt);
+      poll = Math.max(poll + 1, Math.floor(elapsed / POLL_INTERVAL_MS) + 1);
+      if (poll <= MAX_POLLS) {
+        timer = setTimeout(() => {
+          // A suspended tab can wake up long after its timer was due.
+          if (Date.now() - startedAt > MAX_POLLS * POLL_INTERVAL_MS) {
+            onResult(result, false);
+            return;
+          }
+          check();
+        }, poll * POLL_INTERVAL_MS - elapsed);
+        onResult(result, true);
+        return;
+      }
+    }
+    onResult(result, false);
+  }
+
+  check();
+  return () => {
+    clearTimeout(timer);
+    controller.abort();
+  };
+}
+
 const PAYMENT_MESSAGES = {
   'Payment completed successfully and is being confirmed.': 'Thanh toán đã hoàn tất. Hệ thống đang xác nhận giao dịch của bạn.',
   'Payment was not completed at the payment gateway.': 'Giao dịch chưa được hoàn tất tại cổng thanh toán VNPAY.',

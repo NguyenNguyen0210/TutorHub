@@ -6,11 +6,10 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using TutorHub.Application.Common.Events;
+using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Bookings.CreateBooking;
 using TutorHub.Application.Features.Enrollments.CancelEnrollment;
-using TutorHub.Application.Features.Notifications.EventHandlers;
 using TutorHub.Application.Features.Payments.InitiatePayment;
 using TutorHub.Application.Features.Payments.PayBookingFromWallet;
 using TutorHub.Application.Features.Services.CreateService;
@@ -88,38 +87,14 @@ public class EnrollmentActivationRegressionTests : IntegrationTestBase
         escrowCredit.Amount.Should().Be(900_000m);
         escrowCredit.ReferenceId.Should().Be(enrollment.Id);
 
-        // 2. Outbox emits PaymentSucceeded + EnrollmentActivated, NOT StudentWalletPaymentSucceeded.
-        var outboxEvents = await Db.OutboxMessages.AsNoTracking()
-            .Where(m => m.AggregateId == booking.Id || m.AggregateId == enrollment.Id)
-            .ToListAsync();
-        outboxEvents.Should().ContainSingle(m => m.EventType == BusinessEventTypes.PaymentSucceeded);
-        outboxEvents.Should().ContainSingle(m => m.EventType == BusinessEventTypes.EnrollmentActivated);
-        outboxEvents.Should().NotContain(m => m.EventType == BusinessEventTypes.StudentWalletPaymentSucceeded);
-
-        // 3. Dispatch both activation events -> Student gets 1 notification + 1 email, Tutor gets 1 notification + 1 email.
-        var jsonOpts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-        var paymentEvt = JsonSerializer.Deserialize<PaymentSucceededEvent>(
-            outboxEvents.Single(m => m.EventType == BusinessEventTypes.PaymentSucceeded).Payload, jsonOpts)!;
-        var activatedEvt = JsonSerializer.Deserialize<EnrollmentActivatedEvent>(
-            outboxEvents.Single(m => m.EventType == BusinessEventTypes.EnrollmentActivated).Payload, jsonOpts)!;
-
-        var writer = new TutorHub.Application.Features.Notifications.NotificationWriter(
-            Db,
-            StubIntegrationClock.Instance,
-            Microsoft.Extensions.Options.Options.Create(new TutorHub.Application.Options.EmailOptions { SiteUrl = "http://localhost:5173" }),
-            NullLogger<TutorHub.Application.Features.Notifications.NotificationWriter>.Instance);
-        var notifHandler = new EnrollmentNotificationHandler(writer);
-        await notifHandler.Handle(paymentEvt, CancellationToken.None);
-        await notifHandler.Handle(activatedEvt, CancellationToken.None);
-
+        (await Db.Notifications.AnyAsync(n => n.UserId == studentUser.Id &&
+            n.Type == "StudentWalletPaymentSucceeded")).Should().BeFalse();
         (await Db.Notifications.AsNoTracking().Where(n => n.UserId == studentUser.Id).ToListAsync())
-            .Should().ContainSingle(n => n.Type == BusinessEventTypes.PaymentSucceeded);
-        (await Db.EmailDeliveries.AsNoTracking().Where(e => e.UserId == studentUser.Id).ToListAsync())
-            .Should().ContainSingle();
+            .Should().ContainSingle(n => n.Type == NotificationTypes.PaymentSucceeded);
+        Emails.Sent.Should().ContainSingle(e => e.ToEmail == studentUser.Email);
         (await Db.Notifications.AsNoTracking().Where(n => n.UserId == tutorUser.Id).ToListAsync())
-            .Should().ContainSingle(n => n.Type == BusinessEventTypes.EnrollmentActivated);
-        (await Db.EmailDeliveries.AsNoTracking().Where(e => e.UserId == tutorUser.Id).ToListAsync())
-            .Should().ContainSingle();
+            .Should().ContainSingle(n => n.Type == NotificationTypes.EnrollmentActivated);
+        Emails.Sent.Should().ContainSingle(e => e.ToEmail == tutorUser.Email);
 
         // 4. Cancelling enrollment records EscrowReleaseDebit on PendingBalance maintaining exact continuity (900k -> 0).
         await SendAsync(new CancelEnrollmentCommand(enrollment.Id, "Changed schedule"));

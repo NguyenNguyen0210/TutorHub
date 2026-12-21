@@ -1,12 +1,10 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Concurrency;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Events;
-using TutorHub.Application.Common.Exceptions;
+using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Features.Disputes.DTOs;
+using TutorHub.Application.Features.Notifications;
+using TutorHub.Application.Features.Reminders;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 
@@ -14,17 +12,20 @@ namespace TutorHub.Application.Features.Disputes.CreateDispute;
 
 public class CreateDisputeCommandHandler : IRequestHandler<CreateDisputeCommand, DisputeDto>
 {
+    private readonly NotificationService _notifications;
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly ICurrentUserService _currentUserService;
     private readonly ITransactionLock _transactionLock;
 
     public CreateDisputeCommandHandler(
+        NotificationService notifications,
         IAppDbContext context,
         IClock clock,
         ICurrentUserService currentUserService,
         ITransactionLock transactionLock)
     {
+        _notifications = notifications;
         _context = context;
         _clock = clock;
         _currentUserService = currentUserService;
@@ -134,19 +135,18 @@ public class CreateDisputeCommandHandler : IRequestHandler<CreateDisputeCommand,
             session.ReportIssue(userId, request.Reason.ToString(), request.Description, now);
         }
 
+        await ReminderSchedulingService.CancelPendingAsync(_context, [session.Id], cancellationToken);
         _context.Disputes.Add(dispute);
 
-        // Outbox event
-        _context.AddOutboxMessage(new DisputeCreatedEvent(
+        var messages = await _notifications.CreateAsync(new DisputeCreatedNotice(
             dispute.Id,
             session.EnrollmentId,
             userId,
-            respondentUserId));
-
-        await _context.CancelPendingOutboxMessagesAsync(session.Id, BusinessEventTypes.GracePeriodClosingSoon, cancellationToken);
+            respondentUserId), cancellationToken);
 
         await _context.SaveChangesAsync(cancellationToken);
         if (tx is not null) await tx.CommitAsync(cancellationToken);
+        await _notifications.SendAsync(messages, cancellationToken);
 
         var initiatorName = userId == studentUserId
             ? session.Enrollment.StudentProfile.User?.FullName ?? "Student"

@@ -56,6 +56,16 @@ public class VietnameseSearchTests
         VietnameseSearch.EscapeLikePattern(input).Should().Be(expected);
     }
 
+    [Fact]
+    public void PublicTokensKeepPunctuationAndBoundQueryComplexity()
+    {
+        VietnameseSearch.SearchTokens(" C# C++ .NET AI 7.0  Đỗ do ").Should()
+            .Equal("c#", "c++", ".net", "ai", "7.0", "do");
+        VietnameseSearch.BuildContainsPattern(@"  Đỗ_100%\ ").Should().Be(@"%do\_100\%\\%");
+        Assert.Throws<TutorHub.Application.Common.Exceptions.BadRequestException>(
+            () => VietnameseSearch.SearchTokens("1 2 3 4 5 6 7 8 9"));
+    }
+
     private static AppDbContext NewInMemoryContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()

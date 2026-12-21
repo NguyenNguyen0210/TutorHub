@@ -1,17 +1,5 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Common.Exceptions;
-using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.Tutors.Common;
 using TutorHub.Application.Features.Tutors.DTOs;
 using TutorHub.Domain.Entities;
@@ -22,16 +10,13 @@ public class UpdateMySubjectsCommandHandler : IRequestHandler<UpdateMySubjectsCo
 {
     private readonly IAppDbContext _context;
     private readonly ICurrentUserService _currentUserService;
-    private readonly ITutorProfileCacheService _tutorCache;
 
     public UpdateMySubjectsCommandHandler(
         IAppDbContext context,
-        ICurrentUserService currentUserService,
-        ITutorProfileCacheService? tutorCache = null)
+        ICurrentUserService currentUserService)
     {
         _context = context;
         _currentUserService = currentUserService;
-        _tutorCache = tutorCache ?? NoOpTutorProfileCacheService.Instance;
     }
 
     public async Task<IReadOnlyList<TutorSubjectDto>> Handle(UpdateMySubjectsCommand request, CancellationToken cancellationToken)
@@ -93,7 +78,6 @@ public class UpdateMySubjectsCommandHandler : IRequestHandler<UpdateMySubjectsCo
         }
 
         await _context.SaveChangesAsync(cancellationToken);
-        await _tutorCache.InvalidateTutorProfileAsync(tutor.Id, cancellationToken);
 
         // Fetch refreshed subjects with metadata
         var updatedSubjects = await _context.TutorSubjects

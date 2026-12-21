@@ -1,18 +1,7 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Common.Events;
-using TutorHub.Application.Common.Exceptions;
-using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
+using TutorHub.Application.Common.Notifications;
+using TutorHub.Application.Features.Notifications;
 using TutorHub.Application.Features.Reports.DTOs;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
@@ -21,11 +10,15 @@ namespace TutorHub.Application.Features.Reports.CreateReport;
 
 public class CreateReportCommandHandler : IRequestHandler<CreateReportCommand, ReportSummaryDto>
 {
+    private readonly NotificationService _notifications;
     private readonly IAppDbContext _context;
     private readonly ICurrentUserService _currentUserService;
 
-    public CreateReportCommandHandler(IAppDbContext context, ICurrentUserService currentUserService)
+    public CreateReportCommandHandler(
+        NotificationService notifications,
+        IAppDbContext context, ICurrentUserService currentUserService)
     {
+        _notifications = notifications;
         _context = context;
         _currentUserService = currentUserService;
     }
@@ -94,17 +87,17 @@ public class CreateReportCommandHandler : IRequestHandler<CreateReportCommand, R
 
         _context.Reports.Add(report);
 
-        // Enqueue ReportCreated Outbox Message
-        _context.AddOutboxMessage(new ReportCreatedEvent(
+        var messages = await _notifications.CreateAsync(new ReportCreatedNotice(
             report.Id,
             userId,
             targetUserId,
-            report.Description));
+            report.Description), cancellationToken);
 
         // 4. Save changes with Unique Constraint protection
         try
         {
             await _context.SaveChangesAsync(cancellationToken);
+            await _notifications.SendAsync(messages, cancellationToken);
         }
         catch (DbUpdateException ex) when (ex.IsUniqueViolation(DbUpdateExceptionExtensions.ReportsBookingReporterIndex))
         {

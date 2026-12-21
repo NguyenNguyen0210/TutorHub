@@ -1,10 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Auth.DTOs;
 using TutorHub.Application.Options;
 using TutorHub.Domain.Enums;
@@ -71,12 +67,9 @@ public class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCommand, R
                     token.Revoke(now, RevocationReason.TokenReuseDetected);
                 }
 
-                // Invalidate all active access tokens for this user immediately.
-                existingToken.User.TokenVersion++;
-
                 await _context.SaveChangesAsync(cancellationToken);
 
-                throw new UnauthorizedException("Security Alert: Invalid refresh token reuse detected. All active sessions have been terminated.");
+                throw new UnauthorizedException("Security Alert: Invalid refresh token reuse detected. All active refresh tokens have been revoked.");
             }
 
             throw new UnauthorizedException("Refresh token has been revoked. Please log in again.");

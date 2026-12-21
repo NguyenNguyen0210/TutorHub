@@ -2,18 +2,8 @@ using FluentAssertions;
 using Moq;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
 using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.Users.UnbanUser;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Domain.UnitTests.Common.Builders;
@@ -119,7 +109,7 @@ public class UnbanUserCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_WhenTargetIsTutor_ShouldInvalidateTutorAndServiceCaches()
+    public async Task Handle_WhenTargetIsTutor_ShouldRestoreAccessAndKeepServices()
     {
         var adminId = Guid.NewGuid();
         _currentUser.Set(adminId, UserRole.Admin);
@@ -132,15 +122,12 @@ public class UnbanUserCommandHandlerTests
         _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { targetUser }).Object);
         _contextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
 
-        var tutorCache = new Mock<ITutorProfileCacheService>();
-        var serviceCache = new Mock<IServiceDetailCacheService>();
         var handler = new UnbanUserCommandHandler(
-            _contextMock.Object, StubClock.Instance, _auditLogServiceMock.Object, _currentUser,
-            tutorCache.Object, serviceCache.Object);
+            _contextMock.Object, StubClock.Instance, _auditLogServiceMock.Object, _currentUser);
 
         await handler.Handle(new UnbanUserCommand(targetUser.Id, "Appeal approved"), CancellationToken.None);
 
-        tutorCache.Verify(c => c.InvalidateTutorProfileAsync(tutorProfile.Id, It.IsAny<CancellationToken>()), Times.Once);
-        serviceCache.Verify(c => c.InvalidateServiceDetailAsync(serviceId, It.IsAny<CancellationToken>()), Times.Once);
+        targetUser.Status.Should().Be(AccountStatus.Active);
+        tutorProfile.Services.Should().ContainSingle(x => x.Id == serviceId);
     }
 }

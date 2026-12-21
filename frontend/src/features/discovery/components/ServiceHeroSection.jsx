@@ -1,3 +1,4 @@
+import SearchAutocomplete from './SearchAutocomplete';
 import React from 'react';
 import PropTypes from 'prop-types';
 import Icon from '@/shared/components/ui/Icon';
@@ -12,6 +13,7 @@ const DEFAULT_TAGS = [
 ];
 
 export default function ServiceHeroSection({
+  subjects,
   searchKeyword,
   setSearchKeyword,
   onSearchSubmit,
@@ -19,11 +21,11 @@ export default function ServiceHeroSection({
   onTagClick,
 }) {
   return (
-    <section className="relative overflow-hidden border-b border-[color:var(--mkt-line)] bg-gradient-to-br from-blue-50 via-white to-sky-50 py-10 sm:py-14 lg:py-16">
+    <section className="relative overflow-x-clip border-b border-[color:var(--mkt-line)] bg-gradient-to-br from-blue-50 via-white to-sky-50 py-10 sm:py-14 lg:py-16">
       <div className="pointer-events-none absolute inset-0 opacity-60 [background-image:radial-gradient(#bfdbfe_1px,transparent_1px)] [background-size:22px_22px]" aria-hidden="true" />
       <div className="pointer-events-none absolute -right-32 -top-40 h-[420px] w-[420px] rounded-full bg-blue-200/40 blur-3xl" aria-hidden="true" />
 
-      <div className="page-shell relative">
+      <div className="page-shell relative focus-within:z-30">
         <div className="grid items-center gap-10 lg:grid-cols-[minmax(0,1.08fr)_minmax(360px,0.92fr)] lg:gap-14">
           <div>
             <h1 className="mkt-display max-w-3xl text-[38px] leading-[1.1] tracking-[-0.025em] text-[color:var(--mkt-ink)] sm:text-[48px] lg:text-[54px]">
@@ -40,12 +42,14 @@ export default function ServiceHeroSection({
                 event.preventDefault();
                 onSearchSubmit(searchKeyword);
               }}
-              className="mt-7 flex min-h-16 w-full max-w-[680px] items-center gap-2 rounded-2xl border border-blue-200 bg-white p-1.5 shadow-[0_16px_40px_-20px_rgba(37,99,235,0.45)] transition focus-within:border-blue-500 focus-within:ring-4 focus-within:ring-blue-100"
+              className="relative mt-7 flex min-h-16 w-full max-w-[680px] items-center gap-2 rounded-2xl border border-blue-200 bg-white p-1.5 shadow-[0_16px_40px_-20px_rgba(37,99,235,0.45)] transition focus-within:border-blue-500 focus-within:ring-4 focus-within:ring-blue-100"
               role="search"
               aria-label="Tìm kiếm gói học"
             >
               <Icon name="search" size="md" className="ml-3 text-blue-600" />
-              <input
+              <SearchAutocomplete
+                subjects={subjects}
+                onSelect={(value) => { setSearchKeyword(value); onSearchSubmit(value); }}
                 type="search"
                 value={searchKeyword}
                 onChange={(event) => setSearchKeyword(event.target.value)}
@@ -101,6 +105,7 @@ export default function ServiceHeroSection({
 }
 
 ServiceHeroSection.propTypes = {
+  subjects: PropTypes.array.isRequired,
   searchKeyword: PropTypes.string.isRequired,
   setSearchKeyword: PropTypes.func.isRequired,
   onSearchSubmit: PropTypes.func.isRequired,

@@ -1,17 +1,5 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Common.Exceptions;
-using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.Reviews.Common;
 using TutorHub.Application.Features.Tutors.Common;
 using TutorHub.Application.Features.Tutors.DTOs;
@@ -23,19 +11,13 @@ public class UpdateMyProfileCommandHandler : IRequestHandler<UpdateMyProfileComm
 {
     private readonly IAppDbContext _context;
     private readonly ICurrentUserService _currentUserService;
-    private readonly ITutorProfileCacheService _tutorCache;
-    private readonly IServiceDetailCacheService _serviceCache;
 
     public UpdateMyProfileCommandHandler(
         IAppDbContext context,
-        ICurrentUserService currentUserService,
-        ITutorProfileCacheService? tutorCache = null,
-        IServiceDetailCacheService? serviceCache = null)
+        ICurrentUserService currentUserService)
     {
         _context = context;
         _currentUserService = currentUserService;
-        _tutorCache = tutorCache ?? NoOpTutorProfileCacheService.Instance;
-        _serviceCache = serviceCache ?? NoOpServiceDetailCacheService.Instance;
     }
 
     public async Task<TutorMyProfileDto> Handle(UpdateMyProfileCommand request, CancellationToken cancellationToken)
@@ -96,8 +78,6 @@ public class UpdateMyProfileCommandHandler : IRequestHandler<UpdateMyProfileComm
         }
 
         await _context.SaveChangesAsync(cancellationToken);
-        await TutorCacheInvalidation.InvalidateTutorAndServicesAsync(
-            _context, _tutorCache, _serviceCache, tutor.Id, cancellationToken);
 
         var latestApplication = await _context.TutorApplications
             .AsNoTracking()

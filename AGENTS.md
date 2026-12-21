@@ -11,8 +11,8 @@ TutorHub is a tutoring marketplace with prepaid enrollment, session-based settle
 ## Financial changes
 
 - Use decimal amounts. Gross released tuition includes platform fees. Separate refunds of excess captures from refunds of tuition.
-- Require transaction locks on production write paths. Preserve lock ordering, recheck state after acquiring locks and persist ledger and outbox records with the business change. Keep test doubles in test projects.
-- A timeout cannot establish payment failure. Preserve ownership, idempotency keys, replay windows and manual recovery. Review [concurrency](docs/adr/0004-postgresql-concurrency.md), [outbox](docs/adr/0005-outbox-pattern.md) and [idempotency](docs/adr/0006-payment-idempotency.md).
+- Require transaction locks on production write paths. Preserve lock ordering, recheck state after acquiring locks and persist ledger entries and in-app notifications with the business change. Await email and SignalR delivery after commit. Keep test doubles in test projects.
+- A timeout cannot establish payment failure. Preserve ownership, idempotency keys, replay windows and manual recovery. Review [concurrency](docs/adr/0004-postgresql-concurrency.md), [notifications](docs/adr/0008-direct-notifications.md) and [idempotency](docs/adr/0006-payment-idempotency.md).
 - Preserve applied migrations and custom SQL. Never use production credentials, real payments or live email for tests. Do not commit local configuration, credentials or personal data.
 
 ## Verification

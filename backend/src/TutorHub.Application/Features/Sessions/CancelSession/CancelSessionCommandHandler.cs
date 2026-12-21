@@ -1,13 +1,11 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Concurrency;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Events;
-using TutorHub.Application.Common.Exceptions;
+using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Features.Bookings.DTOs;
+using TutorHub.Application.Features.Notifications;
+using TutorHub.Application.Features.Reminders;
 using TutorHub.Application.Features.Sessions.Scheduling;
 using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.Wallets.Common;
@@ -18,6 +16,7 @@ namespace TutorHub.Application.Features.Sessions.CancelSession;
 
 public class CancelSessionCommandHandler : IRequestHandler<CancelSessionCommand, SessionDto>
 {
+    private readonly NotificationService _notifications;
     private readonly ITransactionLock _transactionLock;
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
@@ -27,6 +26,7 @@ public class CancelSessionCommandHandler : IRequestHandler<CancelSessionCommand,
     private readonly ISessionSchedulePolicy _policy;
 
     public CancelSessionCommandHandler(
+        NotificationService notifications,
         IAppDbContext context,
         IClock clock,
         IAuditLogService auditLogService,
@@ -36,6 +36,7 @@ public class CancelSessionCommandHandler : IRequestHandler<CancelSessionCommand,
         ITransactionLock transactionLock)
     {
         _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
+        _notifications = notifications;
         _context = context;
         _clock = clock;
         _auditLogService = auditLogService;
@@ -113,10 +114,12 @@ public class CancelSessionCommandHandler : IRequestHandler<CancelSessionCommand,
 
         // 4. Re-evaluate contract lifecycle (FR-SESSION-007).
         enrollment.EvaluateCompletion(now);
+        await ReminderSchedulingService.CancelPendingAsync(_context, [session.Id], cancellationToken);
 
         // 5. Financial Escrow Adjustment & Direct Student-Wallet Refund.
         try
         {
+            IReadOnlyList<NotificationMessage> refundMessages = [];
             if (session.SessionPrice > 0)
             {
                 var lockedWallets = await WalletLockHelper.LockByUserIdsAsync(
@@ -174,33 +177,19 @@ public class CancelSessionCommandHandler : IRequestHandler<CancelSessionCommand,
                 refundTx.SettlementRequired = false;
                 _context.Transactions.Add(refundTx);
 
-                _context.AddOutboxMessage(new RefundCreatedEvent(
+                refundMessages = await _notifications.CreateAsync(new RefundCompletedNotice(
                     enrollment.Id,
                     enrollment.StudentProfile.UserId,
                     new MoneyDto(session.SessionPrice),
-                    refundTx.Id,
-                    Guid.NewGuid(),
-                    1,
-                    now));
-
-                _context.AddOutboxMessage(new RefundCompletedEvent(
-                    enrollment.Id,
-                    enrollment.StudentProfile.UserId,
-                    new MoneyDto(session.SessionPrice),
-                    refundTx.Id,
-                    Guid.NewGuid(),
-                    1,
-                    now));
+                    refundTx.Id) { OccurredAt = now }, cancellationToken);
             }
 
-            _context.AddOutboxMessage(new SessionCancelledEvent(
+            var messages = await _notifications.CreateAsync(new SessionCancelledNotice(
                 session.Id,
                 enrollment.Id,
                 enrollment.StudentProfile.UserId,
                 enrollment.TutorProfile.UserId,
-                trimmedReason));
-
-            await _context.CancelPendingOutboxMessagesAsync(session.Id, BusinessEventTypes.SessionReminderDue, cancellationToken);
+                trimmedReason), cancellationToken);
 
             await _auditLogService.LogAsync(
                 action: "SESSION_CANCELLED",
@@ -213,6 +202,7 @@ public class CancelSessionCommandHandler : IRequestHandler<CancelSessionCommand,
 
             await _context.SaveChangesAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
+            await _notifications.SendAsync([.. refundMessages, .. messages], cancellationToken);
         }
         catch
         {

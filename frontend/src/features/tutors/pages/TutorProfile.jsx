@@ -246,6 +246,15 @@ export default function TutorProfile() {
               onBook={handleBooking}
             />
             <ReviewsSection tutor={tutor} reviews={reviews} onModerated={() => setReloadToken(value => value + 1)} />
+            {tutor.experiences?.length > 0 && <section className="mt-8 space-y-4">
+              <h2 className="text-xl font-bold">Kinh nghiệm làm việc</h2>
+              <p className="text-sm text-fg-secondary">Thông tin do gia sư tự khai.</p>
+              {tutor.experiences.map(job => <article key={job.id} className="space-y-1 break-words rounded-xl border border-border bg-surface p-4">
+                <h3 className="font-semibold">{job.position} · {job.organization}</h3>
+                <p className="text-sm text-fg-muted">{job.startDate} – {job.endDate || 'Hiện tại'}</p>
+                {job.description && <p className="whitespace-pre-line text-sm">{job.description}</p>}
+              </article>)}
+            </section>}
             <CertificatesSection tutor={tutor} id={SECTION_IDS.certificates} />
             <ProfileScheduleExplainer tutorId={tutor.id} />
             <ProfileFAQSection tutor={tutor} id={SECTION_IDS.faq} />

@@ -10,7 +10,6 @@
 import api from '../../../shared/api/api';
 import { createAuthenticatedHubConnection } from '../../../shared/api/signalrConnection.js';
 import { useAuthStore } from '@/features/auth/store/authStore';
-import { notifyWorkspaceActivityChanged } from '@/shared/utils/workspaceActivity';
 
 /**
  * Tạo kết nối SignalR realtime tới /hubs/notifications.
@@ -93,7 +92,6 @@ export const notificationService = {
    */
   async markAsRead(id) {
     const res = await api.patch(`/notifications/${id}/read`);
-    notifyWorkspaceActivityChanged();
     return res?.success ?? true;
   },
 
@@ -102,7 +100,6 @@ export const notificationService = {
    */
   async markAllAsRead() {
     const res = await api.patch('/notifications/read-all');
-    notifyWorkspaceActivityChanged();
     return Number(res?.markedCount) || 0;
   },
 };

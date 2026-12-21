@@ -1,17 +1,5 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Common.Exceptions;
-using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.Reviews.DTOs;
 
 namespace TutorHub.Application.Features.Reviews.ReplyReview;
@@ -20,16 +8,13 @@ public class ReplyReviewCommandHandler : IRequestHandler<ReplyReviewCommand, Rev
 {
     private readonly IAppDbContext _context;
     private readonly ICurrentUserService _currentUserService;
-    private readonly IServiceDetailCacheService _serviceCache;
 
     public ReplyReviewCommandHandler(
         IAppDbContext context,
-        ICurrentUserService currentUserService,
-        IServiceDetailCacheService? serviceCache = null)
+        ICurrentUserService currentUserService)
     {
         _context = context;
         _currentUserService = currentUserService;
-        _serviceCache = serviceCache ?? NoOpServiceDetailCacheService.Instance;
     }
 
     public async Task<ReviewDto> Handle(ReplyReviewCommand request, CancellationToken cancellationToken)
@@ -68,7 +53,6 @@ public class ReplyReviewCommandHandler : IRequestHandler<ReplyReviewCommand, Rev
         {
             throw new ConflictException("Cannot reply to a review that has been removed.");
         }
-        await _serviceCache.InvalidateServiceDetailAsync(review.Enrollment.ServiceId, cancellationToken);
 
         var studentUser = review.Enrollment.StudentProfile.User;
         // centralized mapping.

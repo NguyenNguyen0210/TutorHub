@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Abstractions.Persistence;
 
 namespace TutorHub.Application.Features.Reviews.Common;
 

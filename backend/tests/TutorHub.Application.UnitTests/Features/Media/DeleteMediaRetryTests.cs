@@ -4,7 +4,6 @@ using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Abstractions.Storage;
 using TutorHub.Application.Features.Media.DeleteMedia;
 using TutorHub.Application.Features.Media.GetMediaUrl;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Infrastructure.Persistence;

@@ -1,5 +1,4 @@
 using MediatR;
-using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Transactions.DTOs;
 
 namespace TutorHub.Application.Features.Transactions.GetAdminTransactions;

@@ -2,9 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { notificationDestination } from '../src/shared/utils/workspaceActivity.js';
 
-// Mỗi deep link dưới đây là một giá trị NotificationRouteRegistry (backend) có thể phát ra.
-// Test này giữ cho registry và router không lệch nhau.
-test('registry deep links resolve to real routes for the matching role', () => {
+// Keep previously stored links usable as well as the current notification URLs.
+test('legacy deep links resolve to real routes for the matching role', () => {
   const id = '11111111-1111-1111-1111-111111111111';
 
   assert.equal(notificationDestination(`/enrollments/${id}`, 'Tutor'), `/tutor/enrollments/${id}`);

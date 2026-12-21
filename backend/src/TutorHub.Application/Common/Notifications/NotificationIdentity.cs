@@ -1,15 +1,15 @@
-using TutorHub.Application.Common.Events;
 using TutorHub.Domain.Entities;
 
 namespace TutorHub.Application.Common.Notifications;
 
 public static class NotificationIdentity
 {
-    public static string ForEvent(IBusinessEvent businessEvent) => businessEvent switch
+    public static string ForEvent(Notice notice) => notice switch
     {
-        GracePeriodStartedEvent e => $"session:{e.SessionId}:grace:{e.GracePeriodEndsAt.Ticks}",
-        GracePeriodClosingSoonEvent e => $"session:{e.SessionId}:grace:{e.GracePeriodEndsAt.Ticks}",
-        _ => $"event:{businessEvent.EventId}"
+        SessionReminderDueNotice e => $"session:{e.SessionId}:start:{e.StartAt.Ticks}",
+        GracePeriodStartedNotice e => $"session:{e.SessionId}:grace:{e.GracePeriodEndsAt.Ticks}",
+        GracePeriodClosingSoonNotice e => $"session:{e.SessionId}:grace:{e.GracePeriodEndsAt.Ticks}",
+        _ => $"event:{notice.EventId}"
     };
 
     // Older workers could emit separate event IDs for the same grace reminder.

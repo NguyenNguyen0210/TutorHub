@@ -1,16 +1,8 @@
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Abstractions.Auditing;
 using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
 using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
 using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Common.Search;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
@@ -35,6 +27,9 @@ public class AppDbContext : DbContext, IAppDbContext
     public DbSet<User> Users => Set<User>();
     public DbSet<StudentProfile> StudentProfiles => Set<StudentProfile>();
     public DbSet<TutorProfile> TutorProfiles => Set<TutorProfile>();
+    public DbSet<TutorEducation> TutorEducations => Set<TutorEducation>();
+    public DbSet<TutorCertification> TutorCertifications => Set<TutorCertification>();
+    public DbSet<TutorExperience> TutorExperiences => Set<TutorExperience>();
     public DbSet<TutorApplication> TutorApplications => Set<TutorApplication>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<Subject> Subjects => Set<Subject>();
@@ -43,6 +38,7 @@ public class AppDbContext : DbContext, IAppDbContext
     public DbSet<Booking> Bookings => Set<Booking>();
     public DbSet<Enrollment> Enrollments => Set<Enrollment>();
     public DbSet<Session> Sessions => Set<Session>();
+    public DbSet<Reminder> Reminders => Set<Reminder>();
     public DbSet<Transaction> Transactions => Set<Transaction>();
     public DbSet<Wallet> Wallets => Set<Wallet>();
     public DbSet<Withdrawal> Withdrawals => Set<Withdrawal>();
@@ -57,9 +53,7 @@ public class AppDbContext : DbContext, IAppDbContext
     public DbSet<Conversation> Conversations => Set<Conversation>();
     public DbSet<ConversationAttachment> ConversationAttachments => Set<ConversationAttachment>();
     public DbSet<Message> Messages => Set<Message>();
-    public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
     public DbSet<Notification> Notifications => Set<Notification>();
-    public DbSet<EmailDelivery> EmailDeliveries => Set<EmailDelivery>();
     public DbSet<Dispute> Disputes => Set<Dispute>();
     public DbSet<DisputeEvidence> DisputeEvidences => Set<DisputeEvidence>();
     public DbSet<DisputeResponse> DisputeResponses => Set<DisputeResponse>();

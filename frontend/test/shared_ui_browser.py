@@ -51,6 +51,89 @@ class SharedUI(unittest.TestCase):
         self.page.set_default_timeout(3000)
         self.press = self.page.keyboard.press
 
+    def test_marketplace_search(self):
+        from urllib.parse import parse_qs, urlsplit
+        requests = []
+
+        def respond(route):
+            url = urlsplit(route.request.url)
+            resource = url.path.split('/')[-1]
+            data = []
+            if resource == 'subjects':
+                data = [dict(id=str(i), name='Toán ' + str(i)) for i in range(8)]
+            elif resource in ('tutors', 'services'):
+                params = parse_qs(url.query)
+                requests.append((resource, params.get('search', [''])[0], params['pageNumber'][0]))
+                item = dict(id='1', title='Toán lớp 12', fullName='Nguyễn Toàn', subjects=['Toán'])
+                data = dict(items=[item], totalCount=60, pageNumber=int(params['pageNumber'][0]), pageSize=12)
+            route.fulfill(json={'success': True, 'data': data})
+
+        self.page.route('**/api/v1/**', respond)
+        for resource, width in [('tutors', 1280), ('services', 390)]:
+            requests.clear()
+            self.page.set_viewport_size(dict(width=width, height=800))
+            self.page.evaluate("hash => location.hash = hash", '/' + resource + '?page=3&q=abc')
+            field = self.page.get_by_role('combobox').first
+            expect(field).to_have_value('abc')
+            expect(self.page.locator('[data-discovery-loading="false"]')).to_be_visible()
+            field.fill('toa')
+            field.fill('toan')
+            options = self.page.locator('[role=listbox] [role=option]')
+            expect(options).to_have_count(6)
+            self.press('Escape')
+            expect(options).to_have_count(0)
+            self.page.wait_for_timeout(500)
+            self.assertEqual(requests, [(resource, 'abc', '3'), (resource, 'toan', '1')])
+            self.assertNotIn('page=', self.page.url)
+            expect(self.page.locator('mark').first).to_be_visible()
+            self.press('ArrowDown')
+            self.press('ArrowUp')
+            self.press('Enter')
+            expect(field).to_have_value('Toán 5')
+            field.fill('toa')
+            options.first.click()
+            expect(field).to_have_value('Toán 0')
+            field.fill('toan')
+            self.page.locator('h1').first.click()
+            expect(options).to_have_count(0)
+
+    def test_resume_work_and_admin_review(self):
+        jobs, decisions = [], []
+
+        def respond(route):
+            path = route.request.url.split('/api/v1/')[-1]
+            if path == 'tutors/me/resume':
+                data = dict(experiences=jobs, qualifications=[])
+            elif path == 'tutors/me/experiences':
+                jobs.append(dict(id='job', **route.request.post_data_json))
+                data = 'job'
+            elif path == 'admin/tutor-qualifications':
+                data = [] if decisions else [dict(id='cert', kind='certifications', title='IELTS',
+                    tutorName='Minh', institution='Issuer', submittedAt='2026-01-01', score='8.5')]
+            elif path == 'admin/tutor-qualifications/certifications/cert/review':
+                decisions.append(route.request.post_data_json)
+                data = 'cert'
+            else:
+                return route.abort()
+            route.fulfill(json={'success': True, 'data': data})
+
+        self.page.route('**/api/v1/**', respond)
+        self.page.evaluate("location.hash = '/resume'")
+        self.button('Kinh nghiệm').click()
+        self.button('+ Thêm kinh nghiệm').click()
+        self.page.locator('[name=organization]').fill('FTU')
+        self.page.locator('[name=position]').fill('Lecturer')
+        self.page.locator('[name=startDate]').fill('2021-08-01')
+        self.button('Lưu kinh nghiệm').click()
+        expect(self.page.get_by_text('Lecturer', exact=True)).to_be_visible()
+        self.assertIsNone(jobs[0]['endDate'])
+        self.page.evaluate("location.hash = '/qualifications'")
+        self.page.locator('summary').click()
+        self.button('Duyệt').click()
+        self.page.get_by_role('dialog').get_by_role('button', name='Duyệt', exact=True).click()
+        expect(self.page.get_by_text('Chưa có yêu cầu mới.')).to_be_visible()
+        self.assertTrue(decisions[0]['approve'])
+
     def button(self, name):
         return self.page.get_by_role('button', name=name, exact=True)
 
@@ -64,6 +147,75 @@ class SharedUI(unittest.TestCase):
                     'gross': 500000, 'studentRefund': 200000, 'tutorNet': 270000,
                     'platformFee': 30000, 'feeRate': 0.1, 'canResolve': True}})
         route.abort()
+
+    def test_direct_notification_link_only_updates_count_after_a_successful_read(self):
+        item = dict(id='notice', title='Private update', message='Details', isRead=False)
+        attempts = []
+
+        def respond(route):
+            path = route.request.url.split('/api/v1/')[-1]
+            if path == 'notifications/notice':
+                data = item
+            elif path == 'notifications/unread-count':
+                data = {'unreadCount': 0 if item['isRead'] else 1}
+            elif path == 'conversations/unread-count':
+                data = {'unreadCount': 0}
+            elif path == 'notifications/notice/read' and route.request.method == 'PATCH':
+                attempts.append(path)
+                item['isRead'] = len(attempts) == 2
+                data = {'success': item['isRead']}
+            else:
+                return route.abort()
+            route.fulfill(json={'success': True, 'data': data})
+
+        self.page.route('**/api/v1/**', respond)
+        self.page.evaluate("location.hash = '/app/notifications/notice'")
+        badge = self.page.get_by_label('Unread notifications')
+        expect(self.button('Thử lại')).to_be_visible()
+        expect(badge).to_have_text('1')
+        self.button('Thử lại').click()
+        expect(self.page.get_by_role('heading', name='Private update')).to_be_visible()
+        expect(badge).to_have_text('0')
+        self.assertEqual(len(attempts), 2)
+
+    def test_notifications_share_the_badge_count_without_refreshing_chat(self):
+        items = [dict(id=key, title=key, message='Reminder', isRead=False,
+                      createdAt='2026-01-01T00:00:00Z') for key in ['First', 'Second']]
+        requests = []
+
+        def respond(route):
+            path = route.request.url.split('/api/v1/')[-1].split('?')[0]
+            requests.append(path)
+            if path == 'notifications':
+                data = {'items': items, 'hasMore': False}
+            elif path == 'notifications/unread-count':
+                data = {'unreadCount': sum(not item['isRead'] for item in items)}
+            elif path == 'conversations/unread-count':
+                data = {'unreadCount': 4}
+            elif path == 'notifications/First/read' and route.request.method == 'PATCH':
+                items[0]['isRead'] = True
+                data = {'success': True}
+            elif path == 'notifications/read-all' and route.request.method == 'PATCH':
+                items[1]['isRead'] = True
+                data = {'markedCount': 1}
+            else:
+                return route.abort()
+            route.fulfill(json={'success': True, 'data': data})
+
+        self.page.route('**/api/v1/**', respond)
+        self.page.evaluate("location.hash = '/app/notifications'")
+        badge = self.page.get_by_label('Unread notifications')
+        expect(badge).to_have_text('2')
+        expect(self.button('Đọc tất cả')).to_be_enabled()
+        self.assertEqual(requests.count('notifications/unread-count'), 1)
+        self.button('Đánh dấu đã đọc: First').click()
+        expect(badge).to_have_text('1')
+        self.button('Đọc tất cả').click()
+        expect(badge).to_have_text('0')
+        expect(self.button('Đọc tất cả')).to_be_disabled()
+        self.assertEqual(requests.count('conversations/unread-count'), 1)
+        self.assertEqual(requests.count('notifications/First/read'), 1)
+        self.assertEqual(requests.count('notifications/read-all'), 1)
 
     def test_dispute_preview_requires_new_verification_after_reverting_edits(self):
         decision = self.page.get_by_role('combobox', name='Phương án xử lý')

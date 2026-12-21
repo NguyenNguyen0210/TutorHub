@@ -15,6 +15,8 @@ docker compose -f docker-compose.prod.yml --env-file .env.production up -d --bui
 
 This starts the API, PostgreSQL, and Redis; host the frontend separately. From `frontend`, set the production `VITE_*` endpoints and run `npm ci` followed by `npm run build`. Publish `dist/` to a static host with an SPA fallback to `index.html`, and route HTTPS traffic to the API through your reverse proxy.
 
+Run one API replica. SignalR delivers chat and notifications only to clients connected to that process. Before scaling out, configure cross-instance delivery and test clients on separate replicas.
+
 The API exposes host port `8080` by default; set `API_PORT` to change it. PostgreSQL and Redis stay on the internal container network.
 
 [Production Compose](../../docker-compose.prod.yml) and the [production environment template](../../.env.production.example) provide the deployment configuration starting point.

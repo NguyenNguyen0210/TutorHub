@@ -1,19 +1,9 @@
 using FluentAssertions;
 using Moq;
 using TutorHub.Application.Common.Exceptions;
-using TutorHub.Application.Abstractions.Auditing;
 using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
 using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.Conversations.SendMessage;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using Xunit;
 
@@ -45,7 +35,7 @@ public class SendMessageCommandHandlerTests
         };
 
         var messagesList = new List<Message>();
-        var outboxList = new List<OutboxMessage>();
+        var notificationsList = new List<Notification>();
 
         _currentUserServiceMock.Setup(c => c.IsAuthenticated).Returns(true);
         _currentUserServiceMock.Setup(c => c.UserId).Returns(studentUser.Id);
@@ -53,7 +43,7 @@ public class SendMessageCommandHandlerTests
         _dbContextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { studentUser, tutorUser }).Object);
         _dbContextMock.Setup(c => c.Conversations).Returns(MockDbSetHelper.CreateMockDbSet(new List<Conversation> { conversation }).Object);
         _dbContextMock.Setup(c => c.Messages).Returns(MockDbSetHelper.CreateMockDbSet(messagesList).Object);
-        _dbContextMock.Setup(c => c.OutboxMessages).Returns(MockDbSetHelper.CreateMockDbSet(outboxList).Object);
+        _dbContextMock.Setup(c => c.Notifications).Returns(MockDbSetHelper.CreateMockDbSet(notificationsList).Object);
 
         var handler = new SendMessageCommandHandler(_dbContextMock.Object, StubClock.Instance, _currentUserServiceMock.Object, NoOpTransactionLock.Instance);
 

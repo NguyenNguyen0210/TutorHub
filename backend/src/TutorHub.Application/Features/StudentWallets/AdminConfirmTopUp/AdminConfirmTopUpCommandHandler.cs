@@ -1,12 +1,9 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Concurrency;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Events;
-using TutorHub.Application.Common.Exceptions;
+using TutorHub.Application.Common.Notifications;
+using TutorHub.Application.Features.Notifications;
 using TutorHub.Application.Features.StudentWallets.DTOs;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
@@ -15,6 +12,7 @@ namespace TutorHub.Application.Features.StudentWallets.AdminConfirmTopUp;
 
 public class AdminConfirmTopUpCommandHandler : IRequestHandler<AdminConfirmTopUpCommand, TopUpRequestDto>
 {
+    private readonly NotificationService _notifications;
     private readonly IAppDbContext _context;
     private readonly ICurrentUserService _currentUserService;
     private readonly IClock _clock;
@@ -22,12 +20,14 @@ public class AdminConfirmTopUpCommandHandler : IRequestHandler<AdminConfirmTopUp
     private readonly ITransactionLock _transactionLock;
 
     public AdminConfirmTopUpCommandHandler(
+        NotificationService notifications,
         IAppDbContext context,
         ICurrentUserService currentUserService,
         IClock clock,
         IAuditLogService auditLogService,
         ITransactionLock transactionLock)
     {
+        _notifications = notifications;
         _context = context;
         _currentUserService = currentUserService;
         _clock = clock;
@@ -114,18 +114,16 @@ public class AdminConfirmTopUpCommandHandler : IRequestHandler<AdminConfirmTopUp
                 newValues: new { Status = topUp.Status.ToString(), AvailableBalance = wallet.AvailableBalance, topUp.Amount, topUp.TransferReference, AdminNote = trimmedNote },
                 cancellationToken: cancellationToken);
 
-            _context.AddOutboxMessage(new StudentTopUpConfirmedEvent(
+            var messages = await _notifications.CreateAsync(new StudentTopUpConfirmedNotice(
                 topUp.Id,
                 topUp.Wallet.StudentProfileId ?? Guid.Empty,
                 topUp.Wallet.UserId != Guid.Empty ? topUp.Wallet.UserId : (topUp.Wallet.StudentProfile?.UserId ?? Guid.Empty),
                 new MoneyDto(topUp.Amount, "VND"),
-                adminId,
-                Guid.NewGuid(),
-                1,
-                now));
+                adminId) { OccurredAt = now }, cancellationToken);
 
             await _context.SaveChangesAsync(cancellationToken);
             if (tx is not null) await tx.CommitAsync(cancellationToken);
+            await _notifications.SendAsync(messages, cancellationToken);
 
             return MapToDto(topUp);
         }

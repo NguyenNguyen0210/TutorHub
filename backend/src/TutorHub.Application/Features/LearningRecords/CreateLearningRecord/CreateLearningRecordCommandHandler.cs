@@ -1,9 +1,5 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.LearningRecords.DTOs;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;

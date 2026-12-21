@@ -2,18 +2,8 @@ using FluentAssertions;
 using Moq;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
 using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.Reports.ResolveReport;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using Xunit;
@@ -32,7 +22,7 @@ public class ResolveReportCommandHandlerTests
     private readonly List<Review> _reviews = new();
     private readonly List<RefreshToken> _refreshTokens = new();
     private readonly List<TutorProfile> _tutorProfiles = new();
-    private readonly List<OutboxMessage> _outboxMessages = new();
+    private readonly List<Notification> _notifications = new();
     private readonly List<Service> _services = new();
 
     public ResolveReportCommandHandlerTests()
@@ -42,10 +32,10 @@ public class ResolveReportCommandHandlerTests
         _contextMock.Setup(c => c.Reviews).Returns(MockDbSetHelper.CreateMockDbSet(_reviews).Object);
         _contextMock.Setup(c => c.RefreshTokens).Returns(MockDbSetHelper.CreateMockDbSet(_refreshTokens).Object);
         _contextMock.Setup(c => c.TutorProfiles).Returns(MockDbSetHelper.CreateMockDbSet(_tutorProfiles).Object);
-        _contextMock.Setup(c => c.OutboxMessages).Returns(MockDbSetHelper.CreateMockDbSet(_outboxMessages).Object);
+        _contextMock.Setup(c => c.Notifications).Returns(MockDbSetHelper.CreateMockDbSet(_notifications).Object);
         _contextMock.Setup(c => c.Services).Returns(MockDbSetHelper.CreateMockDbSet(_services).Object);
 
-        _handler = new ResolveReportCommandHandler(_contextMock.Object, StubClock.Instance, _auditLogServiceMock.Object, _currentUser, NoOpTransactionLock.Instance);
+        _handler = new ResolveReportCommandHandler(new RecordingEmailSender().CreateService(_contextMock.Object), _contextMock.Object, StubClock.Instance, _auditLogServiceMock.Object, _currentUser, NoOpTransactionLock.Instance);
     }
 
     [Fact]
@@ -297,7 +287,7 @@ public class ResolveReportCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_WhenWarningIssued_ShouldEnqueueReportResolvedOutboxEvent()
+    public async Task Handle_WhenWarningIssued_ShouldNotifyReporter()
     {
         var admin = new User { Id = Guid.NewGuid(), FullName = "Admin", Role = UserRole.Admin };
         var reportedUser = new User { Id = Guid.NewGuid(), FullName = "Student User", Status = AccountStatus.Active };
@@ -315,7 +305,7 @@ public class ResolveReportCommandHandlerTests
             Description = "Late arrival"
         };
         _reports.Add(report);
-
+        _users.Add(new User { Id = report.ReporterUserId, Status = AccountStatus.Active });
         _currentUser.Set(admin.Id, UserRole.Admin);
         var command = new ResolveReportCommand(report.Id, ReportDecision.WarningIssued, "Official warning for tardiness");
 
@@ -324,10 +314,10 @@ public class ResolveReportCommandHandlerTests
         result.Status.Should().Be(ReportStatus.Resolved);
         result.AdminDecision.Should().Be(ReportDecision.WarningIssued);
 
-        _outboxMessages.Should().ContainSingle(m => m.EventType == TutorHub.Application.Common.Events.BusinessEventTypes.ReportResolved);
-        var outboxMessage = _outboxMessages.Single(m => m.EventType == TutorHub.Application.Common.Events.BusinessEventTypes.ReportResolved);
-        outboxMessage.Payload.Should().Contain("WarningIssued");
-        outboxMessage.Payload.Should().Contain("Official warning for tardiness");
+        _notifications.Should().HaveCount(2);
+        _notifications.Should().OnlyContain(m => m.Type == "ReportResolved");
+        _notifications.Should().ContainSingle(m => m.UserId == report.ReporterUserId);
+        _notifications.Single(m => m.UserId == reportedUser.Id).Message.Should().Contain("Official warning for tardiness");
     }
 
     [Fact]

@@ -5312,6 +5312,102 @@
         }
       }
     },
+    "/api/v1/admin/tutor-qualifications": {
+      "get": {
+        "tags": [
+          "AdminQualifications"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Collections.Generic.List`1[TutorHub.Application.Features.Tutors.Resume.QualificationDto]]"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Collections.Generic.List`1[TutorHub.Application.Features.Tutors.Resume.QualificationDto]]"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Collections.Generic.List`1[TutorHub.Application.Features.Tutors.Resume.QualificationDto]]"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/tutor-qualifications/{kind}/{id}/review": {
+      "post": {
+        "tags": [
+          "AdminQualifications"
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.ReviewInput"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.ReviewInput"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.ReviewInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Guid]"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Guid]"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Guid]"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/services": {
       "get": {
         "tags": [
@@ -13844,6 +13940,324 @@
         }
       }
     },
+    "/api/v1/tutors/me/resume": {
+      "get": {
+        "tags": [
+          "TutorResume"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.Tutors.Resume.ResumeDto]"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.Tutors.Resume.ResumeDto]"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.Tutors.Resume.ResumeDto]"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tutors/me/educations": {
+      "post": {
+        "tags": [
+          "TutorResume"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.EducationInput"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.EducationInput"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.EducationInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Guid]"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Guid]"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Guid]"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tutors/me/certifications": {
+      "post": {
+        "tags": [
+          "TutorResume"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.CertificationInput"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.CertificationInput"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.CertificationInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Guid]"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Guid]"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Guid]"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tutors/me/qualifications/{kind}/{id}": {
+      "delete": {
+        "tags": [
+          "TutorResume"
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Guid]"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Guid]"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Guid]"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tutors/me/experiences": {
+      "post": {
+        "tags": [
+          "TutorResume"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.ExperienceInput"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.ExperienceInput"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.ExperienceInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Guid]"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Guid]"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Guid]"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tutors/me/experiences/{id}": {
+      "put": {
+        "tags": [
+          "TutorResume"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.ExperienceInput"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.ExperienceInput"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.ExperienceInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Guid]"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Guid]"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Guid]"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "TutorResume"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Guid]"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Guid]"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Guid]"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tutors": {
       "get": {
         "tags": [
@@ -17444,6 +17858,81 @@
         },
         "additionalProperties": false
       },
+      "TutorHub.Application.Common.Models.ApiResponse`1[System.Collections.Generic.List`1[TutorHub.Application.Features.Tutors.Resume.QualificationDto]]": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "nullable": true
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.QualificationDto"
+            },
+            "nullable": true
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "traceId": {
+            "type": "string",
+            "nullable": true
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Application.Common.Models.ApiResponse`1[System.Guid]": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "nullable": true
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          },
+          "data": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "traceId": {
+            "type": "string",
+            "nullable": true
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
       "TutorHub.Application.Common.Models.ApiResponse`1[System.Int32]": {
         "type": "object",
         "properties": {
@@ -19912,6 +20401,41 @@
           },
           "data": {
             "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.DTOs.TutorProfileDto"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "traceId": {
+            "type": "string",
+            "nullable": true
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.Tutors.Resume.ResumeDto]": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "nullable": true
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.ResumeDto"
           },
           "errors": {
             "type": "array",
@@ -25659,6 +26183,34 @@
             "type": "string",
             "format": "date-time",
             "nullable": true
+          },
+          "studyStatus": {
+            "type": "string",
+            "nullable": true
+          },
+          "startYear": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "endYear": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "score": {
+            "type": "string",
+            "nullable": true
+          },
+          "issuedAt": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
           }
         },
         "additionalProperties": false
@@ -25796,6 +26348,13 @@
             "items": {
               "type": "integer",
               "format": "int32"
+            },
+            "nullable": true
+          },
+          "experiences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.ExperienceDto"
             },
             "nullable": true
           }
@@ -25947,6 +26506,257 @@
           "experienceYears": {
             "type": "integer",
             "format": "int32",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Application.Features.Tutors.Resume.CertificationInput": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "nullable": true
+          },
+          "institution": {
+            "type": "string",
+            "nullable": true
+          },
+          "issuedAt": {
+            "type": "string",
+            "format": "date"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "evidenceMediaId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "score": {
+            "type": "string",
+            "nullable": true
+          },
+          "replacesId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Application.Features.Tutors.Resume.EducationInput": {
+        "type": "object",
+        "properties": {
+          "institution": {
+            "type": "string",
+            "nullable": true
+          },
+          "degreeLevel": {
+            "type": "string",
+            "nullable": true
+          },
+          "major": {
+            "type": "string",
+            "nullable": true
+          },
+          "studyStatus": {
+            "$ref": "#/components/schemas/TutorHub.Domain.Entities.StudyStatus"
+          },
+          "startYear": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "endYear": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "evidenceMediaId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "replacesId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Application.Features.Tutors.Resume.ExperienceDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organization": {
+            "type": "string",
+            "nullable": true
+          },
+          "position": {
+            "type": "string",
+            "nullable": true
+          },
+          "startDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "endDate": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Application.Features.Tutors.Resume.ExperienceInput": {
+        "type": "object",
+        "properties": {
+          "organization": {
+            "type": "string",
+            "nullable": true
+          },
+          "position": {
+            "type": "string",
+            "nullable": true
+          },
+          "startDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "endDate": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Application.Features.Tutors.Resume.QualificationDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "nullable": true
+          },
+          "title": {
+            "type": "string",
+            "nullable": true
+          },
+          "institution": {
+            "type": "string",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "nullable": true
+          },
+          "evidenceMediaId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "rejectionReason": {
+            "type": "string",
+            "nullable": true
+          },
+          "replacesId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "submittedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "tutorName": {
+            "type": "string",
+            "nullable": true
+          },
+          "degreeLevel": {
+            "type": "string",
+            "nullable": true
+          },
+          "major": {
+            "type": "string",
+            "nullable": true
+          },
+          "studyStatus": {
+            "type": "string",
+            "nullable": true
+          },
+          "startYear": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "endYear": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "score": {
+            "type": "string",
+            "nullable": true
+          },
+          "issuedAt": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Application.Features.Tutors.Resume.ResumeDto": {
+        "type": "object",
+        "properties": {
+          "qualifications": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.QualificationDto"
+            },
+            "nullable": true
+          },
+          "experiences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.ExperienceDto"
+            },
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Application.Features.Tutors.Resume.ReviewInput": {
+        "type": "object",
+        "properties": {
+          "approve": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "reason": {
+            "type": "string",
             "nullable": true
           }
         },
@@ -26685,6 +27495,14 @@
           }
         },
         "additionalProperties": false
+      },
+      "TutorHub.Domain.Entities.StudyStatus": {
+        "enum": [
+          "Studying",
+          "Graduated",
+          "Discontinued"
+        ],
+        "type": "string"
       },
       "TutorHub.Domain.Enums.AccountStatus": {
         "enum": [

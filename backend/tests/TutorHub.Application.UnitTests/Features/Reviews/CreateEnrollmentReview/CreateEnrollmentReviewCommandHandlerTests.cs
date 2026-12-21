@@ -1,19 +1,8 @@
 using FluentAssertions;
 using Moq;
 using TutorHub.Application.Common.Exceptions;
-using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
 using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.Reviews.CreateEnrollmentReview;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Domain.UnitTests.Common.Builders;
@@ -37,7 +26,8 @@ public class CreateEnrollmentReviewCommandHandlerTests
         _contextMock.Setup(c => c.Reviews).Returns(MockDbSetHelper.CreateMockDbSet(_reviews).Object);
         _contextMock.Setup(c => c.TutorProfiles).Returns(MockDbSetHelper.CreateMockDbSet(_tutorProfiles).Object);
 
-        _handler = new CreateEnrollmentReviewCommandHandler(_contextMock.Object, StubClock.Instance, _currentUser);
+        _contextMock.Setup(c => c.Notifications).Returns(MockDbSetHelper.CreateMockDbSet(new List<Notification>()).Object);
+        _handler = new CreateEnrollmentReviewCommandHandler(new RecordingEmailSender().CreateService(_contextMock.Object), _contextMock.Object, StubClock.Instance, _currentUser);
     }
 
     [Fact]
@@ -62,6 +52,7 @@ public class CreateEnrollmentReviewCommandHandlerTests
         var studentProfile = new StudentProfile { Id = Guid.NewGuid(), UserId = studentUser.Id, User = studentUser };
 
         var tutorUser = new UserBuilder().WithRole(UserRole.Tutor).Build();
+        _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { tutorUser }).Object);
         var tutorProfile = new TutorProfile { Id = Guid.NewGuid(), UserId = tutorUser.Id, User = tutorUser };
 
         var enrollment = new Enrollment
@@ -95,6 +86,7 @@ public class CreateEnrollmentReviewCommandHandlerTests
         var studentProfile = new StudentProfile { Id = Guid.NewGuid(), UserId = studentUser.Id, User = studentUser };
 
         var tutorUser = new UserBuilder().WithRole(UserRole.Tutor).Build();
+        _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { tutorUser }).Object);
         var tutorProfile = new TutorProfile { Id = Guid.NewGuid(), UserId = tutorUser.Id, User = tutorUser };
 
         var enrollment = new Enrollment
@@ -127,6 +119,7 @@ public class CreateEnrollmentReviewCommandHandlerTests
         var studentProfile = new StudentProfile { Id = Guid.NewGuid(), UserId = studentUser.Id, User = studentUser };
 
         var tutorUser = new UserBuilder().WithRole(UserRole.Tutor).Build();
+        _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { tutorUser }).Object);
         var tutorProfile = new TutorProfile { Id = Guid.NewGuid(), UserId = tutorUser.Id, User = tutorUser };
 
         var enrollment = new Enrollment
@@ -173,6 +166,7 @@ public class CreateEnrollmentReviewCommandHandlerTests
         var studentProfile = new StudentProfile { Id = Guid.NewGuid(), UserId = studentUser.Id, User = studentUser };
 
         var tutorUser = new UserBuilder().WithRole(UserRole.Tutor).Build();
+        _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { tutorUser }).Object);
         var tutorProfile = new TutorProfile { Id = Guid.NewGuid(), UserId = tutorUser.Id, User = tutorUser };
 
         var enrollment = new Enrollment
@@ -211,13 +205,14 @@ public class CreateEnrollmentReviewCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_WhenValidReview_ShouldCreateReviewAndInvalidateCaches()
+    public async Task Handle_WhenValidReview_ShouldCreateReview()
     {
         // Arrange
         var studentUser = new UserBuilder().WithRole(UserRole.Student).WithFullName("Alice Smith").Build();
         var studentProfile = new StudentProfile { Id = Guid.NewGuid(), UserId = studentUser.Id, User = studentUser };
 
         var tutorUser = new UserBuilder().WithRole(UserRole.Tutor).Build();
+        _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { tutorUser }).Object);
         var tutorProfile = new TutorProfile
         {
             Id = Guid.NewGuid(),
@@ -263,14 +258,11 @@ public class CreateEnrollmentReviewCommandHandlerTests
         enrollment.RecordCompletedSession(session.Id);
         _enrollments.Add(enrollment);
 
-        var serviceCacheMock = new Mock<IServiceDetailCacheService>();
-        var tutorCacheMock = new Mock<ITutorProfileCacheService>();
         var handler = new CreateEnrollmentReviewCommandHandler(
+            new RecordingEmailSender().CreateService(_contextMock.Object),
             _contextMock.Object,
             StubClock.Instance,
-            _currentUser,
-            serviceCache: serviceCacheMock.Object,
-            tutorCache: tutorCacheMock.Object);
+            _currentUser);
 
         _currentUser.Set(studentUser.Id, UserRole.Student);
         var command = new CreateEnrollmentReviewCommand(enrollment.Id, 5, "Outstanding teaching!");
@@ -289,8 +281,6 @@ public class CreateEnrollmentReviewCommandHandlerTests
         _reviews.Should().HaveCount(2);
 
         _contextMock.Verify(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
-        serviceCacheMock.Verify(c => c.InvalidateServiceDetailAsync(enrollment.ServiceId, It.IsAny<CancellationToken>()), Times.Once);
-        tutorCacheMock.Verify(c => c.InvalidateTutorProfileAsync(tutorProfile.Id, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -299,6 +289,7 @@ public class CreateEnrollmentReviewCommandHandlerTests
         var studentUser = new UserBuilder().WithRole(UserRole.Student).Build();
         var studentProfile = new StudentProfile { Id = Guid.NewGuid(), UserId = studentUser.Id, User = studentUser };
         var tutorUser = new UserBuilder().WithRole(UserRole.Tutor).Build();
+        _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { tutorUser }).Object);
         var tutorProfile = new TutorProfile { Id = Guid.NewGuid(), UserId = tutorUser.Id, User = tutorUser };
 
         var enrollment = new Enrollment

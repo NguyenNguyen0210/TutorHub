@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore.Storage;
-using TutorHub.Application.Abstractions.Persistence;
 
 namespace TutorHub.Application.Abstractions.Concurrency;
 

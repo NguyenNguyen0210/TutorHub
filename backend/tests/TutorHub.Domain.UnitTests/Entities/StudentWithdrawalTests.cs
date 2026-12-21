@@ -7,7 +7,7 @@ namespace TutorHub.Domain.UnitTests.Entities;
 
 public class StudentWithdrawalTests
 {
-    private static StudentWithdrawal CreatePendingWithdrawal(decimal amount = 100_000m) => new()
+    private static Withdrawal CreatePendingWithdrawal(decimal amount = 100_000m) => new()
     {
         Id = Guid.NewGuid(),
         StudentWalletId = Guid.NewGuid(),

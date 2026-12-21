@@ -1,12 +1,9 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Events;
-using TutorHub.Application.Common.Exceptions;
+using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Features.Bookings.DTOs;
+using TutorHub.Application.Features.Notifications;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 
@@ -14,17 +11,20 @@ namespace TutorHub.Application.Features.Disputes.AdminProcessRefundCallback;
 
 public class AdminProcessRefundCallbackCommandHandler : IRequestHandler<AdminProcessRefundCallbackCommand, RefundCallbackResultDto>
 {
+    private readonly NotificationService _notifications;
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly IAuditLogService _auditLogService;
     private readonly ICurrentUserService _currentUserService;
 
     public AdminProcessRefundCallbackCommandHandler(
+        NotificationService notifications,
         IAppDbContext context,
         IClock clock,
         IAuditLogService auditLogService,
         ICurrentUserService currentUserService)
     {
+        _notifications = notifications;
         _context = context;
         _clock = clock;
         _auditLogService = auditLogService;
@@ -93,6 +93,7 @@ public class AdminProcessRefundCallbackCommandHandler : IRequestHandler<AdminPro
             // Notifications must target the student's UserId, not the StudentProfile Id.
             var studentUserId = booking?.StudentProfile?.UserId ?? Guid.Empty;
 
+            IReadOnlyList<NotificationMessage> messages;
             if (request.Outcome == TransactionStatus.Succeeded)
             {
                 refundTx.Status = TransactionStatus.Succeeded;
@@ -124,11 +125,11 @@ public class AdminProcessRefundCallbackCommandHandler : IRequestHandler<AdminPro
                     }
                 }
 
-                _context.AddOutboxMessage(new RefundCompletedEvent(
+                messages = await _notifications.CreateAsync(new RefundCompletedNotice(
                     enrollmentId,
                     studentUserId,
                     new MoneyDto(refundTx.Amount),
-                    refundTx.Id) { BookingId = refundTx.BookingId });
+                    refundTx.Id) { BookingId = refundTx.BookingId }, cancellationToken);
             }
             else
             {
@@ -142,12 +143,12 @@ public class AdminProcessRefundCallbackCommandHandler : IRequestHandler<AdminPro
                     dispute.MarkRequiresAdminRefundSettlement(request.FailureReason ?? "External settlement provider failed.", now);
                 }
 
-                _context.AddOutboxMessage(new RefundFailedEvent(
+                messages = await _notifications.CreateAsync(new RefundFailedNotice(
                     enrollmentId,
                     studentUserId,
                     new MoneyDto(refundTx.Amount),
                     refundTx.Id,
-                    request.FailureReason ?? "External refund settlement failed") { BookingId = refundTx.BookingId });
+                    request.FailureReason ?? "External refund settlement failed") { BookingId = refundTx.BookingId }, cancellationToken);
             }
 
             await _auditLogService.LogAsync(
@@ -163,6 +164,7 @@ public class AdminProcessRefundCallbackCommandHandler : IRequestHandler<AdminPro
             // completed on retry; both AppDbContext and PostgreSQL trigger permit only that transition.
             await _context.SaveChangesAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
+            await _notifications.SendAsync(messages, cancellationToken);
 
             return new RefundCallbackResultDto
             {

@@ -1,11 +1,7 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Concurrency;
-using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Conversations.DTOs;
 using TutorHub.Domain.Entities;
 
@@ -18,7 +14,7 @@ public class SendMessageCommandHandler : IRequestHandler<SendMessageCommand, Mes
     private readonly IClock _clock;
     private readonly ICurrentUserService _currentUserService;
     private readonly IChatNotificationService? _chatNotificationService;
-    private readonly INotificationService? _notificationService;
+    private readonly IRealtimeNotifier? _notificationService;
 
     public SendMessageCommandHandler(
         IAppDbContext dbContext,
@@ -26,7 +22,7 @@ public class SendMessageCommandHandler : IRequestHandler<SendMessageCommand, Mes
         ICurrentUserService currentUserService,
         ITransactionLock transactionLock,
         IChatNotificationService? chatNotificationService = null,
-        INotificationService? notificationService = null)
+        IRealtimeNotifier? notificationService = null)
     {
         _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
         _dbContext = dbContext;

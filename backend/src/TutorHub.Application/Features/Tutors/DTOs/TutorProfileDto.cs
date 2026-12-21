@@ -16,5 +16,6 @@ public record TutorProfileDto(
     List<ServiceSummaryDto> Services,
     bool IsVerified = true,
     List<TutorCredentialDto>? Credentials = null,
-    List<int>? RatingDistribution = null
+    List<int>? RatingDistribution = null,
+    List<Resume.ExperienceDto>? Experiences = null
 );

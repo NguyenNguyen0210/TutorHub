@@ -1,12 +1,9 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Concurrency;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Events;
-using TutorHub.Application.Common.Exceptions;
+using TutorHub.Application.Common.Notifications;
+using TutorHub.Application.Features.Notifications;
 using TutorHub.Application.Features.Wallets.DTOs;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
@@ -15,6 +12,7 @@ namespace TutorHub.Application.Features.Wallets.FailWithdrawal;
 
 public class FailWithdrawalCommandHandler : IRequestHandler<FailWithdrawalCommand, WithdrawalDto>
 {
+    private readonly NotificationService _notifications;
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly IAuditLogService _auditLogService;
@@ -22,12 +20,14 @@ public class FailWithdrawalCommandHandler : IRequestHandler<FailWithdrawalComman
     private readonly ITransactionLock _transactionLock;
 
     public FailWithdrawalCommandHandler(
+        NotificationService notifications,
         IAppDbContext context,
         IClock clock,
         IAuditLogService auditLogService,
         ICurrentUserService currentUserService,
         ITransactionLock transactionLock)
     {
+        _notifications = notifications;
         _context = context;
         _clock = clock;
         _auditLogService = auditLogService;
@@ -118,27 +118,25 @@ public class FailWithdrawalCommandHandler : IRequestHandler<FailWithdrawalComman
             var isStudentWallet = wallet.StudentProfileId.HasValue &&
                 (wallet.User?.Role == UserRole.Student || !wallet.TutorProfileId.HasValue);
 
+            IReadOnlyList<NotificationMessage> messages;
             if (isStudentWallet)
             {
-                _context.AddOutboxMessage(new StudentWithdrawalFailedEvent(
+                messages = await _notifications.CreateAsync(new StudentWithdrawalFailedNotice(
                     withdrawal.Id,
                     wallet.StudentProfileId!.Value,
                     ownerUserId,
                     new MoneyDto(withdrawal.Amount, "VND"),
                     withdrawal.FailureReason!,
-                    userId,
-                    Guid.NewGuid(),
-                    1,
-                    now));
+                    userId) { OccurredAt = now }, cancellationToken);
             }
             else
             {
-                _context.AddOutboxMessage(new WithdrawalFailedEvent(
+                messages = await _notifications.CreateAsync(new WithdrawalFailedNotice(
                     withdrawal.Id,
                     wallet.TutorProfileId ?? Guid.Empty,
                     ownerUserId,
                     new MoneyDto(withdrawal.Amount),
-                    withdrawal.FailureReason!));
+                    withdrawal.FailureReason!), cancellationToken);
             }
 
             await _auditLogService.LogAsync(
@@ -152,6 +150,7 @@ public class FailWithdrawalCommandHandler : IRequestHandler<FailWithdrawalComman
 
             await _context.SaveChangesAsync(cancellationToken);
             if (tx is not null) await tx.CommitAsync(cancellationToken);
+            await _notifications.SendAsync(messages, cancellationToken);
 
             return new WithdrawalDto(
                 Id: withdrawal.Id,

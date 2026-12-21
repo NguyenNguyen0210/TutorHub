@@ -3,15 +3,6 @@ using TutorHub.Application.Abstractions.Concurrency;
 ﻿using Microsoft.EntityFrameworkCore;
 using Moq;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
 using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.Disputes.AdminResolveDispute;
 using TutorHub.Domain.Entities;
@@ -62,7 +53,7 @@ public class DisputeCompletionRegressionTests : IntegrationTestBase
         var user = new TestCurrentUserService();
         user.Set(admin.Id, UserRole.Admin);
         var transactionLock = Scope.ServiceProvider.GetRequiredService<ITransactionLock>();
-        var handler = new AdminResolveDisputeCommandHandler(requestContext, new SystemClock(), new Mock<IAuditLogService>().Object, user, new TutorHub.Application.Features.StudentWallets.Services.StudentWalletService(requestContext, transactionLock), transactionLock);
+        var handler = new AdminResolveDisputeCommandHandler(new RecordingEmailSender().CreateService(requestContext), requestContext, new SystemClock(), new Mock<IAuditLogService>().Object, user, new TutorHub.Application.Features.StudentWallets.Services.StudentWalletService(requestContext, transactionLock), transactionLock);
         await handler.Handle(new AdminResolveDisputeCommand(dispute.Id, decision, decision == DisputeResolutionDecision.StudentWinsPartialRefund ? 50_000m : null, "Audit resolution"), CancellationToken.None);
 
         await using var verify = new AppDbContext(options);
@@ -113,6 +104,7 @@ public class DisputeCompletionRegressionTests : IntegrationTestBase
         user.Set(admin.Id, UserRole.Admin);
         var transactionLock = Scope.ServiceProvider.GetRequiredService<ITransactionLock>();
         var handler = new AdminResolveDisputeCommandHandler(
+            new RecordingEmailSender().CreateService(requestContext),
             requestContext,
             new SystemClock(),
             new Mock<IAuditLogService>().Object,

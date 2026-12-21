@@ -22,6 +22,19 @@ namespace TutorHub.Application.Common.Search;
 /// </summary>
 public static class VietnameseSearch
 {
+    public static string BuildContainsPattern(string? value)
+        => "%" + EscapeLikePattern(NormalizeTerm(value)) + "%";
+
+    public static string[] SearchTokens(string? search)
+    {
+        var term = NormalizeTerm(search);
+        var tokens = term.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Distinct().ToArray();
+        if (term.Length > 160 || tokens.Length > 8)
+            throw new Exceptions.BadRequestException("Từ khóa tìm kiếm tối đa 160 ký tự và 8 từ khác nhau.");
+
+        return tokens;
+    }
+
     public static string? UnaccentImmutable(string? value)
     {
         if (value is null)

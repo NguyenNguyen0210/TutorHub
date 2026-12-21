@@ -16,6 +16,7 @@ public abstract class IntegrationTestBase : IClassFixture<IntegrationWebApplicat
     protected readonly IServiceScope Scope;
     protected readonly AppDbContext Db;
     protected readonly ISender Sender;
+    protected RecordingEmailSender Emails => Scope.ServiceProvider.GetRequiredService<RecordingEmailSender>();
 
     protected IntegrationTestBase(IntegrationWebApplicationFactory factory)
     {

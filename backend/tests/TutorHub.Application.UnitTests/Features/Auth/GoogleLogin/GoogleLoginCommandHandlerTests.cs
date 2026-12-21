@@ -6,7 +6,6 @@ using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Auth.GoogleLogin;
 using TutorHub.Application.Options;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Domain.UnitTests.Common.Builders;
@@ -17,6 +16,7 @@ namespace TutorHub.Application.UnitTests.Features.Auth.GoogleLogin;
 
 public class GoogleLoginCommandHandlerTests
 {
+    private readonly RecordingEmailSender _email = new();
     private readonly Mock<IAppDbContext> _contextMock = new();
     private readonly Mock<IPasswordHasher> _passwordHasherMock = new();
     private readonly Mock<IJwtService> _jwtServiceMock = new();
@@ -28,7 +28,6 @@ public class GoogleLoginCommandHandlerTests
     private readonly List<ExternalLoginEntity> _externalLogins = [];
     private readonly List<RefreshTokenEntity> _refreshTokens = [];
     private readonly List<Notification> _notifications = [];
-    private readonly List<EmailDelivery> _emailDeliveries = [];
 
     private readonly GoogleLoginCommandHandler _handler;
 
@@ -40,7 +39,6 @@ public class GoogleLoginCommandHandlerTests
         _contextMock.Setup(c => c.ExternalLogins).Returns(MockDbSetHelper.CreateMockDbSet(_externalLogins).Object);
         _contextMock.Setup(c => c.RefreshTokens).Returns(MockDbSetHelper.CreateMockDbSet(_refreshTokens).Object);
         _contextMock.Setup(c => c.Notifications).Returns(MockDbSetHelper.CreateMockDbSet(_notifications).Object);
-        _contextMock.Setup(c => c.EmailDeliveries).Returns(MockDbSetHelper.CreateMockDbSet(_emailDeliveries).Object);
         _contextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
 
         _passwordHasherMock.Setup(h => h.HashPassword(It.IsAny<string>())).Returns("$2a$12$random-hash");
@@ -48,6 +46,7 @@ public class GoogleLoginCommandHandlerTests
         _jwtServiceMock.Setup(j => j.GenerateRefreshToken()).Returns("raw-refresh");
 
         _handler = new GoogleLoginCommandHandler(
+            _email.CreateService(_contextMock.Object),
             _contextMock.Object,
             StubClock.Instance,
             _passwordHasherMock.Object,
@@ -64,6 +63,8 @@ public class GoogleLoginCommandHandlerTests
             .ReturnsAsync(new GoogleUserIdentity("sub-1", "new@example.com", true, "New Student", "https://pic"));
 
         var result = await _handler.Handle(new GoogleLoginCommand("id-token"), CancellationToken.None);
+        _notifications.Should().ContainSingle(n => n.Type == "Welcome");
+        _email.Sent.Should().ContainSingle(m => m.ToEmail == "new@example.com");
 
         result.AccessToken.Should().Be("jwt-access");
         result.User.Role.Should().Be("Student");
@@ -120,6 +121,8 @@ public class GoogleLoginCommandHandlerTests
             .ReturnsAsync(new GoogleUserIdentity("sub-linked", "changed-email@example.com", true, "Linked User", null));
 
         var result = await _handler.Handle(new GoogleLoginCommand("id-token"), CancellationToken.None);
+        _notifications.Should().BeEmpty();
+        _email.Sent.Should().BeEmpty();
 
         result.User.Id.Should().Be(user.Id);
         user.AccessFailedCount.Should().Be(0);

@@ -1,18 +1,7 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Common.Events;
-using TutorHub.Application.Common.Exceptions;
-using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
+using TutorHub.Application.Common.Notifications;
+using TutorHub.Application.Features.Notifications;
 using TutorHub.Application.Features.Tutors.DTOs;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
@@ -22,12 +11,16 @@ namespace TutorHub.Application.Features.TutorApplications.ResubmitTutorApplicati
 public class ResubmitTutorApplicationCommandHandler
     : IRequestHandler<ResubmitTutorApplicationCommand, TutorApplicationDto>
 {
+    private readonly NotificationService _notifications;
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly ICurrentUserService _currentUserService;
 
-    public ResubmitTutorApplicationCommandHandler(IAppDbContext context, IClock clock, ICurrentUserService currentUserService)
+    public ResubmitTutorApplicationCommandHandler(
+        NotificationService notifications,
+        IAppDbContext context, IClock clock, ICurrentUserService currentUserService)
     {
+        _notifications = notifications;
         _context = context;
         _clock = clock;
         _currentUserService = currentUserService;
@@ -89,11 +82,12 @@ public class ResubmitTutorApplicationCommandHandler
         };
 
         _context.TutorApplications.Add(application);
-        _context.AddOutboxMessage(new TutorApplicationSubmittedEvent(application.Id, application.UserId));
+        var messages = await _notifications.CreateAsync(new TutorApplicationSubmittedNotice(application.Id, application.UserId), cancellationToken);
 
         try
         {
             await _context.SaveChangesAsync(cancellationToken);
+            await _notifications.SendAsync(messages, cancellationToken);
         }
         catch (DbUpdateException ex) when (ex.IsUniqueViolation(DbUpdateExceptionExtensions.TutorApplicationsActivePerUserIndex))
         {

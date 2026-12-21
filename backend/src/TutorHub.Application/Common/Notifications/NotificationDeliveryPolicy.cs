@@ -1,5 +1,3 @@
-using TutorHub.Application.Common.Events;
-
 namespace TutorHub.Application.Common.Notifications;
 
 public static class NotificationDeliveryPolicy
@@ -7,46 +5,45 @@ public static class NotificationDeliveryPolicy
     private static readonly HashSet<string> EmailEnabledTypes = new(StringComparer.OrdinalIgnoreCase)
     {
         // 1. Marketplace & Tutor Applications
-        BusinessEventTypes.TutorApplicationSubmitted,
-        BusinessEventTypes.TutorApplicationApproved,
-        BusinessEventTypes.TutorApplicationRejected,
+        NotificationTypes.TutorApplicationSubmitted,
+        NotificationTypes.TutorApplicationApproved,
+        NotificationTypes.TutorApplicationRejected,
 
         // 2. Enrollment & Payments
-        BusinessEventTypes.PaymentSucceeded,
-        BusinessEventTypes.EnrollmentActivated,
-        BusinessEventTypes.EnrollmentCancelled,
+        NotificationTypes.PaymentSucceeded,
+        NotificationTypes.EnrollmentActivated,
+        NotificationTypes.EnrollmentCancelled,
 
         // 3. Sessions & Grace Period
-        BusinessEventTypes.SessionScheduled,
-        BusinessEventTypes.SessionRescheduled,
-        BusinessEventTypes.SessionCancelled,
-        BusinessEventTypes.GracePeriodStarted,
-        BusinessEventTypes.SessionIssueReported,
-        BusinessEventTypes.SessionCompleted,
-        BusinessEventTypes.SessionReminderDue,
-        BusinessEventTypes.GracePeriodClosingSoon,
+        NotificationTypes.SessionScheduled,
+        NotificationTypes.SessionRescheduled,
+        NotificationTypes.SessionCancelled,
+        NotificationTypes.GracePeriodStarted,
+        NotificationTypes.SessionCompleted,
+        NotificationTypes.SessionReminderDue,
+        NotificationTypes.GracePeriodClosingSoon,
         "SessionReminder",
         "GracePeriodReminder",
 
         // 4. Financial, Payouts & Student Wallet
-        BusinessEventTypes.EarningCreated,
-        BusinessEventTypes.RefundCreated,
-        BusinessEventTypes.RefundCompleted,
-        BusinessEventTypes.RefundFailed,
-        BusinessEventTypes.WithdrawalRequested,
-        BusinessEventTypes.WithdrawalCompleted,
-        BusinessEventTypes.WithdrawalFailed,
-        BusinessEventTypes.StudentTopUpConfirmed,
-        BusinessEventTypes.StudentTopUpRejected,
-        BusinessEventTypes.StudentWithdrawalCompleted,
-        BusinessEventTypes.StudentWithdrawalFailed,
+        NotificationTypes.EarningCreated,
+        NotificationTypes.RefundCreated,
+        NotificationTypes.RefundCompleted,
+        NotificationTypes.RefundFailed,
+        NotificationTypes.WithdrawalRequested,
+        NotificationTypes.WithdrawalCompleted,
+        NotificationTypes.WithdrawalFailed,
+        NotificationTypes.StudentTopUpConfirmed,
+        NotificationTypes.StudentTopUpRejected,
+        NotificationTypes.StudentWithdrawalCompleted,
+        NotificationTypes.StudentWithdrawalFailed,
 
         // 5. Trust, Reviews & Disputes
-        BusinessEventTypes.ReviewCreated,
-        BusinessEventTypes.DisputeCreated,
-        BusinessEventTypes.DisputeResolved,
-        BusinessEventTypes.ReportCreated,
-        BusinessEventTypes.ReportResolved,
+        NotificationTypes.ReviewCreated,
+        NotificationTypes.DisputeCreated,
+        NotificationTypes.DisputeResolved,
+        NotificationTypes.ReportCreated,
+        NotificationTypes.ReportResolved,
 
         // 6. Security, Identity & Authentication
         "AccountVerification",
@@ -55,23 +52,22 @@ public static class NotificationDeliveryPolicy
 
     private static readonly HashSet<string> CriticalTypes = new(StringComparer.OrdinalIgnoreCase)
     {
-        BusinessEventTypes.PaymentSucceeded,
-        BusinessEventTypes.EnrollmentActivated,
-        BusinessEventTypes.EnrollmentCancelled,
-        BusinessEventTypes.SessionCancelled,
-        BusinessEventTypes.SessionIssueReported,
-        BusinessEventTypes.RefundCreated,
-        BusinessEventTypes.RefundCompleted,
-        BusinessEventTypes.RefundFailed,
-        BusinessEventTypes.WithdrawalRequested,
-        BusinessEventTypes.WithdrawalCompleted,
-        BusinessEventTypes.WithdrawalFailed,
-        BusinessEventTypes.StudentTopUpConfirmed,
-        BusinessEventTypes.StudentTopUpRejected,
-        BusinessEventTypes.StudentWithdrawalCompleted,
-        BusinessEventTypes.StudentWithdrawalFailed,
-        BusinessEventTypes.DisputeCreated,
-        BusinessEventTypes.DisputeResolved,
+        NotificationTypes.PaymentSucceeded,
+        NotificationTypes.EnrollmentActivated,
+        NotificationTypes.EnrollmentCancelled,
+        NotificationTypes.SessionCancelled,
+        NotificationTypes.RefundCreated,
+        NotificationTypes.RefundCompleted,
+        NotificationTypes.RefundFailed,
+        NotificationTypes.WithdrawalRequested,
+        NotificationTypes.WithdrawalCompleted,
+        NotificationTypes.WithdrawalFailed,
+        NotificationTypes.StudentTopUpConfirmed,
+        NotificationTypes.StudentTopUpRejected,
+        NotificationTypes.StudentWithdrawalCompleted,
+        NotificationTypes.StudentWithdrawalFailed,
+        NotificationTypes.DisputeCreated,
+        NotificationTypes.DisputeResolved,
         "AccountVerification",
         "PasswordChanged"
     };

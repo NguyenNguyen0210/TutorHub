@@ -1,6 +1,5 @@
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Abstractions.Concurrency;
-using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Domain.Entities;
 
 namespace TutorHub.Application.Features.Wallets.Common;

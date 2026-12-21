@@ -199,6 +199,13 @@ Tutor Profile SHALL support information necessary for Student evaluation, includ
 
 ---
 
+### Professional history after onboarding
+
+- An approved Tutor manages education, certifications and work history independently of the approved application. Updating a qualification does not interrupt services or enrolments.
+- Each new education or certificate submission requires a private document owned by the Tutor. Admin reviews individual entries and gives a reason for rejection. A pending revision leaves the previous approved entry visible. Approval replaces it atomically.
+- The public credential list and qualification filters use approved entries only. Certificates are visible through their expiry date in UTC. Work history is self-reported and published immediately. The self-reported experience-year total remains independent of overlapping jobs.
+- Historical approved applications retain their original documents. Their free-form certificate summary migrates as one entry. The system does not infer graduation dates, individual scores or employment records.
+
 ## FR-TUTOR-005 — View Tutor Profile
 
 **Actor:** Student
@@ -750,7 +757,7 @@ Cancellation SHALL produce appropriate business and financial consequences.
 - Cancelling a `Scheduled` session additionally requires minimum notice (`StartAt >= now + Scheduling:MinimumNoticeHours`, **default 2h**; `Unscheduled` needs no notice).
 - Single-session cancellation unlocks and debits the Tutor's Escrow pending balance (`wallet.DebitPending(session.SessionPrice, now)`).
 - System credits the refund directly into the Student's Wallet `AvailableBalance` (`StudentWalletTransaction` type `RefundCredit`) and records a `TransactionType.StudentRefund` with `SettlementRequired = false` and status `Succeeded` (immediate settlement, no gateway wait).
-- System dispatches `SessionCancelledEvent`, `RefundCreatedEvent`, and `RefundCompletedEvent` to the transactional outbox.
+- Session cancellation notifies both participants. An immediate wallet refund sends one refund completion notice to the student.
 - Cancellation action is recorded into the Central Audit Log (`SESSION_CANCELLED`).
 - Enrollment completion evaluation (`enrollment.EvaluateCompletion()`) is triggered; the Enrollment transitions to `Completed` only when **all** sessions are resolved (`Completed` or `Cancelled`) **and at least one** session was actually `Completed`. An all-cancelled Enrollment stays `Active` and must be terminated through cancellation.
 
@@ -1556,8 +1563,8 @@ System SHALL provide asynchronous email notifications for all applicable busines
   4. *Financial & Escrow:* `EarningCreated`, `RefundCreated`, `RefundCompleted`, `RefundFailed` (alerting student of administrative offline settlement), `WithdrawalRequested`, `WithdrawalCompleted`, `WithdrawalFailed`.
   5. *Trust, Disputes & Reviews:* `ReviewCreated`, `DisputeCreated`, `DisputeResolved`, `ReportCreated`, `ReportResolved`.
   6. *Identity, Authentication & Security:* `AccountVerification` (registration welcome & account verification), `PasswordChanged` (security alert on credential modification).
-- **Direct Dispatch with Background Retry Fallback:** Generating a notification creates an `EmailDelivery` record and dispatches email immediately via `IEmailSender`. Upon success, status transitions immediately to `Sent`.
-- **Background Fallback (`EmailDeliveryJob`):** If immediate dispatch fails, status remains `Pending` and a background hosted service periodically claims batches of pending/expired email deliveries using lease-locking (`LockedUntil`, `LockedBy`), executes delivery through `IEmailSender`, handles exponential backoff retries (up to 5 attempts), and transitions status to `Sent` or `Failed`.
+- Handlers save in-app notifications with the business transaction and await email and realtime delivery after commit.
+- Each channel handles failures independently. Email failure leaves the committed result unchanged. There is no background retry.
 - **Dual Transport Sender:**
   - *Development / Personal-first mode:* Handled by `LogOnlyEmailSender`, logging only the correlation ID and body length without exposing the recipient, subject, OTP or message body.
   - *Production mode:* Handled by `MailKitEmailSender` integrating with MailKit SMTP (Gmail, custom SMTP, etc.).
@@ -1615,11 +1622,7 @@ System SHALL send a Session reminder before the scheduled Session.
 
 ### MVP Rule
 
-Default reminder:
-
-```text
-24 hours before Session
-```
+When a session is scheduled more than 24 hours ahead, both participants receive a reminder 24 hours before it starts. Rescheduling replaces the reminder. Cancellation clears it.
 
 ---
 
@@ -1627,7 +1630,7 @@ Default reminder:
 
 System SHALL notify the Student when a Session enters `AwaitingPayout` and the 12h grace period starts.
 
-The notification SHALL include the grace deadline and a deep link to report an issue. No attendance reminder exists.
+The notification SHALL include the grace deadline and a deep link to report an issue. Students receive a further reminder two hours before expiry if the session remains eligible for payout and has no active dispute.
 
 ---
 
@@ -2364,10 +2367,10 @@ Cần xác định:
 
 ## FR-OPEN-010 — Notification Delivery Rules (Resolved in v1.2)
 
-Resolved and enforced via `NotificationDeliveryPolicy` and `EmailDeliveryJob`:
+`NotificationDeliveryPolicy` and `NotificationService` control delivery.
 - Channel routing: Realtime push (SignalR `/hubs/notifications`) for business events; Chat messages dispatched directly via `/hubs/chat`; Email delivery for core domain events and authentication security operations.
-- Retry behavior: Exponential backoff with up to 5 attempts managed through `EmailDeliveryJob` lease locking (60s).
-- Failure handling: Unsuccessful deliveries after 5 attempts are marked `EmailDeliveryStatus.Failed` for observability.
+- Each send uses a five-second cancellation timeout. The handler attempts each notification email once.
+- Failures are logged by channel and notification ID. The password reset OTP flow retains its separate retries.
 - Critical notifications: Explicit set of 14 event types marked `IsCritical = true` that cannot be suppressed.
 
 ---
@@ -2398,9 +2401,9 @@ PRD yêu cầu Block nhưng chưa định nghĩa:
 ## FR-OPEN-013 — Account Registration & Credential Lifecycle (Resolved in v1.2)
 
 Resolved and implemented in Authentication slice:
-- Authentication: JWT access token (15-min lifetime) + sliding refresh token rotation.
+- Authentication: JWT access token (5-minute default lifetime) + sliding refresh token rotation. Ordinary authenticated reads can continue until token expiry after suspension, a ban or password reset. Sensitive operations must check current account status and role. Revoking refresh tokens prevents renewal.
 - Password policy: Minimum 8 characters, hashed with BCrypt (`workFactor = 11`). Plaintext passwords are never stored or logged.
-- Account verification: Registration dispatches critical in-app notification and queues welcome & verification email (`AccountVerification`).
+- Registration creates a critical in-app welcome notification and sends the welcome email after saving the account.
 - Password change: Verifies current password hash, revokes all unexpired active refresh tokens, updates password hash, creates critical security notification, and dispatches urgent security alert email (`PasswordChanged`).
 
 ---

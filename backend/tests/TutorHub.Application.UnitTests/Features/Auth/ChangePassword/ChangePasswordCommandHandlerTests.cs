@@ -2,20 +2,10 @@ using System.Net;
 using FluentAssertions;
 using Moq;
 using TutorHub.Application.Common.Exceptions;
-using TutorHub.Application.Abstractions.Auditing;
 using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
 using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Common.Security;
 using TutorHub.Application.Features.Auth.ChangePassword;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Domain.UnitTests.Common.Builders;
@@ -25,6 +15,7 @@ namespace TutorHub.Application.UnitTests.Features.Auth.ChangePassword;
 
 public class ChangePasswordCommandHandlerTests
 {
+    private readonly RecordingEmailSender _email = new();
     private readonly Mock<IAppDbContext> _contextMock = new();
     private readonly Mock<IPasswordHasher> _passwordHasherMock = new();
     private readonly StubCurrentUserService _currentUser = new();
@@ -32,7 +23,9 @@ public class ChangePasswordCommandHandlerTests
 
     public ChangePasswordCommandHandlerTests()
     {
+        _contextMock.Setup(c => c.Notifications).Returns(MockDbSetHelper.CreateMockDbSet(new List<Notification>()).Object);
         _handler = new ChangePasswordCommandHandler(
+            _email.CreateService(_contextMock.Object),
             _contextMock.Object,
             StubClock.Instance,
             _passwordHasherMock.Object,
@@ -144,19 +137,17 @@ public class ChangePasswordCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_ShouldCreateSecurityNotificationAndEmailDelivery_WhenPasswordChanged()
+    public async Task Handle_ShouldCreateSecurityNotificationAndSendsEmail_WhenPasswordChanged()
     {
         // Arrange
         var user = new UserBuilder().WithEmail("security@example.com").Build();
         var usersList = new List<User> { user };
         var tokensList = new List<Domain.Entities.RefreshToken>();
         var notificationsList = new List<Notification>();
-        var emailDeliveriesList = new List<EmailDelivery>();
 
         _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(usersList).Object);
         _contextMock.Setup(c => c.RefreshTokens).Returns(MockDbSetHelper.CreateMockDbSet(tokensList).Object);
         _contextMock.Setup(c => c.Notifications).Returns(MockDbSetHelper.CreateMockDbSet(notificationsList).Object);
-        _contextMock.Setup(c => c.EmailDeliveries).Returns(MockDbSetHelper.CreateMockDbSet(emailDeliveriesList).Object);
         _contextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
 
         _passwordHasherMock
@@ -177,10 +168,9 @@ public class ChangePasswordCommandHandlerTests
         // Assert
         result.Should().BeTrue();
         notificationsList.Should().ContainSingle(n => n.Type == "PasswordChanged" && n.UserId == user.Id && n.IsCritical);
-        emailDeliveriesList.Should().ContainSingle(e => e.ToEmail == "security@example.com" && e.UserId == user.Id);
+        _email.Sent.Should().ContainSingle(e => e.ToEmail == "security@example.com");
 
-        var email = emailDeliveriesList.Single();
+        var email = _email.Sent.Single();
         email.Subject.Should().Contain("Mật khẩu của bạn đã được thay đổi");
-        email.Status.Should().Be(EmailDeliveryStatus.Pending);
     }
 }

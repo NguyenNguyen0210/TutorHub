@@ -1,24 +1,14 @@
 using FluentAssertions;
 using MediatR;
 using Moq;
-using TutorHub.Application.Common.Events;
+using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
 using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.Wallets.CompleteWithdrawal;
 using TutorHub.Application.Features.Wallets.FailWithdrawal;
 using TutorHub.Application.Features.Wallets.GetAdminWithdrawalById;
 using TutorHub.Application.Features.Wallets.ProcessWithdrawal;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Domain.UnitTests.Common.Builders;
@@ -110,7 +100,7 @@ public class AdminWithdrawalCommandHandlerTests
         _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { admin }).Object);
 
         _currentUser.Set(admin.Id, UserRole.Admin);
-        var handler = new CompleteWithdrawalCommandHandler(_contextMock.Object, _auditLogServiceMock.Object, _currentUser, StubClock.Instance, NoOpTransactionLock.Instance);
+        var handler = new CompleteWithdrawalCommandHandler(new RecordingEmailSender().CreateService(_contextMock.Object), _contextMock.Object, _auditLogServiceMock.Object, _currentUser, StubClock.Instance, NoOpTransactionLock.Instance);
         var command = new CompleteWithdrawalCommand(withdrawal.Id);
 
         // Act
@@ -131,7 +121,7 @@ public class AdminWithdrawalCommandHandlerTests
         _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { admin }).Object);
 
         _currentUser.Set(admin.Id, UserRole.Admin);
-        var handler = new FailWithdrawalCommandHandler(_contextMock.Object, StubClock.Instance, _auditLogServiceMock.Object, _currentUser, NoOpTransactionLock.Instance);
+        var handler = new FailWithdrawalCommandHandler(new RecordingEmailSender().CreateService(_contextMock.Object), _contextMock.Object, StubClock.Instance, _auditLogServiceMock.Object, _currentUser, NoOpTransactionLock.Instance);
         var command = new FailWithdrawalCommand(withdrawal.Id, "Reason");
 
         // Act

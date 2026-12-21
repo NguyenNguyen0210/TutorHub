@@ -52,6 +52,25 @@ public class ConsoleLoggingTests
         else Assert.Contains("[ERR] [JOB] [AutoPayoutJob]", output);
     }
 
+    [Theory]
+    [InlineData("Text", "SMTP")]
+    [InlineData("Json", "SignalR")]
+    public void DeliveryFailuresKeepIdentifiersAndHidePrivateFields(string format, string channel)
+    {
+        var sink = new CaptureSink();
+        using var logger = new LoggerConfiguration().WriteTo.Sink(sink).CreateLogger();
+        var id = Guid.NewGuid();
+        logger.Warning(new InvalidOperationException("private exception"),
+            "{Channel} failed for notification {NotificationId} ({ErrorType}) {Email} {Otp} {Body}",
+            channel, id, "TimeoutException", "private@example.org", "private-otp", "private body");
+
+        var output = Format(sink.Event!, format);
+        Assert.Contains(channel, output);
+        Assert.Contains(id.ToString(), output);
+        Assert.Contains("TimeoutException", output);
+        Assert.DoesNotContain("private", output);
+    }
+
     [Fact]
     public void StartupValidationShowsKeysOnly()
     {

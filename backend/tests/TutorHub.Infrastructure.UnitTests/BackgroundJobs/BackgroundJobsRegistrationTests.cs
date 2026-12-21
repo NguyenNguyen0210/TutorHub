@@ -6,7 +6,6 @@ using Microsoft.Extensions.Hosting;
 using TutorHub.Infrastructure.BackgroundJobs;
 using TutorHub.Infrastructure.Email;
 using TutorHub.Infrastructure.Idempotency;
-using TutorHub.Infrastructure.Messaging.Outbox;
 
 namespace TutorHub.Infrastructure.UnitTests.BackgroundJobs;
 
@@ -18,8 +17,7 @@ public class BackgroundJobsRegistrationTests
     private static readonly Type[] JobTypes =
     [
         typeof(BookingTimeoutBackgroundService),
-        typeof(OutboxDispatcherJob),
-        typeof(EmailDeliveryJob),
+        typeof(SessionReminderJob),
         typeof(AutoPayoutJob),
         typeof(IdempotencyCleanupJob),
         typeof(RefreshTokenCleanupJob),

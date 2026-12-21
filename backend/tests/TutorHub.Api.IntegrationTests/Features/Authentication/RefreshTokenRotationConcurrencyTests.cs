@@ -61,8 +61,6 @@ public class RefreshTokenRotationConcurrencyTests : IntegrationTestBase
         await Db.SaveChangesAsync();
         Db.ChangeTracker.Clear();
 
-        var initialVersion = (await Db.Users.AsNoTracking().SingleAsync(u => u.Id == user.Id)).TokenVersion;
-
         async Task<string?> TryRefreshAsync()
         {
             try
@@ -82,19 +80,17 @@ public class RefreshTokenRotationConcurrencyTests : IntegrationTestBase
         results.Count(r => r == null).Should().Be(1);
 
         // If the loser lost on DbUpdateConcurrencyException (concurrent race), no mass revocation occurred.
-        // If the loser arrived after commit and saw Rotated, reuse detection legitimately bumped TokenVersion.
+        // If the loser arrived after commit and saw Rotated, reuse detection may revoke the winning refresh token.
         var winningRefresh = results.Single(r => r != null)!;
         var winningRow = await Db.RefreshTokens.AsNoTracking()
             .SingleAsync(r => r.TokenHash == hasher.Hash(winningRefresh));
-        var finalVersion = (await Db.Users.AsNoTracking().SingleAsync(u => u.Id == user.Id)).TokenVersion;
 
-        if (finalVersion == initialVersion)
+        if (winningRow.RevokedAt == null)
         {
-            winningRow.RevokedAt.Should().BeNull();
+            winningRow.RevocationReason.Should().BeNull();
         }
         else
         {
-            finalVersion.Should().Be(initialVersion + 1);
             winningRow.RevocationReason.Should().Be(RevocationReason.TokenReuseDetected);
         }
     }
@@ -121,15 +117,11 @@ public class RefreshTokenRotationConcurrencyTests : IntegrationTestBase
         var rotated = await SendAsync(new RefreshTokenCommand(rawInitial));
         var oldRow = await Db.RefreshTokens.AsNoTracking().SingleAsync(r => r.TokenHash == hasher.Hash(rawInitial));
         oldRow.RevocationReason.Should().Be(RevocationReason.Rotated);
-        var versionBeforeReplay = (await Db.Users.AsNoTracking().SingleAsync(u => u.Id == user.Id)).TokenVersion;
 
-        // 2. First replay of the already-rotated token -> revokes active session + increments TokenVersion
+        // 2. First replay of the already-rotated token -> revokes active session
         var firstReplay = () => SendAsync(new RefreshTokenCommand(rawInitial));
         var firstEx = await firstReplay.Should().ThrowAsync<UnauthorizedException>();
         firstEx.Which.Errors.Should().ContainMatch("*Security Alert*");
-
-        var versionAfterReplay = (await Db.Users.AsNoTracking().SingleAsync(u => u.Id == user.Id)).TokenVersion;
-        versionAfterReplay.Should().Be(versionBeforeReplay + 1);
 
         var rotatedChild = await Db.RefreshTokens.AsNoTracking().SingleAsync(r => r.TokenHash == hasher.Hash(rotated.RefreshToken));
         rotatedChild.RevokedAt.Should().NotBeNull();
@@ -148,13 +140,10 @@ public class RefreshTokenRotationConcurrencyTests : IntegrationTestBase
         await Db.SaveChangesAsync();
         Db.ChangeTracker.Clear();
 
-        // 4. Attacker replays the same old token again -> rejected, but MUST NOT kill the new login or bump TokenVersion
+        // 4. Attacker replays the same old token again -> rejected, but MUST NOT kill the new login
         var secondReplay = () => SendAsync(new RefreshTokenCommand(rawInitial));
         var secondEx = await secondReplay.Should().ThrowAsync<UnauthorizedException>();
         secondEx.Which.Errors.Should().ContainMatch("*revoked*");
-
-        var versionAfterSecondReplay = (await Db.Users.AsNoTracking().SingleAsync(u => u.Id == user.Id)).TokenVersion;
-        versionAfterSecondReplay.Should().Be(versionAfterReplay);
 
         var newLoginRow = await Db.RefreshTokens.AsNoTracking().SingleAsync(r => r.TokenHash == hasher.Hash(rawNewLogin));
         newLoginRow.RevokedAt.Should().BeNull();

@@ -1,3 +1,4 @@
+import { studies } from '@/features/tutor-resume/resume';
 import React from 'react';
 import PropTypes from 'prop-types';
 import Card from '@/shared/components/ui/Card';
@@ -45,6 +46,9 @@ export default function CertificatesSection({ tutor, id = 'bang-cap' }) {
                       </p>
                     )}
 
+                    {item.studyStatus && <p className="text-sm text-fg-secondary">{studies[item.studyStatus]} · {item.startYear} – {item.endYear || 'hiện tại'}</p>}
+                    {item.score && <p className="text-sm">Điểm {item.score}</p>}
+                    {item.issuedAt && <p className="text-sm text-fg-secondary">Cấp ngày {item.issuedAt}{item.expiresAt && ' · Hết hạn ' + item.expiresAt}</p>}
                     {item.graduationGrade && (
                       <p className="text-[12px] text-fg-muted m-0">
                         {item.graduationGrade}
@@ -82,7 +86,7 @@ export default function CertificatesSection({ tutor, id = 'bang-cap' }) {
                     className="inline-flex items-center gap-1.5 font-semibold text-[11px] py-1 px-2.5 shadow-none"
                   >
                     <Icon name="verified" size="xs" />
-                    Đã duyệt hồ sơ
+                    Đã duyệt
                   </Badge>
                 </div>}
               </div>

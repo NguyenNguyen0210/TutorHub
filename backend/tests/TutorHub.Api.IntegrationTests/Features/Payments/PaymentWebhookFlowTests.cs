@@ -4,16 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
 using TutorHub.Application.Abstractions.Payments;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.Bookings.CreateBooking;
 using TutorHub.Application.Features.Enrollments.Common;
 using TutorHub.Application.Features.Payments.HandlePaymentWebhook;
@@ -64,6 +55,7 @@ public class PaymentWebhookFlowTests : IntegrationTestBase
         await Db.SaveChangesAsync();
 
         var handler = new HandlePaymentWebhookCommandHandler(
+            new RecordingEmailSender().CreateService(Db),
             Db,
             StubIntegrationClock.Instance,
             new AlwaysValidPaymentGateway(),
@@ -99,12 +91,10 @@ public class PaymentWebhookFlowTests : IntegrationTestBase
         var wallet = await Db.Wallets.AsNoTracking().FirstAsync(w => w.TutorProfileId == tutor.Id);
         wallet.PendingBalance.Should().Be(900_000m);
 
-        var outboxTypes = await Db.OutboxMessages.AsNoTracking()
-            .Where(m => m.AggregateId == booking.Id || m.AggregateId == enrollment.Id)
-            .Select(m => m.EventType)
-            .ToListAsync();
-        outboxTypes.Should().Contain("PaymentSucceeded");
-        outboxTypes.Should().Contain("EnrollmentActivated");
+        var types = await Db.Notifications.AsNoTracking()
+            .Where(n => n.DeepLink != null && n.DeepLink.EndsWith(enrollment.Id.ToString()))
+            .Select(n => n.Type).ToListAsync();
+        types.Should().BeEquivalentTo("PaymentSucceeded", "EnrollmentActivated");
     }
 
     private sealed class AlwaysValidPaymentGateway : IPaymentGateway

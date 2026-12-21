@@ -839,7 +839,7 @@ Superseded by US-SESSION-004. Student acceptance is not required; the former acc
 - Cancelling a `Scheduled` session requires minimum notice (**default 2h**); `Unscheduled` needs no notice.
 - System unlocks and debits the session's escrow amount from the Tutor's `PendingBalance`.
 - System credits the refund directly to the Student Wallet `AvailableBalance` (`RefundCredit`) and records a `StudentRefund` transaction with `SettlementRequired = false`, status `Succeeded`.
-- System emits `SessionCancelledEvent`, `RefundCreatedEvent`, and `RefundCompletedEvent` to outbox.
+- Session cancellation notifies both participants. An immediate wallet refund sends one refund completion notice to the student.
 - Audit record `SESSION_CANCELLED` is recorded in Central Audit Log.
 - Affected users receive in-app notification and email.
 - Enrollment completion evaluation requires all sessions terminal (`Completed`/`Cancelled`) **and at least one** `Completed`; an all-cancelled Enrollment stays `Active` and must be cancelled explicitly.
@@ -1885,7 +1885,7 @@ Admin can take applicable actions:
   - Financial & escrow: earnings released, refunds initiated/completed/failed, withdrawal requested/completed/failed, student wallet top-up/payment/withdrawal.
   - Applications: tutor application status updates.
   - Disputes & trust: dispute opened, resolved, new reviews.
-- Emails are queued asynchronously via transactional outbox (`EmailDelivery`) and retried with exponential backoff.
+- Handlers attempt email delivery after commit. In-app notifications remain available if SMTP fails.
 - In Development / Personal-first mode, emails are logged to the console for review without live SMTP credentials.
 
 ---

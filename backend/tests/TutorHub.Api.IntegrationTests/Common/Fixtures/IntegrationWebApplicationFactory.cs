@@ -1,3 +1,4 @@
+using TutorHub.Application.Abstractions.Email;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -142,6 +143,10 @@ public class IntegrationWebApplicationFactory : WebApplicationFactory<Program>
                     sp.GetRequiredService<TestCurrentUserService>(),
                     sp.GetRequiredService<Microsoft.AspNetCore.Http.IHttpContextAccessor>(),
                     CurrentUser));
+
+            services.RemoveAll<IEmailSender>();
+            services.AddSingleton<RecordingEmailSender>();
+            services.AddSingleton<IEmailSender>(sp => sp.GetRequiredService<RecordingEmailSender>());
 
             services.RemoveAll<IObjectStorageService>();
             services.AddSingleton<IObjectStorageService, TestObjectStorageService>();

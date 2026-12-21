@@ -1,10 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Common.Exceptions;
 
 namespace TutorHub.Application.Features.Conversations.MarkConversationAsRead;
 
@@ -14,14 +10,14 @@ public class MarkConversationAsReadCommandHandler : IRequestHandler<MarkConversa
     private readonly IClock _clock;
     private readonly ICurrentUserService _currentUserService;
     private readonly IChatNotificationService? _chatNotificationService;
-    private readonly INotificationService? _notificationService;
+    private readonly IRealtimeNotifier? _notificationService;
 
     public MarkConversationAsReadCommandHandler(
         IAppDbContext dbContext,
         IClock clock,
         ICurrentUserService currentUserService,
         IChatNotificationService? chatNotificationService = null,
-        INotificationService? notificationService = null)
+        IRealtimeNotifier? notificationService = null)
     {
         _dbContext = dbContext;
         _clock = clock;

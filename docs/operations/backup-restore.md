@@ -18,7 +18,7 @@ docker exec tutorhub-postgres pg_dump -U tutorhub -d tutorhub -Fc > tutorhub_loc
 
 ## PostgreSQL Restore (`pg_restore`)
 
-> **Warning:** Stop the API container (`docker compose stop api`) before restoring so background jobs (`AutoPayoutJob`, `OutboxDispatcherJob`) and active requests do not write to a partially restored database.
+> **Warning:** Stop the API container (`docker compose stop api`) before restoring so background jobs (`AutoPayoutJob`, `SessionReminderJob`) and active requests do not write to a partially restored database.
 
 ```bash
 docker exec -i tutorhub-postgres-prod pg_restore -U "$POSTGRES_USER" -d "${POSTGRES_DB:-tutorhub}" --clean --if-exists < tutorhub_backup.dump
@@ -31,5 +31,5 @@ docker exec -i tutorhub-postgres-prod pg_restore -U "$POSTGRES_USER" -d "${POSTG
 * `Database__MigrateOnStartup=true` is enabled in Docker Compose; for zero-downtime or manual control, set it to `false` and run `dotnet ef database update` during a maintenance window.
 
 ## Redis & Cloudflare R2
-* **Redis**: Used for ephemeral cache, OAuth state, OTPs, distributed cron locks, and SignalR backplane (production Compose enables `--appendonly yes`, but loss of Redis does not lose financial/business state).
+* **Redis**: Stores password reset codes, reset tokens and request limits. After a Redis data loss, users may need to request new codes. PostgreSQL retains the financial and business records.
 * **Cloudflare R2**: Stores avatars, service covers, demo videos, and dispute evidence. Enable R2 bucket versioning or periodic `rclone sync` to a secondary bucket for disaster recovery.

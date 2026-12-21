@@ -1,10 +1,7 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Common.Files;
 using TutorHub.Application.Features.Media.DTOs;
 using TutorHub.Domain.Enums;

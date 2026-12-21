@@ -29,6 +29,7 @@ erDiagram
     Enrollments ||--o| Reviews : receives
     Sessions ||--o| LearningRecords : documents
     Sessions ||--o{ Disputes : contested_by
+    Sessions ||--o{ Reminders : schedules
 
     Wallets ||--o{ WalletTransactions : ledger
     Wallets ||--o{ Withdrawals : requests
@@ -51,6 +52,7 @@ erDiagram
 * `CK_User_NonNegativeFailedLogins`: `AccessFailedCount >= 0`.
 
 ### Key Partial Unique Indexes
+* `Reminders` allows one pending row per session and reminder type. A second partial index on `(DueAt, Id)` supports ordered scans of pending work.
 * `Dispute`: At most 1 active dispute per `SessionId`; at most 1 financial resolution per `SessionId` where `AffectsFinancialResolution = TRUE`.
 * `Transaction`: Unique `SessionId` where `Type = 'SessionPayoutCredit'`; unique `PaymentGatewayRef` where non-null.
 * `TutorApplication`: At most one application in either `Pending` or `Approved` status per `UserId`.
@@ -59,7 +61,7 @@ erDiagram
 
 ### Append-Only & Concurrency Protections
 * PostgreSQL triggers protect audit logs and settled transactions. EF Core also enforces wallet ledger and top-up invariants. Direct SQL bypasses application checks.
-* **Optimistic Concurrency**: PostgreSQL `xmin` (`xid`) on `Dispute`, `OutboxMessage`, and `EmailDelivery`; `RevokedAt` concurrency token on `RefreshToken`.
+* **Optimistic Concurrency**: PostgreSQL `xmin` (`xid`) on `Dispute`. `RevokedAt` concurrency token on `RefreshToken`.
 * **Vietnamese Search**: `unaccent_immutable(text)` mapped via `VietnameseSearch.UnaccentImmutable` for `pg_trgm` GIN-indexed `LIKE` queries.
 
 ## Migration compatibility

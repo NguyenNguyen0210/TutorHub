@@ -1118,7 +1118,7 @@ Các event chính gồm:
 MVP:
 
 * In-app notification (SignalR `/hubs/notifications` push và Notification Center).
-* Email (Gửi trực tiếp trong handler với cơ chế dự phòng bất đồng bộ qua background service `EmailDeliveryJob`).
+* Email được gửi trực tiếp sau khi giao dịch thành công. Nếu gửi thất bại, hệ thống ghi log và giữ thông báo trong ứng dụng.
   * Hỗ trợ các sự kiện domain cốt lõi (Session, Grace Period, Escrow, Refund, Withdrawal, Dispute) và các sự kiện bảo mật danh tính (`AccountVerification`, `PasswordChanged`).
   * Môi trường cá nhân / Development: `LogOnlyEmailSender` ghi log chi tiết vào console.
   * Môi trường Production: `MailKitEmailSender` tích hợp MailKit SMTP (Gmail, custom SMTP).

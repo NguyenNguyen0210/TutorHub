@@ -1,3 +1,4 @@
+import HighlightText from './HighlightText';
 import React, { useMemo } from 'react';
 import PropTypes from 'prop-types';
 import Icon from '@/shared/components/ui/Icon';
@@ -9,7 +10,7 @@ import WishlistButton from './WishlistButton';
 import ApprovedProfileBadge from './ApprovedProfileBadge';
 import StretchedCardLink from '@/shared/components/ui/StretchedCardLink';
 
-export default function TutorCard({ tutor = {} }) {
+export default function TutorCard({ keyword = '', tutor = {} }) {
   const tutorId = tutor.id || tutor.tutorProfileId;
   const {
     fullName = 'Gia sư', avatarUrl, bio = '', education = '', university = '', major = '',
@@ -40,7 +41,7 @@ export default function TutorCard({ tutor = {} }) {
         <Avatar key={avatarUrl || displayName} src={avatarUrl} name={displayName} size="lg" />
         <div className="min-w-0 flex-1">
           <h3 className="flex items-start gap-1 text-[17px] font-semibold leading-snug text-fg">
-            <span className="min-w-0">{displayName}</span>{isVerified && <ApprovedProfileBadge />}
+            <span className="min-w-0"><HighlightText text={displayName} keyword={keyword} /></span>{isVerified && <ApprovedProfileBadge />}
           </h3>
           {educationDisplay && <p className="mt-1 line-clamp-2 text-caption leading-relaxed text-fg-secondary" title={educationDisplay}>{educationDisplay}</p>}
         </div>
@@ -56,7 +57,7 @@ export default function TutorCard({ tutor = {} }) {
 
       {normalizedSubjects.length > 0 && (
         <div className="mt-4 flex flex-wrap gap-2" aria-label="Môn học">
-          {normalizedSubjects.slice(0, 3).map(subject => <span key={subject} className="max-w-full rounded-lg border border-brand-primary-100 bg-brand-primary-50 px-2.5 py-1 text-caption font-medium text-brand-primary-700 break-words">{subject}</span>)}
+          {normalizedSubjects.slice(0, 3).map(subject => <span key={subject} className="max-w-full rounded-lg border border-brand-primary-100 bg-brand-primary-50 px-2.5 py-1 text-caption font-medium text-brand-primary-700 break-words"><HighlightText text={subject} keyword={keyword} /></span>)}
           {normalizedSubjects.length > 3 && <span title={normalizedSubjects.slice(3).join(', ')} className="rounded-lg bg-neutral-100 px-2.5 py-1 text-caption text-fg-secondary">+{normalizedSubjects.length - 3} môn</span>}
         </div>
       )}
@@ -78,6 +79,7 @@ export default function TutorCard({ tutor = {} }) {
 }
 
 TutorCard.propTypes = {
+  keyword: PropTypes.string,
   tutor: PropTypes.shape({
     id: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
     tutorProfileId: PropTypes.string,

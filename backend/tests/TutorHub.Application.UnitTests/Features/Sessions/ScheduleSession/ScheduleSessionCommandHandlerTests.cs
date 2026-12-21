@@ -5,7 +5,6 @@ using Microsoft.Extensions.Options;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Sessions.ScheduleSession;
 using TutorHub.Application.Features.Sessions.Scheduling;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Domain.UnitTests.Common.Builders;
@@ -35,7 +34,7 @@ public class ScheduleSessionCommandHandlerTests : IDisposable
     public void Dispose() => _context.Dispose();
 
     private ScheduleSessionCommandHandler CreateHandler() =>
-        new(_context, _currentUserService, _clock, new SessionSchedulePolicy(_schedulingOptions, _clock), NoOpTransactionLock.Instance);
+        new(new RecordingEmailSender().CreateService(_context), _context, _currentUserService, _clock, new SessionSchedulePolicy(_schedulingOptions, _clock), NoOpTransactionLock.Instance);
 
     private async Task<(Session session, Enrollment enrollment, User studentUser, User tutorUser)> SeedAggregateAsync(
         DateTime? preScheduleStart = null)
@@ -71,7 +70,9 @@ public class ScheduleSessionCommandHandlerTests : IDisposable
         };
         if (preScheduleStart.HasValue)
         {
-            session.Schedule(preScheduleStart.Value, preScheduleStart.Value.AddHours(1));
+            session.Schedule(preScheduleStart.Value, preScheduleStart.Value.AddHours(1), _fixedNow);
+            if (Reminder.ForClass(session.Id, preScheduleStart.Value, _fixedNow) is { } pending)
+                _context.Reminders.Add(pending);
         }
         enrollment.Sessions.Add(session);
 
@@ -185,25 +186,39 @@ public class ScheduleSessionCommandHandlerTests : IDisposable
         var act = () => CreateHandler().Handle(new ScheduleSessionCommand(session.Id, newStart, newStart.AddHours(1)), CancellationToken.None);
         await act.Should().ThrowAsync<BadRequestException>();
         (await _context.Sessions.FindAsync(session.Id))!.StartAt.Should().Be(oldStart);
-        (await _context.OutboxMessages.CountAsync()).Should().Be(0);
+        (await _context.Notifications.CountAsync()).Should().Be(0);
     }
 
     [Fact]
-    public async Task Reschedule_EmitsOldAndNewTimes_InsteadOfInitialScheduleEvent()
+    public async Task Reschedule_UpdatesTimesAndReminder_AndNotifiesBothParticipants()
     {
         var oldStart = _fixedNow.AddDays(2);
         var (session, _, _, tutorUser) = await SeedAggregateAsync(oldStart);
         _currentUserService.Set(tutorUser.Id, UserRole.Tutor);
         var newStart = _fixedNow.AddDays(3);
         await CreateHandler().Handle(new ScheduleSessionCommand(session.Id, newStart, newStart.AddHours(1)), CancellationToken.None);
-        var messages = await _context.OutboxMessages.ToListAsync();
-        messages.Should().NotContain(m => m.EventType == "SessionScheduled");
-        var message = messages.Single(m => m.EventType == "SessionRescheduled");
-        var payload = System.Text.Json.JsonSerializer.Deserialize<TutorHub.Application.Common.Events.SessionRescheduledEvent>(message.Payload,
-            new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
-        payload.PreviousStartAt.Should().Be(oldStart);
-        payload.PreviousEndAt.Should().Be(oldStart.AddHours(1));
-        payload.NewStartAt.Should().Be(newStart);
-        payload.NewEndAt.Should().Be(newStart.AddHours(1));
+        var messages = await _context.Notifications.ToListAsync();
+        messages.Should().NotContain(m => m.Type == "SessionScheduled");
+        messages.Count(m => m.Type == "SessionRescheduled").Should().Be(2);
+        session = await _context.Sessions.AsNoTracking().SingleAsync(s => s.Id == session.Id);
+        session.StartAt.Should().Be(newStart);
+        session.EndAt.Should().Be(newStart.AddHours(1));
+        var reminders = await _context.Reminders.AsNoTracking().Where(r => r.SessionId == session.Id).ToListAsync();
+        reminders.Should().HaveCount(2);
+        reminders.Should().ContainSingle(r => r.Status == ReminderStatus.Cancelled && r.DueAt == oldStart.AddHours(-24));
+        reminders.Should().ContainSingle(r => r.Status == ReminderStatus.Pending && r.DueAt == newStart.AddHours(-24));
+    }
+
+    [Theory]
+    [InlineData(23)]
+    [InlineData(24)]
+    public async Task Reschedule_WithinOneDay_CancelsOldReminderWithoutCreatingAnother(int hours)
+    {
+        var (session, _, _, tutor) = await SeedAggregateAsync(_fixedNow.AddDays(3));
+        _currentUserService.Set(tutor.Id, UserRole.Tutor);
+        var start = _fixedNow.AddHours(hours);
+        await CreateHandler().Handle(new ScheduleSessionCommand(session.Id, start, start.AddHours(1)), CancellationToken.None);
+
+        (await _context.Reminders.AsNoTracking().SingleAsync()).Status.Should().Be(ReminderStatus.Cancelled);
     }
 }

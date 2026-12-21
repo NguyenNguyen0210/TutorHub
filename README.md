@@ -28,8 +28,8 @@ Explore **[tutorhub.id.vn](https://tutorhub.id.vn/)** with these shared demo acc
 | --- | --- |
 | Concurrent financial requests must not settle the same funds twice | PostgreSQL transactions, row locks, and advisory locks (`ITransactionLock`) serialize wallet and settlement updates; integration tests exercise financial concurrency. |
 | Client retries can repeat a completed operation | `[Idempotent]` filter with SHA-256 request fingerprinting prevents duplicate processing. |
-| Notifications must follow committed business changes | A transactional outbox records events with the business transaction; background workers dispatch notifications and retry email delivery. |
-| Multiple API instances can compete for scheduled work | Redis distributed locks coordinate workers; database locks protect underlying financial updates. |
+| Notifications must follow committed business changes | In-app notifications commit with the change. Handlers await email and SignalR after commit. [Delivery and reminders](docs/adr/0008-direct-notifications.md) |
+| Chat and notifications need live connections | Run one API instance. Both SignalR hubs deliver to connections on that instance. Redis stores password reset codes, tokens and request limits. |
 | Tuition needs a review period before release | Booking reservation -> payment activation -> scheduled lesson -> 12-hour post-lesson review window -> settlement or dispute handling. |
 | Financial and administrative history must remain auditable | Append-only database triggers protect transaction and audit records; wallet movements have a separate ledger. |
 

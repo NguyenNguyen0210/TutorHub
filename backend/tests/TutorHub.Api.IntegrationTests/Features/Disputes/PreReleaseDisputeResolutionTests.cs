@@ -417,6 +417,7 @@ public class PreReleaseDisputeResolutionTests : IntegrationTestBase
             var actor = new TestCurrentUserService();
             actor.Set(adminId, UserRole.Admin);
             var handler = new AdminResolveDisputeCommandHandler(
+                new RecordingEmailSender().CreateService(scope.ServiceProvider.GetRequiredService<TutorHub.Application.Abstractions.Persistence.IAppDbContext>()),
                 scope.ServiceProvider.GetRequiredService<TutorHub.Application.Abstractions.Persistence.IAppDbContext>(),
                 scope.ServiceProvider.GetRequiredService<TutorHub.Application.Abstractions.Time.IClock>(),
                 scope.ServiceProvider.GetRequiredService<TutorHub.Application.Abstractions.Auditing.IAuditLogService>(),

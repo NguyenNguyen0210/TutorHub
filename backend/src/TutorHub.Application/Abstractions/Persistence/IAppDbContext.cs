@@ -9,6 +9,9 @@ public interface IAppDbContext
     DbSet<User> Users { get; }
     DbSet<StudentProfile> StudentProfiles { get; }
     DbSet<TutorProfile> TutorProfiles { get; }
+    DbSet<TutorEducation> TutorEducations { get; }
+    DbSet<TutorCertification> TutorCertifications { get; }
+    DbSet<TutorExperience> TutorExperiences { get; }
     DbSet<TutorApplication> TutorApplications { get; }
     DbSet<Category> Categories { get; }
     DbSet<Subject> Subjects { get; }
@@ -17,6 +20,7 @@ public interface IAppDbContext
     DbSet<Booking> Bookings { get; }
     DbSet<Enrollment> Enrollments { get; }
     DbSet<Session> Sessions { get; }
+    DbSet<Reminder> Reminders { get; }
     DbSet<Transaction> Transactions { get; }
     DbSet<Wallet> Wallets { get; }
     DbSet<Withdrawal> Withdrawals { get; }
@@ -31,9 +35,7 @@ public interface IAppDbContext
     DbSet<Conversation> Conversations { get; }
     DbSet<ConversationAttachment> ConversationAttachments { get; }
     DbSet<Message> Messages { get; }
-    DbSet<OutboxMessage> OutboxMessages { get; }
     DbSet<Notification> Notifications { get; }
-    DbSet<EmailDelivery> EmailDeliveries { get; }
     DbSet<Dispute> Disputes { get; }
     DbSet<DisputeEvidence> DisputeEvidences { get; }
     DbSet<DisputeResponse> DisputeResponses { get; }

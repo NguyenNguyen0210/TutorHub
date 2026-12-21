@@ -2,17 +2,7 @@ using FluentAssertions;
 using MockQueryable.Moq;
 using Moq;
 using TutorHub.Application.Common.Exceptions;
-using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
 using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.Services.GetServiceDetail;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
@@ -28,6 +18,8 @@ public class GetServiceDetailQueryHandlerTests
 
     public GetServiceDetailQueryHandlerTests()
     {
+        _contextMock.Setup(c => c.Enrollments).Returns(new List<Enrollment>().BuildMockDbSet().Object);
+        _contextMock.Setup(c => c.Reviews).Returns(new List<Review>().BuildMockDbSet().Object);
         _handler = new GetServiceDetailQueryHandler(_contextMock.Object);
     }
 
@@ -84,8 +76,6 @@ public class GetServiceDetailQueryHandlerTests
         }.WithStatus(ServiceStatus.Published);
 
         _contextMock.Setup(c => c.Services).Returns(new List<Service> { service }.BuildMockDbSet().Object);
-        _contextMock.Setup(c => c.Enrollments).Returns(new List<Enrollment>().BuildMockDbSet().Object);
-        _contextMock.Setup(c => c.Reviews).Returns(new List<Review>().BuildMockDbSet().Object);
 
         // Act
         var result = await _handler.Handle(new GetServiceDetailQuery(service.Id), CancellationToken.None);
@@ -147,7 +137,6 @@ public class GetServiceDetailQueryHandlerTests
         };
 
         _contextMock.Setup(c => c.Services).Returns(new List<Service> { service }.BuildMockDbSet().Object);
-        _contextMock.Setup(c => c.Reviews).Returns(new List<Review>().BuildMockDbSet().Object);
 
         // Act
         var act = () => _handler.Handle(new GetServiceDetailQuery(service.Id, CurrentUserId: null), CancellationToken.None);

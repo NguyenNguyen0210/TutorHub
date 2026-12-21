@@ -1,16 +1,6 @@
 using FluentAssertions;
 using Moq;
-using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
 using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.Services.DTOs;
 using TutorHub.Application.Features.Services.GetPublicServices;
 using TutorHub.Application.Features.Services.GetServiceDetail;
@@ -20,7 +10,6 @@ using TutorHub.Application.Features.Tutors.GetTutors;
 using TutorHub.Application.Features.Users.GetAdminUserById;
 using TutorHub.Application.Features.Wishlist.DTOs;
 using TutorHub.Application.Features.Wishlist.GetWishlistItems;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 
@@ -103,17 +92,20 @@ public class PublicRatingRegressionTests
     }
 
     [Fact]
-    public async Task CachedPackage_DoesNotKeepAnObsoleteTutorRatingAfterReviewsDisappear()
+    public async Task ServiceDetail_ReflectsReviewRemovalOnTheNextRead()
     {
-        var (db, service) = Fixture(false);
-        var detail = await new GetServiceDetailQueryHandler(db).Handle(new GetServiceDetailQuery(service.Id), default);
-        var stale = detail with { Tutor = detail.Tutor with { RatingAvg = 4.9m, TotalReviews = 99 } };
-        var cache = new Mock<IServiceDetailCacheService>();
-        cache.Setup(x => x.GetServiceDetailAsync(service.Id, It.IsAny<Func<CancellationToken, Task<ServiceDetailDto>>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(stale);
-        var result = await new GetServiceDetailQueryHandler(db, cache.Object).Handle(new GetServiceDetailQuery(service.Id), default);
+        var (db, service) = Fixture(true);
+        var handler = new GetServiceDetailQueryHandler(db);
+        var query = new GetServiceDetailQuery(service.Id);
+        var before = await handler.Handle(query, default);
+        before.Tutor.TotalReviews.Should().BeGreaterThan(0);
+        foreach (var review in db.Reviews.Where(r => !r.IsRemoved).ToList())
+            review.RemoveByAdmin("Removed", Guid.NewGuid());
+
+        var result = await handler.Handle(query, default);
         result.Tutor.RatingAvg.Should().Be(0);
         result.Tutor.TotalReviews.Should().Be(0);
+        result.TotalReviews.Should().Be(0);
     }
 
     [Fact]

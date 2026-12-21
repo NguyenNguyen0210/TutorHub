@@ -4,16 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
 using TutorHub.Application.Abstractions.Payments;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.Bookings.CreateBooking;
 using TutorHub.Application.Features.Enrollments.Common;
 using TutorHub.Application.Features.Payments.HandlePaymentWebhook;
@@ -60,6 +51,7 @@ public class PaymentWebhookFailureTests : IntegrationTestBase
         await Db.SaveChangesAsync();
 
         var handler = new HandlePaymentWebhookCommandHandler(
+            new RecordingEmailSender().CreateService(Db),
             Db,
             StubIntegrationClock.Instance,
             new DecliningPaymentGateway(),

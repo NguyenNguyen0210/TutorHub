@@ -17,7 +17,7 @@ public class JwtOptions
     public string Audience { get; set; } = default!;
 
     [Range(1, 1440, ErrorMessage = "Access token expiration must be between 1 and 1440 minutes.")]
-    public int AccessTokenExpirationMinutes { get; set; } = 15;
+    public int AccessTokenExpirationMinutes { get; set; } = 5;
 
     [Range(1, 365, ErrorMessage = "Refresh token expiration must be between 1 and 365 days.")]
     public int RefreshTokenExpirationDays { get; set; } = 7;

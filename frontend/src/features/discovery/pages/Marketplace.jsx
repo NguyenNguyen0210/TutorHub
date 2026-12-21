@@ -1,3 +1,5 @@
+import useDiscoveryCatalog from '../hooks/useDiscoveryCatalog';
+import useDiscoveryDebounce from '../hooks/useDiscoveryDebounce';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import tutorService from '@/features/tutors/api/tutor.service';
@@ -39,7 +41,7 @@ export default function Marketplace() {
 
   // Filter States
   const [searchKeyword, setSearchKeyword] = useState(initialQuery.q);
-  const [debouncedKeyword, setDebouncedKeyword] = useState(initialQuery.q);
+  const [selectedSubject, setSelectedSubject] = useState(initialQuery.subjectId);
   const [selectedCategory, setSelectedCategory] = useState(initialQuery.categoryId);
   const [minPrice, setMinPrice] = useState(initialQuery.minPrice);
   const [maxPrice, setMaxPrice] = useState(initialQuery.maxPrice);
@@ -55,7 +57,7 @@ export default function Marketplace() {
   // Real Data States from Backend API
   const [tutors, setTutors] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
-  const [categories, setCategories] = useState([]);
+  const { categories, subjects } = useDiscoveryCatalog();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   // Tăng mỗi lần bấm "Thử Lại" để kích hoạt refetch kể cả khi đang ở trang 1.
@@ -89,62 +91,28 @@ export default function Marketplace() {
     if (!isMobileFilters) setFilterOpen(false);
   }, [isMobileFilters]);
 
-  // Debounce search keyword
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedKeyword(searchKeyword);
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [searchKeyword]);
-
-  // Debounce khoảng giá: kéo slider không bắn request mỗi bước, chỉ gọi API khi ngừng kéo.
-  const [debouncedMinPrice, setDebouncedMinPrice] = useState(initialQuery.minPrice);
-  const [debouncedMaxPrice, setDebouncedMaxPrice] = useState(initialQuery.maxPrice);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedMinPrice(minPrice);
-      setDebouncedMaxPrice(maxPrice);
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [minPrice, maxPrice]);
-
+  const {
+    pending, debouncedKeyword, setDebouncedKeyword,
+    debouncedMinPrice, setDebouncedMinPrice, debouncedMaxPrice, setDebouncedMaxPrice,
+  } = useDiscoveryDebounce(searchKeyword, minPrice, maxPrice, setPageNumber);
 
   useDiscoveryQueryState({
     searchParams, setSearchParams, kind: 'tutors',
-    values: { q: debouncedKeyword, categoryId: selectedCategory, minPrice: debouncedMinPrice, maxPrice: debouncedMaxPrice, minRating, sort: sortBy, page: pageNumber, degree: degreeLevel, university, certification, experience: experienceRange },
+    values: { q: debouncedKeyword, categoryId: selectedCategory, subjectId: selectedSubject, minPrice: debouncedMinPrice, maxPrice: debouncedMaxPrice, minRating, sort: sortBy, page: pageNumber, degree: degreeLevel, university, certification, experience: experienceRange },
     setters: {
       q: value => { setSearchKeyword(value); setDebouncedKeyword(value); },
-      categoryId: setSelectedCategory,
+      categoryId: setSelectedCategory, subjectId: setSelectedSubject,
       minPrice: value => { setMinPrice(value); setDebouncedMinPrice(value); },
       maxPrice: value => { setMaxPrice(value); setDebouncedMaxPrice(value); },
       minRating: setMinRating, sort: setSortBy, page: setPageNumber, degree: setDegreeLevel, university: setUniversity, certification: setCertification, experience: setExperienceRange,
     },
   });
 
-  // Query Categories directly from API
-  useEffect(() => {
-    let cancelled = false;
-    async function loadCategories() {
-      try {
-        const list = await tutorService.getCategories();
-        if (!cancelled && Array.isArray(list)) {
-          setCategories(list);
-        }
-      } catch (err) {
-        console.error('[Marketplace] Lỗi truy vấn categories:', err);
-      }
-    }
-    loadCategories();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   // Query Tutors directly from Backend API with real parameters.
   // Timeout 10s: quá hạn abort request và chuyển error (không treo vô hạn).
   // Cleanup abort + clearTimeout nên không setState sau unmount.
   useEffect(() => {
+    if (pending) return undefined;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     let cancelled = false;
@@ -177,6 +145,7 @@ export default function Marketplace() {
         const response = await tutorService.getTutors(
           {
             categoryId: selectedCategory || null,
+            subjectId: selectedSubject || null,
             search: debouncedKeyword.trim() || null,
             minPrice: debouncedMinPrice > 0 ? debouncedMinPrice : null,
             maxPrice: debouncedMaxPrice < MAX_PRICE ? debouncedMaxPrice : null,
@@ -239,8 +208,10 @@ export default function Marketplace() {
       controller.abort();
     };
   }, [
+    pending,
     debouncedKeyword,
     selectedCategory,
+    selectedSubject,
     debouncedMinPrice,
     debouncedMaxPrice,
     degreeLevel,
@@ -260,6 +231,7 @@ export default function Marketplace() {
     setSearchKeyword('');
     setDebouncedKeyword('');
     setSelectedCategory('');
+    setSelectedSubject('');
     setMinPrice(0);
     setMaxPrice(MAX_PRICE);
     setDebouncedMinPrice(0);
@@ -336,6 +308,14 @@ export default function Marketplace() {
         clear: clearAndResetPage(() => setSelectedCategory('')),
       });
     }
+    if (selectedSubject) {
+      const subject = subjects.find(s => s.id === selectedSubject);
+      list.push({
+        key: 'subject',
+        label: 'Môn học: ' + (subject?.name || 'Đã chọn'),
+        clear: clearAndResetPage(() => setSelectedSubject('')),
+      });
+    }
     if (searchKeyword.trim()) {
       list.push({
         key: 'search',
@@ -347,7 +327,7 @@ export default function Marketplace() {
       });
     }
     return list;
-  }, [degreeLevel, university, certification, minPrice, maxPrice, minRating, experienceRange, selectedCategory, categories, searchKeyword]);
+  }, [degreeLevel, university, certification, minPrice, maxPrice, minRating, experienceRange, selectedCategory, categories, selectedSubject, subjects, searchKeyword, setDebouncedKeyword]);
 
   const handlePageChange = (newPage) => {
     if (newPage < 1 || newPage > totalPages) return;
@@ -368,6 +348,7 @@ export default function Marketplace() {
     setSearchKeyword('');
     setDebouncedKeyword('');
     setSelectedCategory('');
+    setSelectedSubject('');
     setPageNumber(1);
     const reduceMotion =
       typeof window !== 'undefined' &&
@@ -424,6 +405,7 @@ export default function Marketplace() {
     <div data-discovery-loading={loading ? 'true' : 'false'} className="marketplace-v2 w-full flex-1 pb-12">
       {/* 1. Hero Section */}
       <HeroSection
+        subjects={subjects}
         searchKeyword={searchKeyword}
         setSearchKeyword={setSearchKeyword}
         onSearchSubmit={(val) => {
@@ -438,6 +420,7 @@ export default function Marketplace() {
         selectedCategoryId={selectedCategory}
         onSelectCategory={(id) => {
           setSelectedCategory(id);
+          setSelectedSubject('');
           setPageNumber(1);
         }}
       />
@@ -681,7 +664,7 @@ export default function Marketplace() {
             ) : (
               <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
                 {tutors.map((tutor) => (
-                  <TutorCard key={tutor.id} tutor={tutor} />
+                  <TutorCard keyword={debouncedKeyword} key={tutor.id} tutor={tutor} />
                 ))}
               </div>
             )}

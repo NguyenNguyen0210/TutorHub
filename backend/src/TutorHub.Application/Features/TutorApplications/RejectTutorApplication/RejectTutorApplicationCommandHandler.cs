@@ -1,11 +1,9 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Concurrency;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Common.Events;
-using TutorHub.Application.Common.Exceptions;
+using TutorHub.Application.Common.Notifications;
+using TutorHub.Application.Features.Notifications;
 using TutorHub.Application.Features.TutorApplications.DTOs;
 
 namespace TutorHub.Application.Features.TutorApplications.RejectTutorApplication;
@@ -13,18 +11,21 @@ namespace TutorHub.Application.Features.TutorApplications.RejectTutorApplication
 public class RejectTutorApplicationCommandHandler
     : IRequestHandler<RejectTutorApplicationCommand, AdminTutorApplicationDto>
 {
+    private readonly NotificationService _notifications;
     private readonly ITransactionLock _transactionLock;
     private readonly IAppDbContext _context;
     private readonly ICurrentUserService _currentUserService;
     private readonly IAuditLogService? _auditLogService;
 
     public RejectTutorApplicationCommandHandler(
+        NotificationService notifications,
         IAppDbContext context,
         ICurrentUserService currentUserService,
         ITransactionLock transactionLock,
         IAuditLogService? auditLogService = null)
     {
         _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
+        _notifications = notifications;
         _context = context;
         _currentUserService = currentUserService;
         _auditLogService = auditLogService;
@@ -65,15 +66,15 @@ public class RejectTutorApplicationCommandHandler
                 cancellationToken: cancellationToken);
         }
 
-        // Enqueue Outbox Message in same DB transaction
-        _context.AddOutboxMessage(new TutorApplicationRejectedEvent(
+        var messages = await _notifications.CreateAsync(new TutorApplicationRejectedNotice(
             application.Id,
             application.UserId,
-            request.Reason));
+            request.Reason), cancellationToken);
 
         await _context.SaveChangesAsync(cancellationToken);
         if (transaction != null)
             await transaction.CommitAsync(cancellationToken);
+            await _notifications.SendAsync(messages, cancellationToken);
 
         return AdminTutorApplicationDto.From(application);
     }

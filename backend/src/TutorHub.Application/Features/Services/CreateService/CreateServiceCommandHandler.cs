@@ -1,19 +1,7 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Common.Exceptions;
-using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
-using TutorHub.Application.Features.StudentWallets.Services;
-using TutorHub.Application.Features.Tutors.Common;
 using TutorHub.Application.Features.Services.DTOs;
+using TutorHub.Application.Features.Tutors.Common;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 
@@ -24,18 +12,15 @@ public class CreateServiceCommandHandler : IRequestHandler<CreateServiceCommand,
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly ICurrentUserService _currentUserService;
-    private readonly ITutorProfileCacheService _tutorCache;
 
     public CreateServiceCommandHandler(
         IAppDbContext context,
         IClock clock,
-        ICurrentUserService currentUserService,
-        ITutorProfileCacheService? tutorCache = null)
+        ICurrentUserService currentUserService)
     {
         _context = context;
         _clock = clock;
         _currentUserService = currentUserService;
-        _tutorCache = tutorCache ?? NoOpTutorProfileCacheService.Instance;
     }
 
     public async Task<ServiceDto> Handle(CreateServiceCommand request, CancellationToken cancellationToken)
@@ -94,7 +79,6 @@ public class CreateServiceCommandHandler : IRequestHandler<CreateServiceCommand,
 
         _context.Services.Add(service);
         await _context.SaveChangesAsync(cancellationToken);
-        await _tutorCache.InvalidateTutorProfileAsync(tutor.Id, cancellationToken);
 
         return ServiceDtoMapper.FromService(
             service,

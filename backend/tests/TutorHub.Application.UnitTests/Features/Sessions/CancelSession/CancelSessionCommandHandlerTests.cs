@@ -5,19 +5,9 @@ using Microsoft.Extensions.Options;
 using Moq;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Caching;
-using TutorHub.Application.Abstractions.Email;
-using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Payments;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Abstractions.Realtime;
-using TutorHub.Application.Abstractions.Storage;
-using TutorHub.Application.Abstractions.Time;
 using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.Sessions.CancelSession;
 using TutorHub.Application.Features.Sessions.Scheduling;
-using TutorHub.Application.UnitTests.TestHelpers;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Domain.UnitTests.Common.Builders;
@@ -49,7 +39,7 @@ public class CancelSessionCommandHandlerTests : IDisposable
     public void Dispose() => _context.Dispose();
 
     private CancelSessionCommandHandler CreateHandler() =>
-        new(_context, _clock, _auditLogService.Object, _currentUserService,
+        new(new RecordingEmailSender().CreateService(_context), _context, _clock, _auditLogService.Object, _currentUserService,
             _studentWalletService.Object, new SessionSchedulePolicy(_schedulingOptions, _clock), NoOpTransactionLock.Instance);
 
     private async Task<(Session session, User studentUser, User tutorUser)> SeedAggregateAsync(
@@ -88,7 +78,9 @@ public class CancelSessionCommandHandlerTests : IDisposable
         };
         if (scheduledStart.HasValue)
         {
-            session.Schedule(scheduledStart.Value, scheduledStart.Value.AddHours(1));
+            session.Schedule(scheduledStart.Value, scheduledStart.Value.AddHours(1), _fixedNow);
+            if (Reminder.ForClass(session.Id, scheduledStart.Value, _fixedNow) is { } pending)
+                _context.Reminders.Add(pending);
         }
         enrollment.Sessions.Add(session);
 
@@ -139,6 +131,7 @@ public class CancelSessionCommandHandlerTests : IDisposable
         _context.ChangeTracker.Clear();
         var reloaded = await _context.Sessions.FindAsync(session.Id);
         reloaded!.Status.Should().Be(SessionStatus.Cancelled);
+        (await _context.Reminders.SingleAsync(r => r.SessionId == session.Id)).Status.Should().Be(ReminderStatus.Cancelled);
     }
 
     [Fact]

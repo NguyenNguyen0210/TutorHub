@@ -1,6 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Abstractions.Persistence;
-using TutorHub.Application.Common.Exceptions;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Domain.Services;

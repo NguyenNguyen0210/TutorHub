@@ -1,6 +1,6 @@
 using System.Net;
 using TutorHub.Application.Common.Email;
-using TutorHub.Application.Common.Events;
+using TutorHub.Application.Common.Notifications;
 using TutorHub.Domain.Enums;
 
 namespace TutorHub.Application.UnitTests.Common;
@@ -10,8 +10,8 @@ public class EmailTemplatesTests
     private const string TestSiteUrl = "https://test.tutorhub.local";
     private static readonly DateTime UtcTime = new(2026, 11, 5, 2, 30, 0, DateTimeKind.Utc);
 
-    public static IEnumerable<object[]> EventTypes() => typeof(IBusinessEvent).Assembly.GetTypes()
-        .Where(type => type.IsClass && !type.IsAbstract && typeof(IBusinessEvent).IsAssignableFrom(type))
+    public static IEnumerable<object[]> EventTypes() => typeof(Notice).Assembly.GetTypes()
+        .Where(type => type.IsClass && !type.IsAbstract && typeof(Notice).IsAssignableFrom(type))
         .SelectMany(type => new[] { new object[] { type, UserRole.Student }, new object[] { type, UserRole.Tutor } });
 
     [Theory]
@@ -78,7 +78,7 @@ public class EmailTemplatesTests
     [Fact]
     public void DynamicText_IsEncodedAndCannotCreateMarkup()
     {
-        var message = BusinessEmailTemplates.Create(new TutorApplicationRejectedEvent(Guid.NewGuid(), Guid.NewGuid(), "Lý do <script>alert('x')</script> & phản hồi"), "<img src=x onerror=alert(1)>", UserRole.Tutor, "/tutor/application", TestSiteUrl);
+        var message = BusinessEmailTemplates.Create(new TutorApplicationRejectedNotice(Guid.NewGuid(), Guid.NewGuid(), "Lý do <script>alert('x')</script> & phản hồi"), "<img src=x onerror=alert(1)>", UserRole.Tutor, "/tutor/application", TestSiteUrl);
         Assert.DoesNotContain("<script>", message.Html);
         Assert.DoesNotContain("<img src=x", message.Html);
         Assert.Contains("&lt;script&gt;", message.Html);
@@ -101,7 +101,7 @@ public class EmailTemplatesTests
     public void FinancialEmail_KeepsAmountsAndResolvedLink()
     {
         var id = Guid.NewGuid();
-        var message = BusinessEmailTemplates.Create(new EarningCreatedEvent(id, id, id, new(3_200_000), new(320_000), new(2_880_000), id), "Minh Anh", UserRole.Tutor, $"/tutor/wallet?tab=history&recordId={id}", TestSiteUrl);
+        var message = BusinessEmailTemplates.Create(new EarningCreatedNotice(id, id, id, new(3_200_000), new(320_000), new(2_880_000), id), "Minh Anh", UserRole.Tutor, $"/tutor/wallet?tab=history&recordId={id}", TestSiteUrl);
         var text = WebUtility.HtmlDecode(message.Html);
         Assert.Contains("3.200.000 ₫", text);
         Assert.Contains("320.000 ₫", text);
@@ -114,7 +114,7 @@ public class EmailTemplatesTests
     public void RescheduleEmail_ShowsBothPreviousAndNewTimes()
     {
         var id = Guid.NewGuid();
-        var message = BusinessEmailTemplates.Create(new SessionRescheduledEvent(id, id, id, id, UtcTime, UtcTime.AddHours(1), UtcTime.AddDays(1), UtcTime.AddDays(1).AddHours(1)), "Minh Anh", UserRole.Student, "/sessions/" + id, TestSiteUrl);
+        var message = BusinessEmailTemplates.Create(new SessionRescheduledNotice(id, id, id, id, UtcTime, UtcTime.AddHours(1), UtcTime.AddDays(1), UtcTime.AddDays(1).AddHours(1)), "Minh Anh", UserRole.Student, "/sessions/" + id, TestSiteUrl);
         var text = WebUtility.HtmlDecode(message.Html);
         Assert.Contains("09:30, 05/11/2026", text);
         Assert.Contains("10:30, 05/11/2026", text);
@@ -126,7 +126,7 @@ public class EmailTemplatesTests
     public void ResolutionEmail_UsesReadableDecision()
     {
         var id = Guid.NewGuid();
-        var message = BusinessEmailTemplates.Create(new DisputeResolvedEvent(id, id, id, id, "StudentWinsPartialRefund"), "Minh Anh", UserRole.Student, "/app/disputes/" + id, TestSiteUrl);
+        var message = BusinessEmailTemplates.Create(new DisputeResolvedNotice(id, id, id, id, "StudentWinsPartialRefund"), "Minh Anh", UserRole.Student, "/app/disputes/" + id, TestSiteUrl);
         Assert.DoesNotContain("StudentWinsPartialRefund", message.Html);
         Assert.Contains("Hoàn một phần học phí", WebUtility.HtmlDecode(message.Html));
     }
@@ -141,7 +141,7 @@ public class EmailTemplatesTests
             EmailTemplates.Welcome("Minh Anh", "owner@example.com", UserRole.Student, UtcTime, invalidSiteUrl));
     }
 
-    private static IBusinessEvent Sample(Type type)
+    private static Notice Sample(Type type)
     {
         var constructor = type.GetConstructors().OrderByDescending(value => value.GetParameters().Length).First();
         var values = constructor.GetParameters().Select(parameter => parameter.HasDefaultValue ? parameter.DefaultValue
@@ -151,6 +151,6 @@ public class EmailTemplatesTests
             : parameter.ParameterType == typeof(MoneyDto) ? new MoneyDto(250_000)
             : parameter.ParameterType == typeof(string) ? "Thông tin phản hồi"
             : null).ToArray();
-        return (IBusinessEvent)constructor.Invoke(values);
+        return (Notice)constructor.Invoke(values);
     }
 }

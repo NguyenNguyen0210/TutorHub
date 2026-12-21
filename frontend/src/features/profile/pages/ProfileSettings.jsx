@@ -1,3 +1,4 @@
+import TutorResume from '@/features/tutor-resume/TutorResume';
 import React, { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuthStore } from '@/features/auth/store/authStore';
@@ -207,7 +208,7 @@ export default function ProfileSettings() {
       {teaching && <section className="space-y-5 border-t border-border pt-5">
         <CardHeader title="Hồ sơ giảng dạy" subtitle="Thông tin chuyên môn hiển thị trong hồ sơ gia sư." />
         <Field label="Số năm kinh nghiệm" htmlFor="profile-experience" error={fieldError('experienceYears')}><Input id="profile-experience" type="number" min={0} max={60} disabled={saving} value={draft.experienceYears} onChange={event => change('experienceYears', event.target.value)} onBlur={() => blur('experienceYears')} /></Field>
-        <Field label="Học vấn & Bằng cấp chuyên môn" htmlFor="profile-education"><Input id="profile-education" maxLength={1000} value={draft.education} disabled={saving} onChange={event => change('education', event.target.value)} /></Field>
+        <Field label="Giới thiệu học vấn (tự khai)" htmlFor="profile-education"><Input id="profile-education" maxLength={1000} value={draft.education} disabled={saving} onChange={event => change('education', event.target.value)} /></Field>
         <Field label="Giới thiệu và phương pháp giảng dạy" htmlFor="profile-bio"><Textarea id="profile-bio" maxLength={2000} rows={4} value={draft.bio} disabled={saving} onChange={event => change('bio', event.target.value)} /></Field>
       </section>}
       {saveError && <p role="alert" className="rounded-xl bg-danger-subtle p-3 text-sm text-danger-strong">{saveError}</p>}
@@ -262,6 +263,6 @@ export default function ProfileSettings() {
   return <div className="mx-auto max-w-3xl space-y-6 py-2 sm:py-4">
     <header className="flex flex-wrap items-start justify-between gap-4"><div><h1 className="text-headline-page text-fg">Cài đặt tài khoản</h1><p className="mt-2 text-body-reg text-fg-secondary">Quản lý hồ sơ cá nhân và bảo mật tài khoản.</p></div><Badge variant="neutral">{role === 'Tutor' ? 'Gia sư' : role === 'Admin' ? 'Quản trị viên' : 'Học viên'}</Badge></header>
     <Tabs value={searchParams.get('tab') === 'password' ? 'password' : 'profile'} onChange={tab => setSearchParams(previous => { const next = new URLSearchParams(previous); next.set('tab', tab); return next; }, { replace: true })}
-      tabs={[{ key: 'profile', label: 'Hồ sơ cá nhân', icon: <Icon name="person" size="sm" />, content: <div className="space-y-6">{profileForm}{payoutCard}</div> }, { key: 'password', label: 'Đổi mật khẩu', icon: <Icon name="lock" size="sm" />, content: passwordForm }]} />
+      tabs={[{ key: 'profile', label: 'Hồ sơ cá nhân', icon: <Icon name="person" size="sm" />, content: <div className="space-y-6">{profileForm}{teaching && <TutorResume />}{payoutCard}</div> }, { key: 'password', label: 'Đổi mật khẩu', icon: <Icon name="lock" size="sm" />, content: passwordForm }]} />
   </div>;
 }

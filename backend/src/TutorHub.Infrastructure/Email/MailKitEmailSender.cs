@@ -93,11 +93,10 @@ public class MailKitEmailSender : IEmailSender
 
         await client.SendAsync(message, cancellationToken);
 
-        // Once SMTP SendAsync succeeds, a disconnect failure must not fail the delivery
-        // and cause a duplicate retry on the next poll.
+        // SMTP has already accepted the message when disconnect starts.
         try
         {
-            await client.DisconnectAsync(true, CancellationToken.None);
+            await client.DisconnectAsync(true, cancellationToken);
         }
         catch (Exception disconnectEx)
         {
