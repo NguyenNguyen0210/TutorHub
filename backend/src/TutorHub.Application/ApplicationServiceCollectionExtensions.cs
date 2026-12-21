@@ -6,14 +6,13 @@ using Microsoft.Extensions.DependencyInjection;
 using TutorHub.Application.Common.Behaviors;
 using TutorHub.Application.Common.Security;
 using TutorHub.Application.Features.Auth;
-using TutorHub.Application.Features.Enrollments;
+using TutorHub.Application.Features.Enrollments.Common;
 using TutorHub.Application.Features.Notifications;
 using TutorHub.Application.Features.Reviews;
 using TutorHub.Application.Features.Sessions.Payouts;
 using TutorHub.Application.Features.Sessions.Scheduling;
-using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.StudentWallets;
-using TutorHub.Application.Features.Wallets;
+using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Options;
 
 namespace TutorHub.Application;
@@ -35,20 +34,30 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton<IFileFormatInspector>(_ => FileSignatureValidator.CreateInspector());
 
         services.AddAuthUseCases();
-        services.AddEnrollmentActivation();
-        services.AddSessionScheduling();
         services.AddEnrollmentReviews();
-        services.AddWalletWithdrawals();
         services.AddStudentWalletTopUps();
-        services.AddOptions<EmailOptions>()
-            .BindConfiguration(EmailOptions.SectionName)
-            .ValidateDataAnnotations()
-            .ValidateOnStart();
 
+        AddValidatedOptions<PlatformFeeOptions>(services, PlatformFeeOptions.SectionName);
+        AddValidatedOptions<SchedulingOptions>(services, SchedulingOptions.SectionName);
+        AddValidatedOptions<WithdrawalOptions>(services, WithdrawalOptions.SectionName);
+        AddValidatedOptions<EmailOptions>(services, EmailOptions.SectionName);
+
+        services.AddTransient<SessionSchedulePolicy>();
+        services.AddScoped<IEnrollmentActivationService, EnrollmentActivationService>();
+        services.AddScoped<IEnrollmentCancellationService, EnrollmentCancellationService>();
         services.AddScoped<NotificationService>();
         services.AddScoped<ISessionPayoutService, SessionPayoutService>();
         services.AddScoped<IStudentWalletService, StudentWalletService>();
 
         return services;
+    }
+
+    private static void AddValidatedOptions<TOptions>(IServiceCollection services, string sectionName)
+        where TOptions : class
+    {
+        services.AddOptions<TOptions>()
+            .BindConfiguration(sectionName)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
     }
 }

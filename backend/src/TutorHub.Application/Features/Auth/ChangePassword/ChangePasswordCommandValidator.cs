@@ -13,7 +13,7 @@ public class ChangePasswordCommandValidator : AbstractValidator<ChangePasswordCo
         RuleFor(x => x.NewPassword)
             .NotEmpty().WithMessage("New password is required.")
             .MinimumLength(PasswordPolicy.MinimumLength).WithMessage("New password must be at least {MinLength} characters long.")
-            .Must(PasswordByteLimit.IsWithinBcryptByteLimit)
+            .Must(PasswordPolicy.IsWithinBcryptByteLimit)
             .WithMessage("Password must not exceed 72 UTF-8 bytes.")
             .NotEqual(x => x.CurrentPassword).WithMessage("New password must be different from current password.");
     }

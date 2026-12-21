@@ -48,8 +48,9 @@ for the student two hours before expiry. Cancellation, an issue report, payout o
 cancels pending reminders. Historical rows keep their final status.
 
 `SessionReminderJob` scans each minute and drains due rows in pages of 100 with up to four independent
-scopes at a time. Each transaction locks the session first and then the reminder. It rechecks the
-current schedule and eligibility, skips stale reminders and expires those past their deadline.
+scopes at a time. Each transaction locks the session row (`FOR UPDATE`), which all reminder writers share
+as their coordination point, then re-reads the reminder by ID, session, `Pending` status, due time, and
+current schedule. It skips stale reminders and expires those past their deadline.
 The worker commits the in-app notifications and the `Processed` status together, then awaits SignalR
 and email delivery. A failed transaction leaves work pending until a later scan. Processed records
 confirm in-app creation only. The direct delivery policy above still applies.

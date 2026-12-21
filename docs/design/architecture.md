@@ -70,7 +70,7 @@ These rules are enforced automatically by `TutorHub.ArchitectureTests` (`Depende
    - Uses abstractions under `Abstractions/` (`IAppDbContext`, `ITransactionLock`, `ICurrentUserService`, `IEmailSender`, `IPaymentGateway`, `IObjectStorageService`, `IIdempotencyStore`, `IClock`).
    - Must **not** reference `TutorHub.Infrastructure`, `TutorHub.Api`, or `Serilog`.
 3. **`TutorHub.Infrastructure`**
-   - Implements persistence (`AppDbContext`), concurrency (`PostgresTransactionLock` / `PostgresAdvisoryLock`), Redis password reset storage, VNPay, Cloudflare R2, MailKit email, and 5 hosted background jobs (`AutoPayoutJob`, `BookingTimeoutBackgroundService`, `SessionReminderJob`, `RefreshTokenCleanupJob`, `IdempotencyCleanupJob`).
+   - Implements persistence (`AppDbContext`), concurrency (`PostgresTransactionLock`), Redis password reset storage, VNPay, Cloudflare R2, MailKit email, and 5 hosted background jobs (`AutoPayoutJob`, `BookingTimeoutBackgroundService`, `SessionReminderJob`, `RefreshTokenCleanupJob`, `IdempotencyCleanupJob`).
    - Must **not** reference `TutorHub.Api`.
 4. **`TutorHub.Api`**
    - Composition root and inbound adapter layer: REST controllers (`Controllers/`, `Controllers/Admin/`, `Controllers/Dev/`), SignalR hubs (`Realtime/`), JWT auth & `CurrentUserService` (`Authentication/`), Serilog & correlation (`Logging/`), `[Idempotent]` filter (`Idempotency/`), CORS (`Cors/`), and `GlobalExceptionHandler` (`Exceptions/`).

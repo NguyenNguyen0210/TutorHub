@@ -22,7 +22,7 @@ public class TutorSessionParticipantTests(IntegrationWebApplicationFactory facto
         SetCurrentUser(student.Id, UserRole.Student);
         var bookingDto = await SendAsync(new CreateBookingCommand(service.Id));
         var booking = await Db.Bookings.Include(b => b.StudentProfile).Include(b => b.TutorProfile).SingleAsync(b => b.Id == bookingDto.Id);
-        await Scope.ServiceProvider.GetRequiredService<IEnrollmentActivationService>().ActivateAsync(booking, DateTime.UtcNow, CancellationToken.None);
+        await Scope.ServiceProvider.GetRequiredService<IEnrollmentActivationService>().ActivateAsync(booking, DateTime.UtcNow);
         booking.MarkPaid(DateTime.UtcNow);
         await Db.SaveChangesAsync();
         SetCurrentUser(tutorUser.Id, UserRole.Tutor);

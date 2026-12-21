@@ -1,10 +1,13 @@
 using System.Globalization;
 using FluentAssertions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using TutorHub.Application.Abstractions.Auditing;
 using TutorHub.Application.Abstractions.Payments;
+using TutorHub.Application.Options;
 using TutorHub.Application.Features.Bookings.CreateBooking;
 using TutorHub.Application.Features.Bookings.CancelBooking;
 using TutorHub.Application.Features.Bookings.ProcessBookingTimeouts;
@@ -12,6 +15,8 @@ using TutorHub.Application.Features.Enrollments.Common;
 using TutorHub.Application.Features.Payments.HandlePaymentWebhook;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
+using TutorHub.Infrastructure.Auditing;
+using TutorHub.Infrastructure.Persistence;
 
 namespace TutorHub.Api.IntegrationTests;
 
@@ -265,19 +270,117 @@ public class LatePaymentWebhookTests : IntegrationTestBase
                 new HandlePaymentWebhookCommand(BuildSuccessIpn(payment)), CancellationToken.None);
         }
 
-        await using var blocker = await Db.Database.BeginTransactionAsync();
-        await Db.Bookings.FromSqlInterpolated(
-            $"SELECT * FROM \"Bookings\" WHERE \"Id\" = {booking.Id} FOR UPDATE")
-            .AsNoTracking().FirstAsync();
-        var firstTask = ProcessAsync(first);
-        var secondTask = ProcessAsync(second);
-        await Task.Delay(100);
+        var connString = Db.Database.GetConnectionString()!;
+        await using var blockerCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
+        await using var blocker = await blockerCtx.Database.BeginTransactionAsync();
+        await blockerCtx.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {booking.Id} FOR UPDATE");
+        var firstTask = Task.Run(() => ProcessAsync(first));
+        var secondTask = Task.Run(() => ProcessAsync(second));
+        await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), firstTask, secondTask);
         await blocker.CommitAsync();
 
-        (await Task.WhenAll(firstTask, secondTask)).Should().OnlyContain(a => a.Code == "00");
+        (await Task.WhenAll(firstTask, secondTask).WaitAsync(TimeSpan.FromSeconds(15))).Should().OnlyContain(a => a.Code == "00");
         (await Db.Enrollments.AsNoTracking().CountAsync(e => e.BookingId == booking.Id)).Should().Be(1);
         (await Db.Transactions.AsNoTracking().CountAsync(t => t.BookingId == booking.Id &&
             t.Type == TransactionType.StudentRefund && t.SettlementRequired)).Should().Be(1);
+    }
+
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
+    public async Task BookingWebhook_LocksOnlyBooking_NotTransaction_AndSurvivesBarrieredDuplicateAndTimeoutRaces()
+    {
+        var connString = Db.Database.GetConnectionString()!;
+
+        // Part 1: Verify via SQL interceptor that HandleBookingWebhookAsync locks Bookings FOR UPDATE
+        //         and does NOT issue a redundant FOR UPDATE on Transactions.
+        var (booking1, tx1) = await SeedNonHoldingBookingAsync(BookingStatus.Holding, CancelledBy.System);
+        tx1.Status = TransactionStatus.Pending;
+        await Db.SaveChangesAsync();
+        Db.ChangeTracker.Clear();
+
+        var recorder = new SqlCommandRecorder();
+        var recordedOpts = new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql(connString)
+            .AddInterceptors(recorder)
+            .Options;
+        await using (var recordedCtx = new AppDbContext(recordedOpts, clock: StubIntegrationClock.Instance))
+        {
+            var activation = new EnrollmentActivationService(
+                recordedCtx,
+                Scope.ServiceProvider.GetRequiredService<IOptions<PlatformFeeOptions>>());
+            var handler = new HandlePaymentWebhookCommandHandler(
+                new RecordingEmailSender().CreateService(recordedCtx),
+                recordedCtx,
+                StubIntegrationClock.Instance,
+                new AlwaysValidPaymentGateway(),
+                activation,
+                new AuditLogService(recordedCtx, new HttpContextAccessor(), StubIntegrationClock.Instance),
+                NullLogger<HandlePaymentWebhookCommandHandler>.Instance);
+
+            var ack = await handler.Handle(new HandlePaymentWebhookCommand(BuildSuccessIpn(tx1)), CancellationToken.None);
+            ack.Code.Should().Be("00");
+        }
+
+        recorder.Commands.Count(sql =>
+            sql.Contains("FROM \"Bookings\"", StringComparison.OrdinalIgnoreCase) &&
+            sql.Contains("FOR UPDATE", StringComparison.OrdinalIgnoreCase)).Should().Be(1);
+        recorder.Commands.Count(sql =>
+            sql.Contains("FROM \"Transactions\"", StringComparison.OrdinalIgnoreCase) &&
+            sql.Contains("FOR UPDATE", StringComparison.OrdinalIgnoreCase)).Should().Be(0);
+
+        // Part 2: Barriered IPN racing ProcessBookingTimeouts on an expired Holding booking ->
+        //         regardless of order, booking ends Paid with exactly 1 Enrollment and 0 lost payments.
+        var (booking2, tx2) = await SeedNonHoldingBookingAsync(BookingStatus.Holding, CancelledBy.System);
+        tx2.Status = TransactionStatus.Pending;
+        booking2.HoldingExpiresAt = StubIntegrationClock.Instance.UtcNow.AddMinutes(-5);
+        await Db.SaveChangesAsync();
+        Db.ChangeTracker.Clear();
+
+        await using (var blockerCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        await using (var blockerTx = await blockerCtx.Database.BeginTransactionAsync())
+        {
+            await blockerCtx.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {booking2.Id} FOR UPDATE");
+
+            var ipnTask = Task.Run(async () =>
+            {
+                using var scope = Factory.Services.CreateScope();
+                var ctx = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                var handler = new HandlePaymentWebhookCommandHandler(
+                    new RecordingEmailSender().CreateService(ctx),
+                    ctx,
+                    StubIntegrationClock.Instance,
+                    new AlwaysValidPaymentGateway(),
+                    scope.ServiceProvider.GetRequiredService<IEnrollmentActivationService>(),
+                    scope.ServiceProvider.GetRequiredService<IAuditLogService>(),
+                    NullLogger<HandlePaymentWebhookCommandHandler>.Instance);
+                return await handler.Handle(new HandlePaymentWebhookCommand(BuildSuccessIpn(tx2)), CancellationToken.None);
+            });
+
+            var timeoutTask = Task.Run(async () =>
+            {
+                using var scope = Factory.Services.CreateScope();
+                var ctx = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                var handler = new ProcessBookingTimeoutsCommandHandler(
+                    ctx,
+                    NullLogger<ProcessBookingTimeoutsCommandHandler>.Instance,
+                    StubIntegrationClock.Instance);
+                return await handler.Handle(new ProcessBookingTimeoutsCommand(), CancellationToken.None);
+            });
+
+            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), ipnTask, timeoutTask);
+            await blockerTx.CommitAsync();
+
+            var ack = await ipnTask.WaitAsync(TimeSpan.FromSeconds(15));
+            await timeoutTask.WaitAsync(TimeSpan.FromSeconds(15));
+            ack.Code.Should().Be("00");
+        }
+
+        await using var verifyCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
+        (await verifyCtx.Bookings.AsNoTracking().SingleAsync(b => b.Id == booking2.Id)).Status.Should().Be(BookingStatus.Paid);
+        (await verifyCtx.Enrollments.AsNoTracking().CountAsync(e => e.BookingId == booking2.Id)).Should().Be(1);
+        (await verifyCtx.Transactions.AsNoTracking().CountAsync(t => t.BookingId == booking2.Id && t.Type == TransactionType.StudentRefund)).Should().Be(0);
     }
 
     [Theory]
@@ -291,7 +394,7 @@ public class LatePaymentWebhookTests : IntegrationTestBase
         {
             tx.Status = TransactionStatus.Pending;
             var enrollment = await Scope.ServiceProvider.GetRequiredService<IEnrollmentActivationService>()
-                .ActivateAsync(booking, DateTime.UtcNow, CancellationToken.None);
+                .ActivateAsync(booking, DateTime.UtcNow);
             enrollmentId = enrollment.Id;
             await Db.SaveChangesAsync();
         }

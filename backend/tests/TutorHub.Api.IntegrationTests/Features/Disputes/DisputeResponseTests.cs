@@ -30,7 +30,7 @@ public class DisputeResponseTests(IntegrationWebApplicationFactory factory) : In
         SetCurrentUser(student.Id, UserRole.Student);
         var dto = await SendAsync(new CreateBookingCommand(service.Id));
         var booking = await Db.Bookings.Include(x => x.StudentProfile).Include(x => x.TutorProfile).FirstAsync(x => x.Id == dto.Id);
-        await Scope.ServiceProvider.GetRequiredService<IEnrollmentActivationService>().ActivateAsync(booking, DateTime.UtcNow, CancellationToken.None);
+        await Scope.ServiceProvider.GetRequiredService<IEnrollmentActivationService>().ActivateAsync(booking, DateTime.UtcNow);
         booking.MarkPaid(DateTime.UtcNow);
         await Db.SaveChangesAsync();
         var session = await Db.Sessions.FirstAsync(x => x.Enrollment.BookingId == booking.Id && x.SessionNumber == 1);

@@ -11,48 +11,58 @@ namespace TutorHub.Application.UnitTests.Features.Sessions.Scheduling;
 
 public class SessionSchedulePolicyTests
 {
-    [Fact]
-    public void RequireNotice_RejectsStartInsideNoticeWindow()
+    [Theory]
+    [InlineData("scheduled")]
+    [InlineData("rescheduled")]
+    [InlineData("cancelled")]
+    public void RequireMinimumNotice_RejectsStartInsideNoticeWindow_WithOperationName(string operation)
     {
         var policy = new SessionSchedulePolicy(OptionsWithNoticeHours(24), FixedClock(Utc(2026, 9, 26, 10, 0)));
         var ex = Assert.Throws<BadRequestException>(() =>
-            policy.RequireSchedulable(Utc(2026, 9, 27, 9, 0), Utc(2026, 9, 27, 10, 0)));
-        Assert.Contains(ex.Errors, e => e.Contains("24"));
+            policy.RequireMinimumNotice(Utc(2026, 9, 27, 9, 0), Utc(2026, 9, 27, 10, 0), operation));
+        Assert.Contains(ex.Errors, e => e.Contains("24") && e.Contains(operation));
     }
 
     [Fact]
-    public void RequireSchedulable_AcceptsStartBeyondNoticeWindow()
+    public void RequireMinimumNotice_AcceptsStartAtOrBeyondNoticeWindow()
     {
         var policy = new SessionSchedulePolicy(OptionsWithNoticeHours(24), FixedClock(Utc(2026, 9, 26, 10, 0)));
 
         // Exactly on the boundary (start == now + 24h) is allowed; beyond is allowed.
-        policy.RequireSchedulable(Utc(2026, 9, 27, 10, 0), Utc(2026, 9, 27, 11, 0));
-        policy.RequireSchedulable(Utc(2026, 9, 27, 11, 0), Utc(2026, 9, 27, 12, 0));
+        policy.RequireMinimumNotice(Utc(2026, 9, 27, 10, 0), Utc(2026, 9, 27, 11, 0));
+        policy.RequireMinimumNotice(Utc(2026, 9, 27, 11, 0), Utc(2026, 9, 27, 12, 0));
     }
 
     [Theory]
     [InlineData(2026, 9, 27, 10, 0, 2026, 9, 27, 10, 0)] // end == start
     [InlineData(2026, 9, 27, 11, 0, 2026, 9, 27, 10, 0)] // end < start
-    public void RequireSchedulable_RejectsEndAtOrBeforeStart(
+    public void RequireMinimumNotice_RejectsEndAtOrBeforeStart(
         int sY, int sM, int sD, int sH, int sMin,
         int eY, int eM, int eD, int eH, int eMin)
     {
         var policy = new SessionSchedulePolicy(OptionsWithNoticeHours(0), FixedClock(Utc(2026, 9, 26, 10, 0)));
 
         Assert.Throws<BadRequestException>(() =>
-            policy.RequireSchedulable(Utc(sY, sM, sD, sH, sMin), Utc(eY, eM, eD, eH, eMin)));
+            policy.RequireMinimumNotice(Utc(sY, sM, sD, sH, sMin), Utc(eY, eM, eD, eH, eMin)));
     }
 
     [Theory]
     [InlineData(DateTimeKind.Unspecified)]
     [InlineData(DateTimeKind.Local)]
-    public void RequireSchedulable_RejectsNonUtcKind(DateTimeKind kind)
+    public void RequireMinimumNotice_RejectsNonUtcKind(DateTimeKind kind)
     {
         var policy = new SessionSchedulePolicy(OptionsWithNoticeHours(2), FixedClock(Utc(2026, 9, 26, 10, 0)));
         var start = new DateTime(2026, 9, 27, 10, 0, 0, kind);
         var end = new DateTime(2026, 9, 27, 11, 0, 0, kind);
 
-        Assert.Throws<BadRequestException>(() => policy.RequireSchedulable(start, end));
+        Assert.Throws<BadRequestException>(() => policy.RequireMinimumNotice(start, end));
+    }
+
+    [Fact]
+    public void Constructor_RejectsNegativeMinimumNoticeHours()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new SessionSchedulePolicy(OptionsWithNoticeHours(-1), FixedClock(Utc(2026, 9, 26, 10, 0))));
     }
 
     [Fact]

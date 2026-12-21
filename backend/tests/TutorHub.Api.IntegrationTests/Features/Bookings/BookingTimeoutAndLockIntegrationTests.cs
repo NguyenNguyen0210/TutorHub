@@ -18,14 +18,16 @@ public class BookingTimeoutAndLockIntegrationTests : IntegrationTestBase
     {
         var txLock = Factory.Services.GetRequiredService<ITransactionLock>();
 
-        var actAdvisory = () => txLock.AcquireAsync(Db, "test:no-tx", CancellationToken.None);
         var actRow = () => txLock.LockRowAsync(Db, $"SELECT 1", CancellationToken.None);
+        var actRowIds = () => txLock.LockRowIdsAsync(Db, $"SELECT \"Id\" AS \"Value\" FROM \"Users\" WHERE FALSE", CancellationToken.None);
 
-        await actAdvisory.Should().ThrowAsync<InvalidOperationException>();
         await actRow.Should().ThrowAsync<InvalidOperationException>();
+        await actRowIds.Should().ThrowAsync<InvalidOperationException>();
 
         await using var tx = await txLock.BeginTransactionAsync(Db, CancellationToken.None);
-        await txLock.AcquireAsync(Db, "test:with-tx", CancellationToken.None);
+        await txLock.LockRowAsync(Db, $"SELECT 1", CancellationToken.None);
+        var locked = await txLock.LockRowIdsAsync(Db, $"SELECT \"Id\" AS \"Value\" FROM \"Users\" WHERE FALSE", CancellationToken.None);
+        locked.Should().BeEmpty();
         await tx!.CommitAsync();
     }
 

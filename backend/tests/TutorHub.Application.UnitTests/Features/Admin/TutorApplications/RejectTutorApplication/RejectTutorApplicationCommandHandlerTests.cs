@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using Moq;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Abstractions.Auditing;
@@ -21,7 +22,7 @@ public class RejectTutorApplicationCommandHandlerTests
     public RejectTutorApplicationCommandHandlerTests()
     {
         _contextMock.Setup(c => c.Notifications).Returns(MockDbSetHelper.CreateMockDbSet(new List<Notification>()).Object);
-        _handler = new RejectTutorApplicationCommandHandler(new RecordingEmailSender().CreateService(_contextMock.Object), _contextMock.Object, _currentUser, NoOpTransactionLock.Instance, _auditLogMock.Object);
+        _handler = new RejectTutorApplicationCommandHandler(new RecordingEmailSender().CreateService(_contextMock.Object), _contextMock.Object, _currentUser, _auditLogMock.Object);
     }
 
     [Fact]
@@ -178,5 +179,33 @@ public class RejectTutorApplicationCommandHandlerTests
             .WithMessage("*Only Pending applications can be rejected*");
 
         _contextMock.Verify(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Handle_WhenStatusConcurrencyTokenConflicts_ShouldThrowConflictException()
+    {
+        var adminId = Guid.NewGuid();
+        _currentUser.Set(adminId, UserRole.Admin);
+        var user = new UserBuilder().WithRole(UserRole.Student).Build();
+        _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { user }).Object);
+
+        var pendingApp = new TutorApplication
+        {
+            Id = Guid.NewGuid(),
+            UserId = user.Id,
+            User = user,
+            Bio = "Bio",
+            Education = "Edu",
+            ExperienceYears = 2,
+            SubmittedAt = DateTime.UtcNow
+        };
+
+        _contextMock.Setup(c => c.TutorApplications).Returns(MockDbSetHelper.CreateMockDbSet(new List<TutorApplication> { pendingApp }).Object);
+        _contextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new DbUpdateConcurrencyException("Concurrent status update"));
+
+        var act = () => _handler.Handle(new RejectTutorApplicationCommand(pendingApp.Id, "Incomplete docs"), CancellationToken.None);
+
+        await act.Should().ThrowAsync<ConflictException>();
     }
 }

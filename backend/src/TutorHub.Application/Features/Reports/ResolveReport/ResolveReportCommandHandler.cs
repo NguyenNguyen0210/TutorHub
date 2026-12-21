@@ -6,7 +6,7 @@ using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Features.Bookings.DTOs;
 using TutorHub.Application.Features.Notifications;
 using TutorHub.Application.Features.Reports.DTOs;
-using TutorHub.Application.Features.Tutors.Common;
+using TutorHub.Application.Features.Users.Common;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 
@@ -89,49 +89,29 @@ public class ResolveReportCommandHandler : IRequestHandler<ResolveReportCommand,
 
         // 2. Pure Trust & Safety Enforcement - Zero Financial Mutation
         // Uses domain transitions + revokes refresh tokens so suspend/ban takes effect immediately.
-        if (report.ReportedUserId.HasValue)
+        // Lock order: Reports (already held) -> Users (Admin set ORDER BY Id for Admins, or target row for Student/Tutor).
+        if (report.ReportedUserId.HasValue &&
+            (request.Decision == ReportDecision.SuspendUser || request.Decision == ReportDecision.BanUser))
         {
-            var reportedUser = await _context.Users
-                .FirstOrDefaultAsync(u => u.Id == report.ReportedUserId.Value, cancellationToken);
+            var actionVerb = request.Decision == ReportDecision.SuspendUser ? "suspend" : "ban";
+            var reportedUser = await UserModerationLockHelper.LockAndValidateTargetForDisableAsync(
+                _context,
+                _transactionLock,
+                report.ReportedUserId.Value,
+                userId,
+                actionVerb,
+                includeTutorApplications: false,
+                cancellationToken);
 
             if (reportedUser != null)
             {
-                // Safety guards: self-lockout & last active admin protection
-                if (request.Decision == ReportDecision.SuspendUser || request.Decision == ReportDecision.BanUser)
-                {
-                    await _transactionLock.AcquireAsync(_context, "admin:last-active", cancellationToken);
-                    if (_transactionLock.IsPostgres(_context))
-                    {
-                        await _context.Users.Entry(reportedUser).ReloadAsync(cancellationToken);
-                    }
-
-                    if (reportedUser.Id == userId)
-                    {
-                        throw new ConflictException(request.Decision == ReportDecision.SuspendUser
-                            ? "Admin cannot suspend their own account."
-                            : "Admin cannot ban their own account.");
-                    }
-
-                    if (reportedUser.Role == UserRole.Admin && reportedUser.Status == AccountStatus.Active)
-                    {
-                        var activeAdminCount = await _context.Users
-                            .CountAsync(u => u.Role == UserRole.Admin && u.Status == AccountStatus.Active, cancellationToken);
-                        if (activeAdminCount <= 1)
-                        {
-                            throw new ConflictException(request.Decision == ReportDecision.SuspendUser
-                                ? "Cannot suspend the last active administrator on the platform."
-                                : "Cannot ban the last active administrator on the platform.");
-                        }
-                    }
-                }
-
                 try
                 {
                     if (request.Decision == ReportDecision.SuspendUser)
                     {
                         reportedUser.Suspend();
                     }
-                    else if (request.Decision == ReportDecision.BanUser)
+                    else
                     {
                         reportedUser.Ban();
                     }
@@ -141,25 +121,22 @@ public class ResolveReportCommandHandler : IRequestHandler<ResolveReportCommand,
                     throw new ConflictException(ex.Message);
                 }
 
-                if (request.Decision == ReportDecision.SuspendUser || request.Decision == ReportDecision.BanUser)
+                var activeTokens = await _context.RefreshTokens
+                    .Where(t => t.UserId == reportedUser.Id && t.RevokedAt == null && t.ExpiresAt > now)
+                    .ToListAsync(cancellationToken);
+                foreach (var token in activeTokens)
                 {
-                    var activeTokens = await _context.RefreshTokens
-                        .Where(t => t.UserId == reportedUser.Id && t.RevokedAt == null && t.ExpiresAt > now)
-                        .ToListAsync(cancellationToken);
-                    foreach (var token in activeTokens)
-                    {
-                        token.Revoke(now, RevocationReason.AccountDisabled);
-                    }
-
-                    await _auditLogService.LogAsync(
-                        action: request.Decision == ReportDecision.SuspendUser ? "USER_SUSPENDED" : "USER_BANNED",
-                        entityName: "User",
-                        entityId: reportedUser.Id.ToString(),
-                        userId: userId,
-                        oldValues: new { source = "TrustReport", reportId = report.Id },
-                        newValues: new { status = reportedUser.Status.ToString(), reportId = report.Id },
-                        cancellationToken: cancellationToken);
+                    token.Revoke(now, RevocationReason.AccountDisabled);
                 }
+
+                await _auditLogService.LogAsync(
+                    action: request.Decision == ReportDecision.SuspendUser ? "USER_SUSPENDED" : "USER_BANNED",
+                    entityName: "User",
+                    entityId: reportedUser.Id.ToString(),
+                    userId: userId,
+                    oldValues: new { source = "TrustReport", reportId = report.Id },
+                    newValues: new { status = reportedUser.Status.ToString(), reportId = report.Id },
+                    cancellationToken: cancellationToken);
             }
         }
 
@@ -244,7 +221,6 @@ public class ResolveReportCommandHandler : IRequestHandler<ResolveReportCommand,
             await _context.SaveChangesAsync(cancellationToken);
             if (transaction != null)
                 await transaction.CommitAsync(cancellationToken);
-            await _notifications.SendAsync(messages, cancellationToken);
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -252,6 +228,8 @@ public class ResolveReportCommandHandler : IRequestHandler<ResolveReportCommand,
                 await transaction.RollbackAsync(cancellationToken);
             throw new ConflictException("The reported review was already removed concurrently. Please retry.");
         }
+
+        await _notifications.SendAsync(messages, cancellationToken);
 
         var booking = report.Booking;
         var studentUser = booking?.StudentProfile?.User;

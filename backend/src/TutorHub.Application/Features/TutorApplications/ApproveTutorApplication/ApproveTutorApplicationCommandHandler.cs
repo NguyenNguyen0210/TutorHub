@@ -1,7 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Features.Notifications;
 using TutorHub.Application.Features.TutorApplications.DTOs;
@@ -14,7 +13,6 @@ public class ApproveTutorApplicationCommandHandler
     : IRequestHandler<ApproveTutorApplicationCommand, AdminTutorApplicationDto>
 {
     private readonly NotificationService _notifications;
-    private readonly ITransactionLock _transactionLock;
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly ICurrentUserService _currentUserService;
@@ -25,10 +23,8 @@ public class ApproveTutorApplicationCommandHandler
         IAppDbContext context,
         IClock clock,
         ICurrentUserService currentUserService,
-        ITransactionLock transactionLock,
         IAuditLogService? auditLogService = null)
     {
-        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
         _notifications = notifications;
         _context = context;
         _clock = clock;
@@ -42,11 +38,6 @@ public class ApproveTutorApplicationCommandHandler
     {
         var userId = _currentUserService.UserIdOrThrow();
 
-        await using var transaction = await _transactionLock.BeginTransactionAsync(_context, cancellationToken);
-        await _transactionLock.LockRowAsync(_context,
-            $"SELECT 1 FROM \"TutorApplications\" WHERE \"Id\" = {request.ApplicationId} FOR UPDATE",
-            cancellationToken);
-
         var application = await _context.TutorApplications
             .Include(a => a.User)
             .FirstOrDefaultAsync(a => a.Id == request.ApplicationId, cancellationToken);
@@ -56,7 +47,8 @@ public class ApproveTutorApplicationCommandHandler
 
         var previousStatus = application.Status.ToString();
 
-        // Domain invariant — throws if not Pending (serialized by FOR UPDATE on TutorApplications.Id)
+        // Domain invariant — throws if not Pending. TutorApplication.Status is an EF concurrency token,
+        // so concurrent Approve/Reject requests fail atomically at SaveChangesAsync without an explicit lock.
         application.Approve(userId);
 
         // Create TutorProfile from application snapshot
@@ -146,26 +138,22 @@ public class ApproveTutorApplicationCommandHandler
         try
         {
             await _context.SaveChangesAsync(cancellationToken);
-            if (transaction != null)
-                await transaction.CommitAsync(cancellationToken);
-            await _notifications.SendAsync(messages, cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new ConflictException(
+                "This tutor application was already reviewed concurrently.");
         }
         catch (DbUpdateException ex) when (ex.IsUniqueViolation(
             DbUpdateExceptionExtensions.TutorApplicationsActivePerUserIndex,
             DbUpdateExceptionExtensions.TutorProfilesUserIdIndex,
             DbUpdateExceptionExtensions.WalletsUserIdIndex))
         {
-            if (transaction != null)
-                await transaction.RollbackAsync(cancellationToken);
             throw new ConflictException(
                 "This user already has an approved tutor application, tutor profile, or wallet created concurrently. Please retry.");
         }
-        catch
-        {
-            if (transaction != null)
-                await transaction.RollbackAsync(cancellationToken);
-            throw;
-        }
+
+        await _notifications.SendAsync(messages, cancellationToken);
 
         return AdminTutorApplicationDto.From(application);
     }

@@ -31,27 +31,7 @@ public class AdminCancelEnrollmentCommandHandler : IRequestHandler<AdminCancelEn
                 EnrollmentId: request.EnrollmentId,
                 ActorUserId: userId,
                 CancelledBy: CancelledBy.Admin,
-                Reason: request.Reason,
-                EnforceMinimumNotice: false,
-                IgnoreQueryFilters: true,
-                ReferenceType: "AdminEnrollmentCancellation",
-                AuditAction: "ENROLLMENT_ADMIN_CANCELLED",
-                EscrowDebitDescription: "Admin hoàn học phí tạm giữ khi hủy khóa học",
-                StudentRefundDescription: "Admin hủy khóa học — hoàn học phí",
-                TransactionDescription: "Admin-cancelled enrollment refund",
-                ActiveDisputeConflictMessage: "Cannot cancel enrollment while sessions have active disputes. Please resolve all disputes first.",
-                ValidateAuthorizationAndStatus: enrollment =>
-                {
-                    if (enrollment.Status == EnrollmentStatus.Completed)
-                    {
-                        throw new ConflictException("Cannot cancel an enrollment that is already completed.");
-                    }
-
-                    if (enrollment.Status == EnrollmentStatus.Cancelled)
-                    {
-                        throw new ConflictException("Enrollment is already cancelled.");
-                    }
-                }),
+                Reason: request.Reason),
             cancellationToken);
     }
 }

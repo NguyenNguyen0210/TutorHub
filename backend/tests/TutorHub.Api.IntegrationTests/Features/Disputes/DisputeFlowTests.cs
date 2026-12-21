@@ -45,7 +45,7 @@ public class DisputeFlowTests : IntegrationTestBase
             .FirstAsync(b => b.Id == bookingDto.Id);
 
         var activation = Scope.ServiceProvider.GetRequiredService<IEnrollmentActivationService>();
-        await activation.ActivateAsync(booking, DateTime.UtcNow, CancellationToken.None);
+        await activation.ActivateAsync(booking, DateTime.UtcNow);
         booking.MarkPaid(DateTime.UtcNow);
         await Db.SaveChangesAsync();
 

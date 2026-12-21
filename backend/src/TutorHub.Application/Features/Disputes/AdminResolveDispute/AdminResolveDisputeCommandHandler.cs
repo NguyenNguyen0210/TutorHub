@@ -251,14 +251,16 @@ public class AdminResolveDisputeCommandHandler : IRequestHandler<AdminResolveDis
                 enrollment.StudentProfileId,
                 enrollment.StudentProfile.UserId,
                 allocation.StudentRefund,
-                "DisputeResolution",
-                dispute.Id,
-                $"Hoàn tiền giải quyết tranh chấp Buổi #{session.SessionNumber}",
                 now,
-                reason: null,
-                disputeId: dispute.Id,
-                createdByUserId: adminId,
-                cancellationToken: cancellationToken);
+                new WalletLedgerEntry(
+                    WalletTransactionType.RefundCredit,
+                    ReferenceType: "DisputeResolution",
+                    ReferenceId: dispute.Id,
+                    Description: $"Hoàn tiền giải quyết tranh chấp Buổi #{session.SessionNumber}",
+                    Reason: null,
+                    CreatedByUserId: adminId,
+                    DisputeId: dispute.Id),
+                cancellationToken);
 
             var refundTx = Transaction.CreateRefund(
                 bookingId: enrollment.BookingId,

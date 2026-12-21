@@ -173,6 +173,58 @@ public class ScheduleSessionCommandHandlerTests : IDisposable
 
         await act.Should().ThrowAsync<ConflictException>();
     }
+
+    [Theory]
+    [InlineData("10:00", "12:00", "10:30", "11:30", true)]  // Proposed wraps existing
+    [InlineData("10:30", "11:30", "10:00", "12:00", true)]  // Proposed is inside existing
+    [InlineData("10:00", "11:30", "11:00", "12:00", true)]  // Proposed overlaps start of existing
+    [InlineData("11:00", "12:30", "10:00", "11:30", true)]  // Proposed overlaps end of existing
+    [InlineData("10:00", "11:00", "10:00", "11:00", true)]  // Exact match
+    [InlineData("09:00", "10:00", "10:00", "11:00", false)] // Adjacent before (touches at 10:00)
+    [InlineData("11:00", "12:00", "10:00", "11:00", false)] // Adjacent after (touches at 11:00)
+    [InlineData("08:00", "09:00", "10:00", "11:00", false)] // Disjoint before
+    [InlineData("12:00", "13:00", "10:00", "11:00", false)] // Disjoint after
+    public async Task Handle_EvaluatesHalfOpenIntervalOverlapAgainstExistingScheduledSession(
+        string propStart, string propEnd, string existStart, string existEnd, bool expectedOverlap)
+    {
+        var proposedStart = DateTime.Parse($"2026-09-29T{propStart}:00Z").ToUniversalTime();
+        var proposedEnd = DateTime.Parse($"2026-09-29T{propEnd}:00Z").ToUniversalTime();
+        var existingStart = DateTime.Parse($"2026-09-29T{existStart}:00Z").ToUniversalTime();
+        var existingEnd = DateTime.Parse($"2026-09-29T{existEnd}:00Z").ToUniversalTime();
+
+        var (session, enrollment, _, tutorUser) = await SeedAggregateAsync();
+        var trackedEnrollment = await _context.Enrollments.FindAsync(enrollment.Id);
+        trackedEnrollment!.SessionDurationMinutes = (int)(proposedEnd - proposedStart).TotalMinutes;
+
+        var existing = new Session
+        {
+            Id = Guid.NewGuid(),
+            EnrollmentId = enrollment.Id,
+            Enrollment = null!,
+            SessionNumber = 2,
+            SessionPrice = 333_333m
+        };
+        existing.Schedule(existingStart, existingEnd);
+        _context.Sessions.Add(existing);
+        await _context.SaveChangesAsync();
+        _context.ChangeTracker.Clear();
+
+        _currentUserService.Set(tutorUser.Id, UserRole.Tutor);
+        var command = new ScheduleSessionCommand(session.Id, proposedStart, proposedEnd);
+
+        if (expectedOverlap)
+        {
+            var act = () => CreateHandler().Handle(command, CancellationToken.None);
+            await act.Should().ThrowAsync<ConflictException>();
+        }
+        else
+        {
+            var result = await CreateHandler().Handle(command, CancellationToken.None);
+            result.Status.Should().Be(SessionStatus.Scheduled);
+            result.StartAt.Should().Be(proposedStart);
+            result.EndAt.Should().Be(proposedEnd);
+        }
+    }
     [Theory]
     [InlineData(-2)]
     [InlineData(-0.5)]

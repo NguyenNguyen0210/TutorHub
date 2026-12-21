@@ -71,93 +71,85 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
         var amount = parsed.Amount;
         var capturedGatewayRef = $"{txnRef}|{transactionNo}";
 
-        // Atomic DB Transaction with row-level serialization of duplicate webhooks.
-        var executionStrategy = _context.Database.CreateExecutionStrategy();
+        await using var dbTx = await _context.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
 
-        return await executionStrategy.ExecuteAsync(async () =>
+        var transactionRef = await _context.Transactions
+            .AsNoTracking()
+            .Where(t => t.Type == TransactionType.BookingPayment
+                && (t.PaymentGatewayRef == txnRef || t.PaymentGatewayRef == capturedGatewayRef))
+            .OrderByDescending(t => t.PaymentGatewayRef == capturedGatewayRef)
+            .Select(t => new { t.Id, t.BookingId })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (transactionRef == null)
         {
-            await using var dbTx = await _context.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+            _logger.LogWarning("Payment webhook: Order not found for TxnRef={TxnRef}", txnRef);
+            return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.NotFound);
+        }
 
-            var transactionRef = await _context.Transactions
-                .AsNoTracking()
-                .Where(t => t.Type == TransactionType.BookingPayment
-                    && (t.PaymentGatewayRef == txnRef || t.PaymentGatewayRef == capturedGatewayRef))
-                .OrderByDescending(t => t.PaymentGatewayRef == capturedGatewayRef)
-                .Select(t => new { t.Id, t.BookingId })
-                .FirstOrDefaultAsync(cancellationToken);
+        // Every payment path (VNPay webhook, wallet payment, cancellation) locks the Booking row first.
+        // Because HandleBookingWebhookAsync is the sole writer that mutates an existing BookingPayment row,
+        // locking the parent Booking serializes all same-attempt and multi-attempt races without a second
+        // FOR UPDATE on Transactions.
+        await _context.Bookings
+            .FromSqlInterpolated($"SELECT * FROM \"Bookings\" WHERE \"Id\" = {transactionRef.BookingId} FOR UPDATE")
+            .AsNoTracking()
+            .FirstAsync(cancellationToken);
 
-            if (transactionRef == null)
+        var transaction = await _context.Transactions
+            .Include(t => t.Booking).ThenInclude(b => b.StudentProfile).ThenInclude(s => s.User)
+            .Include(t => t.Booking).ThenInclude(b => b.TutorProfile).ThenInclude(t => t.User)
+            .FirstOrDefaultAsync(t => t.Id == transactionRef.Id, cancellationToken);
+
+        if (transaction == null)
+        {
+            _logger.LogWarning("Payment webhook: Order not found for TxnRef={TxnRef}", txnRef);
+            return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.NotFound);
+        }
+
+        if (transaction.Amount != amount)
+        {
+            _logger.LogWarning("Payment webhook: Amount mismatch. Expected={Expected}, Received={Received}", transaction.Amount, amount);
+            return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.InvalidAmount);
+        }
+
+        // Post-lock idempotency guard: if a concurrent webhook already captured this exact
+        // gateway reference (including via the legacy Failed-attempt append path), acknowledge Duplicate.
+        if (parsed.IsSuccessful && await IsPaymentCapturedAsync(transaction.BookingId, capturedGatewayRef, cancellationToken))
+        {
+            await dbTx.CommitAsync(cancellationToken);
+            _logger.LogInformation("Payment webhook {Outcome} | BookingId={BookingId} TransactionId={TransactionId}",
+                "DuplicateIgnored", transaction.BookingId, transaction.Id);
+            return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.Duplicate);
+        }
+
+        if (parsed.IsSuccessful && transaction.Status == TransactionStatus.Failed)
+        {
+            // Older timeout runs may have marked the original attempt Failed.
+            // Preserve that immutable row and append the captured payment.
+            var captured = new Transaction
             {
-                _logger.LogWarning("Payment webhook: Order not found for TxnRef={TxnRef}", txnRef);
-                return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.NotFound);
-            }
+                Id = Guid.NewGuid(),
+                BookingId = transaction.BookingId,
+                Booking = transaction.Booking,
+                Type = TransactionType.BookingPayment,
+                Status = TransactionStatus.Pending,
+                Amount = transaction.Amount,
+                PaymentGatewayRef = capturedGatewayRef,
+                CreatedAt = _clock.UtcNow
+            };
+            _context.Transactions.Add(captured);
+            transaction = captured;
+        }
 
-            // Every payment path locks the booking first. Different gateway attempts
-            // have different transaction rows, so locking only a transaction is insufficient.
-            await _context.Bookings
-                .FromSqlInterpolated($"SELECT * FROM \"Bookings\" WHERE \"Id\" = {transactionRef.BookingId} FOR UPDATE")
-                .AsNoTracking()
-                .FirstAsync(cancellationToken);
-            await _context.Transactions
-                .FromSqlInterpolated($"SELECT * FROM \"Transactions\" WHERE \"Id\" = {transactionRef.Id} FOR UPDATE")
-                .AsNoTracking()
-                .FirstAsync(cancellationToken);
+        if (transaction.Booking.Status != BookingStatus.Holding)
+        {
+            return await HandleNonHoldingBookingAsync(
+                transaction, capturedGatewayRef, transactionNo, parsed.GatewayResponseCode, parsed.IsSuccessful, dbTx, cancellationToken);
+        }
 
-            var transaction = await _context.Transactions
-                .Include(t => t.Booking).ThenInclude(b => b.StudentProfile).ThenInclude(s => s.User)
-                .Include(t => t.Booking).ThenInclude(b => b.TutorProfile).ThenInclude(t => t.User)
-                .FirstOrDefaultAsync(t => t.Id == transactionRef.Id, cancellationToken);
-
-            if (transaction == null)
-            {
-                _logger.LogWarning("Payment webhook: Order not found for TxnRef={TxnRef}", txnRef);
-                return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.NotFound);
-            }
-
-            if (transaction.Amount != amount)
-            {
-                _logger.LogWarning("Payment webhook: Amount mismatch. Expected={Expected}, Received={Received}", transaction.Amount, amount);
-                return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.InvalidAmount);
-            }
-
-            // Post-lock idempotency guard: if a concurrent webhook already captured this exact
-            // gateway reference (including via the legacy Failed-attempt append path), acknowledge Duplicate.
-            if (parsed.IsSuccessful && await IsPaymentCapturedAsync(transaction.BookingId, capturedGatewayRef, cancellationToken))
-            {
-                await dbTx.CommitAsync(cancellationToken);
-                _logger.LogInformation("Payment webhook {Outcome} | BookingId={BookingId} TransactionId={TransactionId}",
-                    "DuplicateIgnored", transaction.BookingId, transaction.Id);
-                return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.Duplicate);
-            }
-
-            if (parsed.IsSuccessful && transaction.Status == TransactionStatus.Failed)
-            {
-                // Older timeout runs may have marked the original attempt Failed.
-                // Preserve that immutable row and append the captured payment.
-                var captured = new Transaction
-                {
-                    Id = Guid.NewGuid(),
-                    BookingId = transaction.BookingId,
-                    Booking = transaction.Booking,
-                    Type = TransactionType.BookingPayment,
-                    Status = TransactionStatus.Pending,
-                    Amount = transaction.Amount,
-                    PaymentGatewayRef = capturedGatewayRef,
-                    CreatedAt = _clock.UtcNow
-                };
-                _context.Transactions.Add(captured);
-                transaction = captured;
-            }
-
-            if (transaction.Booking.Status != BookingStatus.Holding)
-            {
-                return await HandleNonHoldingBookingAsync(
-                    transaction, capturedGatewayRef, transactionNo, parsed.GatewayResponseCode, parsed.IsSuccessful, dbTx, cancellationToken);
-            }
-
-            return await HandleHoldingBookingPaymentAsync(
-                transaction, txnRef, capturedGatewayRef, transactionNo, parsed.GatewayResponseCode, parsed.IsSuccessful, dbTx, cancellationToken);
-        });
+        return await HandleHoldingBookingPaymentAsync(
+            transaction, txnRef, capturedGatewayRef, transactionNo, parsed.GatewayResponseCode, parsed.IsSuccessful, dbTx, cancellationToken);
     }
 
     private async Task<PaymentWebhookAck> HandleHoldingBookingPaymentAsync(
@@ -188,7 +180,7 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
         transaction.PaymentGatewayRef = capturedGatewayRef;
 
         transaction.Booking.MarkPaid(now);
-        var activated = await _activationService.ActivateAsync(transaction.Booking, now, cancellationToken);
+        var activated = await _activationService.ActivateAsync(transaction.Booking, now, cancellationToken: cancellationToken);
         var messages = await _notifications.CreateActivationAsync(transaction.Booking, activated, cancellationToken);
 
         try
@@ -251,7 +243,7 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
         if (booking.CanReactivateForPayment() && !alreadyActivated)
         {
             booking.ReactivateForPayment(now);
-            var activated = await _activationService.ActivateAsync(booking, now, cancellationToken);
+            var activated = await _activationService.ActivateAsync(booking, now, cancellationToken: cancellationToken);
             var messages = await _notifications.CreateActivationAsync(booking, activated, cancellationToken);
 
             try
@@ -374,128 +366,48 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
         var transactionNo = parsed.ProviderTransactionId ?? "N/A";
         var amount = parsed.Amount;
 
-        var executionStrategy = _context.Database.CreateExecutionStrategy();
+        await using var dbTx = await _context.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
 
-        return await executionStrategy.ExecuteAsync(async () =>
+        var topUp = await _context.TopUpRequests
+            .FromSqlInterpolated($"SELECT * FROM \"TopUpRequests\" WHERE \"TransferReference\" = {txnRef} FOR UPDATE")
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (topUp == null)
         {
-            await using var dbTx = await _context.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+            _logger.LogWarning("Payment webhook: TopUpRequest not found for TxnRef={TxnRef}", txnRef);
+            return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.NotFound);
+        }
 
-            var topUp = await _context.TopUpRequests
-                .FromSqlInterpolated($"SELECT * FROM \"TopUpRequests\" WHERE \"TransferReference\" = {txnRef} FOR UPDATE")
-                .FirstOrDefaultAsync(cancellationToken);
+        if (topUp.Amount != amount)
+        {
+            _logger.LogWarning("Payment webhook: TopUp amount mismatch. Expected={Expected}, Received={Received}", topUp.Amount, amount);
+            return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.InvalidAmount);
+        }
 
-            if (topUp == null)
-            {
-                _logger.LogWarning("Payment webhook: TopUpRequest not found for TxnRef={TxnRef}", txnRef);
-                return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.NotFound);
-            }
+        var now = _clock.UtcNow;
 
-            if (topUp.Amount != amount)
-            {
-                _logger.LogWarning("Payment webhook: TopUp amount mismatch. Expected={Expected}, Received={Received}", topUp.Amount, amount);
-                return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.InvalidAmount);
-            }
+        // Already confirmed (Idempotency: VNPay code "02" Order already confirmed)
+        if (topUp.Status == TopUpRequestStatus.Confirmed)
+        {
+            await dbTx.CommitAsync(cancellationToken);
+            _logger.LogInformation("Payment webhook: TopUp {TopUpId} already confirmed. Returning Duplicate.", topUp.Id);
+            return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.Duplicate);
+        }
 
-            var now = _clock.UtcNow;
-
-            // Already confirmed (Idempotency: VNPay code "02" Order already confirmed)
-            if (topUp.Status == TopUpRequestStatus.Confirmed)
+        if (!parsed.IsSuccessful)
+        {
+            if (topUp.Status == TopUpRequestStatus.Rejected)
             {
                 await dbTx.CommitAsync(cancellationToken);
-                _logger.LogInformation("Payment webhook: TopUp {TopUpId} already confirmed. Returning Duplicate.", topUp.Id);
-                return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.Duplicate);
-            }
-
-            if (!parsed.IsSuccessful)
-            {
-                if (topUp.Status == TopUpRequestStatus.Rejected)
-                {
-                    await dbTx.CommitAsync(cancellationToken);
-                    _logger.LogInformation("Payment webhook: TopUp {TopUpId} already rejected; ignoring duplicate failure callback.", topUp.Id);
-                    return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.Success);
-                }
-
-                topUp.Wallet = await _context.Wallets.FirstAsync(w => w.Id == topUp.WalletId, cancellationToken);
-                topUp.RejectViaGateway($"Giao dịch VNPay thất bại. Mã GD: {transactionNo}", now);
-
-                await _auditLogService.LogAsync(
-                    action: "VNPayFailed",
-                    entityName: "TopUpRequest",
-                    entityId: topUp.Id.ToString(),
-                    userId: topUp.Wallet.UserId,
-                    oldValues: null,
-                    newValues: new { Amount = topUp.Amount, GatewayRef = txnRef, TransactionNo = transactionNo },
-                    cancellationToken: cancellationToken);
-
-                await _context.SaveChangesAsync(cancellationToken);
-                await dbTx.CommitAsync(cancellationToken);
-
-                _logger.LogWarning("Top-up {Outcome} | TopUpId={TopUpId} gateway rejection", "Failed", topUp.Id);
+                _logger.LogInformation("Payment webhook: TopUp {TopUpId} already rejected; ignoring duplicate failure callback.", topUp.Id);
                 return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.Success);
             }
 
-            // Admin manually rejected this top-up: do NOT auto-credit on a late gateway success.
-            // Record an audit entry for manual reconciliation and acknowledge cleanly.
-            if (topUp.Status == TopUpRequestStatus.Rejected && topUp.ProcessedByAdminId.HasValue)
-            {
-                var walletUserId = await _context.Wallets.AsNoTracking()
-                    .Where(w => w.Id == topUp.WalletId)
-                    .Select(w => (Guid?)w.UserId)
-                    .FirstOrDefaultAsync(cancellationToken);
-
-                await _auditLogService.LogAsync(
-                    action: "TopUpGatewaySuccessAfterAdminReject",
-                    entityName: "TopUpRequest",
-                    entityId: topUp.Id.ToString(),
-                    userId: walletUserId,
-                    oldValues: new { Status = topUp.Status.ToString(), topUp.ProcessedByAdminId, topUp.RejectionReason },
-                    newValues: new { Amount = topUp.Amount, GatewayRef = txnRef, TransactionNo = transactionNo, ManualReconciliationRequired = true },
-                    cancellationToken: cancellationToken);
-
-                await _context.SaveChangesAsync(cancellationToken);
-                await dbTx.CommitAsync(cancellationToken);
-
-                _logger.LogWarning(
-                    "Top-up {Outcome} | TopUpId={TopUpId} gateway success after admin rejection",
-                    "ManualReviewRequired", topUp.Id);
-                return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.Success);
-            }
-
-            // Lock wallet row (Pending top-up, or gateway-rejected top-up recovering via late verified success)
-            var wallet = await _context.Wallets
-                .FromSqlInterpolated($"SELECT * FROM \"Wallets\" WHERE \"Id\" = {topUp.WalletId} FOR UPDATE")
-                .FirstOrDefaultAsync(cancellationToken);
-
-            if (wallet == null)
-            {
-                _logger.LogError("Payment webhook: StudentWallet {WalletId} not found for TopUp {TopUpId}", topUp.StudentWalletId, topUp.Id);
-                return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.NotFound);
-            }
-
-            topUp.Wallet = wallet;
-
-            var ledgerEntry = wallet.CreditAvailable(
-                topUp.Amount,
-                now,
-                new WalletLedgerEntry(
-                    WalletTransactionType.TopUpCredit,
-                    ReferenceType: "TopUpRequest",
-                    ReferenceId: topUp.Id,
-                    Description: $"Nạp tiền trực tuyến VNPay: {txnRef}",
-                    Reason: $"VNPay TransactionNo: {transactionNo}"));
-
-            _context.WalletTransactions.Add(ledgerEntry);
-            topUp.ConfirmViaGateway(transactionNo, now);
-
-            var messages = await _notifications.CreateAsync(new StudentTopUpConfirmedNotice(
-                topUp.Id,
-                topUp.Wallet.StudentProfileId ?? Guid.Empty,
-                topUp.Wallet.UserId,
-                new MoneyDto(topUp.Amount, "VND"),
-                Guid.Empty) { OccurredAt = now }, cancellationToken);
+            topUp.Wallet = await _context.Wallets.FirstAsync(w => w.Id == topUp.WalletId, cancellationToken);
+            topUp.RejectViaGateway($"Giao dịch VNPay thất bại. Mã GD: {transactionNo}", now);
 
             await _auditLogService.LogAsync(
-                action: "VNPayConfirmed",
+                action: "VNPayFailed",
                 entityName: "TopUpRequest",
                 entityId: topUp.Id.ToString(),
                 userId: topUp.Wallet.UserId,
@@ -505,10 +417,85 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
 
             await _context.SaveChangesAsync(cancellationToken);
             await dbTx.CommitAsync(cancellationToken);
-            await _notifications.SendAsync(messages, cancellationToken);
 
-            _logger.LogInformation("Top-up {Outcome} | TopUpId={TopUpId}", "Succeeded", topUp.Id);
+            _logger.LogWarning("Top-up {Outcome} | TopUpId={TopUpId} gateway rejection", "Failed", topUp.Id);
             return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.Success);
-        });
+        }
+
+        // Admin manually rejected this top-up: do NOT auto-credit on a late gateway success.
+        // Record an audit entry for manual reconciliation and acknowledge cleanly.
+        if (topUp.Status == TopUpRequestStatus.Rejected && topUp.ProcessedByAdminId.HasValue)
+        {
+            var walletUserId = await _context.Wallets.AsNoTracking()
+                .Where(w => w.Id == topUp.WalletId)
+                .Select(w => (Guid?)w.UserId)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            await _auditLogService.LogAsync(
+                action: "TopUpGatewaySuccessAfterAdminReject",
+                entityName: "TopUpRequest",
+                entityId: topUp.Id.ToString(),
+                userId: walletUserId,
+                oldValues: new { Status = topUp.Status.ToString(), topUp.ProcessedByAdminId, topUp.RejectionReason },
+                newValues: new { Amount = topUp.Amount, GatewayRef = txnRef, TransactionNo = transactionNo, ManualReconciliationRequired = true },
+                cancellationToken: cancellationToken);
+
+            await _context.SaveChangesAsync(cancellationToken);
+            await dbTx.CommitAsync(cancellationToken);
+
+            _logger.LogWarning(
+                "Top-up {Outcome} | TopUpId={TopUpId} gateway success after admin rejection",
+                "ManualReviewRequired", topUp.Id);
+            return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.Success);
+        }
+
+        // Lock wallet row (Pending top-up, or gateway-rejected top-up recovering via late verified success)
+        var wallet = await _context.Wallets
+            .FromSqlInterpolated($"SELECT * FROM \"Wallets\" WHERE \"Id\" = {topUp.WalletId} FOR UPDATE")
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (wallet == null)
+        {
+            _logger.LogError("Payment webhook: StudentWallet {WalletId} not found for TopUp {TopUpId}", topUp.StudentWalletId, topUp.Id);
+            return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.NotFound);
+        }
+
+        topUp.Wallet = wallet;
+
+        var ledgerEntry = wallet.CreditAvailable(
+            topUp.Amount,
+            now,
+            new WalletLedgerEntry(
+                WalletTransactionType.TopUpCredit,
+                ReferenceType: "TopUpRequest",
+                ReferenceId: topUp.Id,
+                Description: $"Nạp tiền trực tuyến VNPay: {txnRef}",
+                Reason: $"VNPay TransactionNo: {transactionNo}"));
+
+        _context.WalletTransactions.Add(ledgerEntry);
+        topUp.ConfirmViaGateway(transactionNo, now);
+
+        var messages = await _notifications.CreateAsync(new StudentTopUpConfirmedNotice(
+            topUp.Id,
+            topUp.Wallet.StudentProfileId ?? Guid.Empty,
+            topUp.Wallet.UserId,
+            new MoneyDto(topUp.Amount, "VND"),
+            Guid.Empty) { OccurredAt = now }, cancellationToken);
+
+        await _auditLogService.LogAsync(
+            action: "VNPayConfirmed",
+            entityName: "TopUpRequest",
+            entityId: topUp.Id.ToString(),
+            userId: topUp.Wallet.UserId,
+            oldValues: null,
+            newValues: new { Amount = topUp.Amount, GatewayRef = txnRef, TransactionNo = transactionNo },
+            cancellationToken: cancellationToken);
+
+        await _context.SaveChangesAsync(cancellationToken);
+        await dbTx.CommitAsync(cancellationToken);
+        await _notifications.SendAsync(messages, cancellationToken);
+
+        _logger.LogInformation("Top-up {Outcome} | TopUpId={TopUpId}", "Succeeded", topUp.Id);
+        return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.Success);
     }
 }

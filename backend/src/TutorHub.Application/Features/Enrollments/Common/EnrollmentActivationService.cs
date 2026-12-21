@@ -15,7 +15,17 @@ namespace TutorHub.Application.Features.Enrollments.Common;
 /// </summary>
 public interface IEnrollmentActivationService
 {
-    Task<Enrollment> ActivateAsync(Booking booking, DateTime now, CancellationToken cancellationToken);
+    /// <summary>
+    /// Activates an enrollment and credits the tutor's pending escrow wallet.
+    /// Pass <paramref name="lockedTutorWallet"/> only when the caller already acquired a <c>FOR UPDATE</c>
+    /// lock on that wallet in the same <see cref="IAppDbContext"/> transaction (e.g. <c>PayBookingFromWallet</c>
+    /// via <c>WalletLockHelper</c>). When <c>null</c> (e.g. VNPay webhook), this method locks the tutor wallet itself.
+    /// </summary>
+    Task<Enrollment> ActivateAsync(
+        Booking booking,
+        DateTime now,
+        Wallet? lockedTutorWallet = null,
+        CancellationToken cancellationToken = default);
 }
 
 public class EnrollmentActivationService : IEnrollmentActivationService
@@ -29,7 +39,11 @@ public class EnrollmentActivationService : IEnrollmentActivationService
         _feeOptions = feeOptions.Value;
     }
 
-    public async Task<Enrollment> ActivateAsync(Booking booking, DateTime now, CancellationToken cancellationToken)
+    public async Task<Enrollment> ActivateAsync(
+        Booking booking,
+        DateTime now,
+        Wallet? lockedTutorWallet = null,
+        CancellationToken cancellationToken = default)
     {
         if (booking.ServiceId == Guid.Empty)
         {
@@ -88,9 +102,32 @@ public class EnrollmentActivationService : IEnrollmentActivationService
         // Escrow holds the GROSS enrollment amount; the platform fee is only
         // removed when each session is released. Approved tutors are guaranteed
         // to have a provisioned wallet (created atomically in ApproveTutorApplication).
-        var wallet = await _context.Wallets
-            .FromSqlInterpolated($"SELECT * FROM \"Wallets\" WHERE \"UserId\" = {booking.TutorProfile.UserId} FOR UPDATE")
-            .FirstOrDefaultAsync(cancellationToken);
+        // Never infer locking from EF tracking; reuse only an explicitly locked wallet
+        // passed by the caller after verifying ownership and tracking in this DbContext.
+        Wallet? wallet;
+        if (lockedTutorWallet is not null)
+        {
+            if (lockedTutorWallet.UserId != booking.TutorProfile.UserId ||
+                (lockedTutorWallet.TutorProfileId.HasValue && lockedTutorWallet.TutorProfileId.Value != booking.TutorProfileId))
+            {
+                throw new InvalidOperationException(
+                    $"Locked tutor wallet '{lockedTutorWallet.Id}' does not belong to TutorProfile '{booking.TutorProfileId}' (User '{booking.TutorProfile.UserId}').");
+            }
+
+            if (_context is DbContext efContext && efContext.Entry(lockedTutorWallet).State == EntityState.Detached)
+            {
+                throw new InvalidOperationException(
+                    $"Locked tutor wallet '{lockedTutorWallet.Id}' must be tracked by the current DbContext.");
+            }
+
+            wallet = lockedTutorWallet;
+        }
+        else
+        {
+            wallet = await _context.Wallets
+                .FromSqlInterpolated($"SELECT * FROM \"Wallets\" WHERE \"UserId\" = {booking.TutorProfile.UserId} FOR UPDATE")
+                .FirstOrDefaultAsync(cancellationToken);
+        }
         if (wallet == null)
         {
             throw new InvalidOperationException(
@@ -110,10 +147,7 @@ public class EnrollmentActivationService : IEnrollmentActivationService
                 ReferenceType: "Enrollment",
                 ReferenceId: enrollment.Id,
                 Description: $"Tạm giữ học phí hợp đồng #{enrollment.Id.ToString()[..8].ToUpper()}"));
-        if (_context.WalletTransactions != null)
-        {
-            _context.WalletTransactions.Add(escrowLedger);
-        }
+        _context.WalletTransactions.Add(escrowLedger);
 
         return enrollment;
     }

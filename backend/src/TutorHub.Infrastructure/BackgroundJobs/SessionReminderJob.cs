@@ -78,9 +78,9 @@ public sealed class SessionReminderJob(
 
         await using var tx = await locks.BeginTransactionAsync(db, cancellationToken)
             ?? throw new InvalidOperationException("Reminder processing requires a transaction.");
-        // Session first, matching schedule, cancellation, dispute and payout writers.
+        // Lock only the parent Session: every reminder mutation (schedule, reschedule, cancel,
+        // dispute, grace period, payout, and reminder delivery) coordinates through Sessions.Id.
         await locks.LockRowAsync(db, $"SELECT 1 FROM \"Sessions\" WHERE \"Id\" = {sessionId} FOR UPDATE", cancellationToken);
-        await locks.LockRowAsync(db, $"SELECT 1 FROM \"Reminders\" WHERE \"Id\" = {id} FOR UPDATE", cancellationToken);
         var item = await db.Reminders
             .Where(r => r.Id == id && r.SessionId == sessionId && r.Status == ReminderStatus.Pending)
             .Select(r => new

@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Moq;
 using TutorHub.Application.Abstractions.Persistence;
@@ -7,6 +8,7 @@ using TutorHub.Application.Options;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Domain.UnitTests.Common.Builders;
+using TutorHub.Infrastructure.Persistence;
 using Xunit;
 
 namespace TutorHub.Application.UnitTests.Features.Enrollments.Common;
@@ -60,7 +62,7 @@ public class EnrollmentActivationServiceTests
     public async Task ActivateAsync_WhenPlatformFeeSettingIsMissing_ThrowsInsteadOfGuessing()
     {
         var sut = new EnrollmentActivationService(_contextMock.Object, CreateOptions(null));
-        var act = () => sut.ActivateAsync(CreateBookingWithTutorWallet(), Now, CancellationToken.None);
+        var act = () => sut.ActivateAsync(CreateBookingWithTutorWallet(), Now, cancellationToken: CancellationToken.None);
 
         await act.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("*PlatformFee:Rate*missing*");
@@ -74,7 +76,7 @@ public class EnrollmentActivationServiceTests
     {
         var sut = new EnrollmentActivationService(_contextMock.Object, CreateOptions((decimal)settingValue));
 
-        var act = () => sut.ActivateAsync(CreateBookingWithTutorWallet(), Now, CancellationToken.None);
+        var act = () => sut.ActivateAsync(CreateBookingWithTutorWallet(), Now, cancellationToken: CancellationToken.None);
 
         await act.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("*PlatformFee:Rate*invalid*");
@@ -85,7 +87,7 @@ public class EnrollmentActivationServiceTests
     {
         var sut = new EnrollmentActivationService(_contextMock.Object, CreateOptions(0.12m));
 
-        var enrollment = await sut.ActivateAsync(CreateBookingWithTutorWallet(), Now, CancellationToken.None);
+        var enrollment = await sut.ActivateAsync(CreateBookingWithTutorWallet(), Now, cancellationToken: CancellationToken.None);
 
         enrollment.PlatformFeeRate.Should().Be(0.12m);
     }
@@ -95,7 +97,7 @@ public class EnrollmentActivationServiceTests
     {
         var sut = new EnrollmentActivationService(_contextMock.Object, CreateOptions(0m));
 
-        var enrollment = await sut.ActivateAsync(CreateBookingWithTutorWallet(), Now, CancellationToken.None);
+        var enrollment = await sut.ActivateAsync(CreateBookingWithTutorWallet(), Now, cancellationToken: CancellationToken.None);
 
         enrollment.PlatformFeeRate.Should().Be(0m);
     }
@@ -106,7 +108,7 @@ public class EnrollmentActivationServiceTests
         var sut = new EnrollmentActivationService(_contextMock.Object, CreateOptions(0.10m));
         var booking = CreateBookingWithTutorWallet(seedWallet: false);
 
-        var act = () => sut.ActivateAsync(booking, Now, CancellationToken.None);
+        var act = () => sut.ActivateAsync(booking, Now, cancellationToken: CancellationToken.None);
 
         await act.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("*Tutor wallet not found*");
@@ -120,7 +122,7 @@ public class EnrollmentActivationServiceTests
 
         var booking = CreateBookingWithTutorWallet(totalPrice: 300_000m, totalSessions: 3);
 
-        var enrollment = await sut.ActivateAsync(booking, Now, CancellationToken.None);
+        var enrollment = await sut.ActivateAsync(booking, Now, cancellationToken: CancellationToken.None);
 
         enrollment.Sessions.Should().HaveCount(3);
         enrollment.Sessions.Sum(s => s.SessionPrice).Should().Be(300_000m);
@@ -135,5 +137,131 @@ public class EnrollmentActivationServiceTests
             && wt.BalanceAfter == 300_000m
             && wt.Amount == 300_000m
             && wt.ReferenceId == enrollment.Id);
+    }
+
+    [Fact]
+    public async Task ActivateAsync_WithExplicitLockedTutorWallet_ReusesWalletWithoutQueryingWalletsDbSet()
+    {
+        var sut = new EnrollmentActivationService(_contextMock.Object, CreateOptions(0.10m));
+        var booking = CreateBookingWithTutorWallet(totalPrice: 300_000m, totalSessions: 3, seedWallet: false);
+        var lockedTutorWallet = new Wallet
+        {
+            Id = Guid.NewGuid(),
+            UserId = booking.TutorProfile.UserId,
+            TutorProfileId = booking.TutorProfileId,
+            CreatedAt = Now,
+            UpdatedAt = Now
+        };
+        _contextMock.Setup(c => c.Wallets).Throws(new InvalidOperationException("Should not query Wallets when locked wallet is supplied."));
+
+        var enrollment = await sut.ActivateAsync(booking, Now, lockedTutorWallet, CancellationToken.None);
+
+        enrollment.Sessions.Should().HaveCount(3);
+        lockedTutorWallet.PendingBalance.Should().Be(300_000m);
+        _walletTransactions.Should().ContainSingle(wt => wt.WalletId == lockedTutorWallet.Id && wt.Amount == 300_000m);
+    }
+
+    [Fact]
+    public async Task ActivateAsync_WithLockedWalletBelongingToAnotherUser_ThrowsInvalidOperationException()
+    {
+        var sut = new EnrollmentActivationService(_contextMock.Object, CreateOptions(0.10m));
+        var booking = CreateBookingWithTutorWallet(totalPrice: 300_000m, totalSessions: 3, seedWallet: false);
+        var wrongWallet = new Wallet
+        {
+            Id = Guid.NewGuid(),
+            UserId = Guid.NewGuid(),
+            TutorProfileId = Guid.NewGuid(),
+            CreatedAt = Now,
+            UpdatedAt = Now
+        };
+
+        var act = () => sut.ActivateAsync(booking, Now, wrongWallet, CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*does not belong to TutorProfile*");
+    }
+
+    [Fact]
+    public async Task ActivateAsync_WithLockedWalletHavingMismatchedTutorProfileId_ThrowsInvalidOperationException()
+    {
+        var sut = new EnrollmentActivationService(_contextMock.Object, CreateOptions(0.10m));
+        var booking = CreateBookingWithTutorWallet(totalPrice: 300_000m, totalSessions: 3, seedWallet: false);
+        var mismatchedProfileWallet = new Wallet
+        {
+            Id = Guid.NewGuid(),
+            UserId = booking.TutorProfile.UserId,
+            TutorProfileId = Guid.NewGuid(),
+            CreatedAt = Now,
+            UpdatedAt = Now
+        };
+
+        var act = () => sut.ActivateAsync(booking, Now, mismatchedProfileWallet, CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*does not belong to TutorProfile*");
+    }
+
+    [Fact]
+    public async Task ActivateAsync_WithLegacyLockedWalletMissingTutorProfileId_LinksProfileAndCreditsEscrow()
+    {
+        var sut = new EnrollmentActivationService(_contextMock.Object, CreateOptions(0.10m));
+        var booking = CreateBookingWithTutorWallet(totalPrice: 300_000m, totalSessions: 3, seedWallet: false);
+        var legacyWallet = new Wallet
+        {
+            Id = Guid.NewGuid(),
+            UserId = booking.TutorProfile.UserId,
+            TutorProfileId = null,
+            CreatedAt = Now,
+            UpdatedAt = Now
+        };
+
+        var enrollment = await sut.ActivateAsync(booking, Now, legacyWallet, CancellationToken.None);
+
+        enrollment.Status.Should().Be(EnrollmentStatus.Active);
+        legacyWallet.TutorProfileId.Should().Be(booking.TutorProfileId);
+        legacyWallet.PendingBalance.Should().Be(300_000m);
+        _walletTransactions.Should().ContainSingle(wt => wt.WalletId == legacyWallet.Id && wt.Amount == 300_000m);
+    }
+
+    [Fact]
+    public async Task ActivateAsync_WithDetachedLockedWalletOnRealDbContext_ThrowsInvalidOperationException()
+    {
+        var opts = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase($"activation_detached_{Guid.NewGuid():N}")
+            .Options;
+        await using var realCtx = new AppDbContext(opts);
+        var sut = new EnrollmentActivationService(realCtx, CreateOptions(0.10m));
+        var booking = CreateBookingWithTutorWallet(totalPrice: 300_000m, totalSessions: 3, seedWallet: false);
+        var detachedWallet = new Wallet
+        {
+            Id = Guid.NewGuid(),
+            UserId = booking.TutorProfile.UserId,
+            TutorProfileId = booking.TutorProfileId,
+            CreatedAt = Now,
+            UpdatedAt = Now
+        };
+
+        var act = () => sut.ActivateAsync(booking, Now, detachedWallet, CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*must be tracked by the current DbContext*");
+    }
+
+    [Fact]
+    public async Task ActivateAsync_WhenWalletTransactionsAddThrows_PropagatesFailureInsteadOfSkippingLedger()
+    {
+        var failingLedgerSet = new Mock<DbSet<WalletTransaction>>();
+        failingLedgerSet
+            .Setup(s => s.Add(It.IsAny<WalletTransaction>()))
+            .Throws(new InvalidOperationException("Simulated ledger DbSet write failure."));
+        _contextMock.Setup(c => c.WalletTransactions).Returns(failingLedgerSet.Object);
+
+        var sut = new EnrollmentActivationService(_contextMock.Object, CreateOptions(0.10m));
+        var booking = CreateBookingWithTutorWallet(totalPrice: 300_000m, totalSessions: 3);
+
+        var act = () => sut.ActivateAsync(booking, Now, cancellationToken: CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("Simulated ledger DbSet write failure.");
     }
 }

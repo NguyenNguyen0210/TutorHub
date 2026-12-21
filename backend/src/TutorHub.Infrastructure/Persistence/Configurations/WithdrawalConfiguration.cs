@@ -27,6 +27,7 @@ public class WithdrawalConfiguration : IEntityTypeConfiguration<Withdrawal>
         builder.Property(w => w.Status)
             .HasConversion<string>()
             .HasMaxLength(50)
+            .IsConcurrencyToken()
             .IsRequired();
 
         builder.Property(w => w.BankName)

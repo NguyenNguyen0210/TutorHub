@@ -99,18 +99,23 @@ public class SendMessageCommandHandler : IRequestHandler<SendMessageCommand, Mes
         _dbContext.Messages.Add(message);
 
         await _dbContext.SaveChangesAsync(cancellationToken);
-        await _transactionLock.LockRowAsync(_dbContext, $"""
-            UPDATE "Conversations"
-            SET "LastMessageId" = {message.Id},
-                "LastMessageAt" = {message.CreatedAt},
-                "LastMessagePreview" = {summaryPreview}
-            WHERE "Id" = {conversation.Id}
-              AND ("LastMessageAt" IS NULL
-                   OR "LastMessageAt" < {message.CreatedAt}
-                   OR ("LastMessageAt" = {message.CreatedAt}
-                       AND ("LastMessageId" IS NULL OR "LastMessageId" < {message.Id})))
-            """,
-            cancellationToken);
+        if (_transactionLock.IsPostgres(_dbContext))
+        {
+            // Atomic conditional UPDATE inside the same transaction: PostgreSQL compares (CreatedAt, Id)
+            // using native timestamp & UUID ordering and preserves the newest message even under reversed commit order.
+            await _dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE "Conversations"
+                SET "LastMessageId" = {message.Id},
+                    "LastMessageAt" = {message.CreatedAt},
+                    "LastMessagePreview" = {summaryPreview}
+                WHERE "Id" = {conversation.Id}
+                  AND ("LastMessageAt" IS NULL
+                       OR "LastMessageAt" < {message.CreatedAt}
+                       OR ("LastMessageAt" = {message.CreatedAt}
+                           AND ("LastMessageId" IS NULL OR "LastMessageId" < {message.Id})))
+                """,
+                cancellationToken);
+        }
         if (transaction != null)
             await transaction.CommitAsync(cancellationToken);
 

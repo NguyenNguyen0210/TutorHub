@@ -4,33 +4,28 @@ using TutorHub.Domain.Services;
 
 namespace TutorHub.Application.Features.Sessions.Scheduling;
 
-public sealed class SessionSchedulePolicy : ISessionSchedulePolicy
+public sealed class SessionSchedulePolicy
 {
     private readonly int _noticeHours;
     private readonly IClock _clock;
 
     public SessionSchedulePolicy(IOptions<SchedulingOptions> options, IClock clock)
-        : this(options.Value.MinimumNoticeHours, clock)
     {
-    }
-
-    public SessionSchedulePolicy(int noticeHours, IClock clock)
-    {
+        var noticeHours = options.Value.MinimumNoticeHours;
         if (noticeHours < 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(noticeHours), noticeHours, "Minimum notice hours cannot be negative.");
+            throw new ArgumentOutOfRangeException(nameof(options), noticeHours, "Minimum notice hours cannot be negative.");
         }
 
         _noticeHours = noticeHours;
         _clock = clock;
     }
 
-    public void RequireSchedulable(DateTime startAt, DateTime endAt) => RequireSchedulable(startAt, endAt, "scheduled");
-
-    public void RequireMinimumNotice(DateTime startAt, DateTime endAt, string operation = "cancelled") =>
-        RequireSchedulable(startAt, endAt, operation);
-
-    public void RequireSchedulable(DateTime startAt, DateTime endAt, string operation)
+    /// <summary>
+    /// Validates UTC kind, positive time range, and minimum advance notice for scheduling,
+    /// rescheduling, or cancelling a session. Must be called after acquiring scheduling locks.
+    /// </summary>
+    public void RequireMinimumNotice(DateTime startAt, DateTime endAt, string operation = "scheduled")
     {
         if (startAt.Kind != DateTimeKind.Utc || endAt.Kind != DateTimeKind.Utc)
         {

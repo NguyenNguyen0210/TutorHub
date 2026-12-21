@@ -17,16 +17,7 @@ public sealed record EnrollmentCancellationRequest(
     Guid EnrollmentId,
     Guid ActorUserId,
     CancelledBy CancelledBy,
-    string Reason,
-    bool EnforceMinimumNotice,
-    bool IgnoreQueryFilters,
-    string ReferenceType,
-    string AuditAction,
-    string EscrowDebitDescription,
-    string StudentRefundDescription,
-    string TransactionDescription,
-    string ActiveDisputeConflictMessage,
-    Action<Enrollment> ValidateAuthorizationAndStatus);
+    string Reason);
 
 public interface IEnrollmentCancellationService
 {
@@ -39,8 +30,9 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly IAuditLogService _auditLogService;
+    private readonly ICurrentUserService _currentUserService;
     private readonly IStudentWalletService _studentWalletService;
-    private readonly ISessionSchedulePolicy _policy;
+    private readonly SessionSchedulePolicy _policy;
     private readonly ITransactionLock _transactionLock;
 
     public EnrollmentCancellationService(
@@ -48,14 +40,16 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
         IAppDbContext context,
         IClock clock,
         IAuditLogService auditLogService,
+        ICurrentUserService currentUserService,
         IStudentWalletService studentWalletService,
-        ISessionSchedulePolicy policy,
+        SessionSchedulePolicy policy,
         ITransactionLock transactionLock)
     {
         _notifications = notifications;
         _context = context;
         _clock = clock;
         _auditLogService = auditLogService;
+        _currentUserService = currentUserService;
         _studentWalletService = studentWalletService;
         _policy = policy;
         _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
@@ -63,6 +57,58 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
 
     public async Task<EnrollmentDto> CancelAsync(EnrollmentCancellationRequest request, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.ActorUserId == Guid.Empty)
+        {
+            throw new UnauthorizedException("User is not authenticated.");
+        }
+
+        var (
+            referenceType,
+            auditAction,
+            escrowDebitDescription,
+            studentRefundDescription,
+            transactionDescription,
+            activeDisputeConflictMessage) = request.CancelledBy switch
+        {
+            CancelledBy.Student => (
+                "EnrollmentCancellation",
+                "ENROLLMENT_CANCELLED",
+                "Hoàn học phí tạm giữ khi học viên hủy khóa học",
+                "Hoàn tiền hủy khóa học",
+                "Student-cancelled enrollment refund",
+                "Cannot cancel enrollment while sessions have active disputes. Please resolve all disputes first."),
+            CancelledBy.Tutor => (
+                "TutorCannotContinueCancellation",
+                "ENROLLMENT_TUTOR_CANNOT_CONTINUE",
+                "Hoàn học phí tạm giữ do gia sư ngừng giảng dạy",
+                "Hoàn tiền do gia sư không thể tiếp tục",
+                "Tutor-cannot-continue enrollment refund",
+                "Cannot discontinue an enrollment with active disputes. Resolve the disputes first."),
+            CancelledBy.Admin => (
+                "AdminEnrollmentCancellation",
+                "ENROLLMENT_ADMIN_CANCELLED",
+                "Admin hoàn học phí tạm giữ khi hủy khóa học",
+                "Admin hủy khóa học — hoàn học phí",
+                "Admin-cancelled enrollment refund",
+                "Cannot cancel enrollment while sessions have active disputes. Please resolve all disputes first."),
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(request),
+                request.CancelledBy,
+                "Only Student, Tutor, or Admin enrollment cancellations are supported.")
+        };
+
+        // Verify Admin privilege before opening locks or bypassing global query filters.
+        var isAdmin = request.CancelledBy == CancelledBy.Admin;
+        if (isAdmin &&
+            (!_currentUserService.IsAuthenticated ||
+             _currentUserService.Role != UserRole.Admin ||
+             _currentUserService.UserId != request.ActorUserId))
+        {
+            throw new ForbiddenException("Only administrators have permission to perform administrative enrollment cancellation.");
+        }
+
         var trimmedReason = request.Reason?.Trim() ?? string.Empty;
 
         // Lock order: Sessions (ORDER BY Id) -> Enrollment -> Wallets (ORDER BY Id).
@@ -72,11 +118,9 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
         await _transactionLock.LockRowAsync(_context,
             $"SELECT 1 FROM \"Enrollments\" WHERE \"Id\" = {request.EnrollmentId} FOR UPDATE", cancellationToken);
 
-        IQueryable<Enrollment> query = _context.Enrollments;
-        if (request.IgnoreQueryFilters)
-        {
-            query = query.IgnoreQueryFilters();
-        }
+        IQueryable<Enrollment> query = isAdmin
+            ? _context.Enrollments.IgnoreQueryFilters()
+            : _context.Enrollments;
 
         var enrollment = await query
             .Include(e => e.StudentProfile).ThenInclude(s => s.User)
@@ -91,8 +135,45 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
             throw new NotFoundException("Enrollment", request.EnrollmentId);
         }
 
-        // 1. Actor-specific authorization & enrollment status validation.
-        request.ValidateAuthorizationAndStatus(enrollment);
+        // 1. Actor-specific authorization & enrollment status validation after acquiring row locks.
+        switch (request.CancelledBy)
+        {
+            case CancelledBy.Student:
+                if (enrollment.StudentProfile.UserId != request.ActorUserId)
+                {
+                    throw new ForbiddenException("You are not authorized to cancel this enrollment.");
+                }
+
+                if (enrollment.Status != EnrollmentStatus.Active)
+                {
+                    throw new ConflictException($"Cannot cancel an enrollment in '{enrollment.Status}' status. Only Active enrollments can be cancelled.");
+                }
+                break;
+
+            case CancelledBy.Tutor:
+                if (enrollment.TutorProfile.UserId != request.ActorUserId)
+                {
+                    throw new ForbiddenException("Only the assigned tutor can report inability to continue.");
+                }
+
+                if (enrollment.Status != EnrollmentStatus.Active)
+                {
+                    throw new ConflictException($"Cannot discontinue an enrollment in '{enrollment.Status}' status. Only Active enrollments can be discontinued.");
+                }
+                break;
+
+            case CancelledBy.Admin:
+                if (enrollment.Status == EnrollmentStatus.Completed)
+                {
+                    throw new ConflictException("Cannot cancel an enrollment that is already completed.");
+                }
+
+                if (enrollment.Status == EnrollmentStatus.Cancelled)
+                {
+                    throw new ConflictException("Enrollment is already cancelled.");
+                }
+                break;
+        }
 
         // 2. Consistent active-dispute guard across all sessions of the enrollment.
         var allSessionIds = enrollment.Sessions.Select(s => s.Id).ToList();
@@ -106,7 +187,7 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
 
             if (hasActiveDispute)
             {
-                throw new ConflictException(request.ActiveDisputeConflictMessage);
+                throw new ConflictException(activeDisputeConflictMessage);
             }
         }
 
@@ -125,7 +206,7 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
             .Where(s => s.Status != SessionStatus.Completed && s.Status != SessionStatus.Cancelled)
             .ToList();
 
-        if (request.EnforceMinimumNotice)
+        if (request.CancelledBy == CancelledBy.Student)
         {
             var hasStartedSession = cancellableSessions.Any(s =>
                 s.Status == SessionStatus.Scheduled && s.StartAt.HasValue && s.StartAt.Value <= now);
@@ -162,7 +243,7 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
                 if (tutorWallet == null)
                 {
                     throw new InvalidOperationException(
-                        $"Financial invariant violated: Tutor wallet not found for escrow debit during {request.ReferenceType}.");
+                        $"Financial invariant violated: Tutor wallet not found for escrow debit during {referenceType}.");
                 }
 
                 var escrowLedger = tutorWallet.DebitPending(
@@ -170,15 +251,12 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
                     now,
                     new WalletLedgerEntry(
                         WalletTransactionType.EscrowReleaseDebit,
-                        ReferenceType: request.ReferenceType,
+                        ReferenceType: referenceType,
                         ReferenceId: enrollment.Id,
-                        Description: request.EscrowDebitDescription,
+                        Description: escrowDebitDescription,
                         Reason: trimmedReason,
                         CreatedByUserId: request.ActorUserId));
-                if (_context.WalletTransactions != null)
-                {
-                    _context.WalletTransactions.Add(escrowLedger);
-                }
+                _context.WalletTransactions.Add(escrowLedger);
 
                 var studentWallet = lockedWallets.FirstOrDefault(w =>
                     w.UserId == enrollment.StudentProfile.UserId || w.StudentProfileId == enrollment.StudentProfileId);
@@ -188,12 +266,14 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
                     enrollment.StudentProfileId,
                     enrollment.StudentProfile.UserId,
                     refundAmount,
-                    request.ReferenceType,
-                    enrollment.Id,
-                    request.StudentRefundDescription,
                     now,
-                    reason: trimmedReason,
-                    cancellationToken: cancellationToken);
+                    new WalletLedgerEntry(
+                        WalletTransactionType.RefundCredit,
+                        ReferenceType: referenceType,
+                        ReferenceId: enrollment.Id,
+                        Description: studentRefundDescription,
+                        Reason: trimmedReason),
+                    cancellationToken);
 
                 var refundTx = Transaction.CreateRefund(
                     bookingId: enrollment.BookingId,
@@ -202,7 +282,7 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
                     originalPayout: null,
                     amount: refundAmount,
                     paymentGatewayRef: $"WalletRefund-{enrollment.Id:N}",
-                    description: request.TransactionDescription,
+                    description: transactionDescription,
                     now: now);
                 refundTx.Status = TransactionStatus.Succeeded;
                 refundTx.RefundedAt = now;
@@ -217,7 +297,7 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
             }
 
             await _auditLogService.LogAsync(
-                action: request.AuditAction,
+                action: auditAction,
                 entityName: "Enrollment",
                 entityId: enrollment.Id.ToString(),
                 userId: request.ActorUserId,

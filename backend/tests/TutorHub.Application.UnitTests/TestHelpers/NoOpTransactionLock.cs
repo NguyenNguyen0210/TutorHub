@@ -25,21 +25,15 @@ internal sealed class NoOpTransactionLock : ITransactionLock
         CancellationToken cancellationToken) =>
         Task.CompletedTask;
 
+    public Task<IReadOnlyList<Guid>> LockRowIdsAsync(
+        IAppDbContext context,
+        FormattableString query,
+        CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<Guid>>(Array.Empty<Guid>());
+
     public Task LockEnrollmentForSessionAsync(
         IAppDbContext context,
         Guid sessionId,
-        CancellationToken cancellationToken) =>
-        Task.CompletedTask;
-
-    public Task AcquireAsync(
-        IAppDbContext context,
-        string resource,
-        CancellationToken cancellationToken) =>
-        Task.CompletedTask;
-
-    public Task AcquireManyAsync(
-        IAppDbContext context,
-        IEnumerable<string> resources,
         CancellationToken cancellationToken) =>
         Task.CompletedTask;
 }

@@ -77,6 +77,43 @@ public class PasswordValidationAndResetTests
     }
 
     [Fact]
+    public async Task NewPasswordValidators_AcceptExact72Utf8Bytes_AndReject73PlusBytes_AcrossMultiByteCharacters()
+    {
+        // "Aa1" (3 bytes) + 23 × 'ế' (69 bytes) = exact 72 UTF-8 bytes -> valid on all three validators.
+        var exact72Vietnamese = "Aa1" + string.Concat(Enumerable.Repeat("ế", 23));
+        Encoding.UTF8.GetByteCount(exact72Vietnamese).Should().Be(72);
+
+        // "Aa1" (3 bytes) + 17 × '😀' (68 bytes) + "x" (1 byte) = exact 72 UTF-8 bytes; +1 byte -> 73 bytes (rejected).
+        var exact72Emoji = "Aa1" + string.Concat(Enumerable.Repeat("😀", 17)) + "x";
+        var over72Emoji = exact72Emoji + "y";
+        Encoding.UTF8.GetByteCount(exact72Emoji).Should().Be(72);
+        Encoding.UTF8.GetByteCount(over72Emoji).Should().Be(73);
+
+        foreach (var validPassword in new[] { exact72Vietnamese, exact72Emoji })
+        {
+            (await new RegisterCommandValidator().ValidateAsync(
+                new RegisterCommand("user@example.com", validPassword, "Nguyen Van A", null, UserRole.Student)))
+                .IsValid.Should().BeTrue();
+            (await new ChangePasswordCommandValidator().ValidateAsync(
+                new ChangePasswordCommand("OldPass123!", validPassword)))
+                .IsValid.Should().BeTrue();
+            (await new ResetPasswordCommandValidator().ValidateAsync(
+                new ResetPasswordCommand("user@example.com", "token-123", validPassword)))
+                .IsValid.Should().BeTrue();
+        }
+
+        (await new RegisterCommandValidator().ValidateAsync(
+            new RegisterCommand("user@example.com", over72Emoji, "Nguyen Van A", null, UserRole.Student)))
+            .Errors.Should().Contain(e => e.ErrorMessage.Contains("72 UTF-8 bytes"));
+        (await new ChangePasswordCommandValidator().ValidateAsync(
+            new ChangePasswordCommand("OldPass123!", over72Emoji)))
+            .Errors.Should().Contain(e => e.ErrorMessage.Contains("72 UTF-8 bytes"));
+        (await new ResetPasswordCommandValidator().ValidateAsync(
+            new ResetPasswordCommand("user@example.com", "token-123", over72Emoji)))
+            .Errors.Should().Contain(e => e.ErrorMessage.Contains("72 UTF-8 bytes"));
+    }
+
+    [Fact]
     public async Task LegacyLongPasswords_AreStillAllowedForLoginAndCurrentPasswordOnChangePassword()
     {
         var legacyLongPassword = new string('a', 90);

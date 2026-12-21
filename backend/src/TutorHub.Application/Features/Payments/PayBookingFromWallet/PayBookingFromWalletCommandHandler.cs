@@ -45,121 +45,117 @@ public class PayBookingFromWalletCommandHandler : IRequestHandler<PayBookingFrom
     {
         var userId = _currentUserService.UserIdOrThrow();
 
-        var executionStrategy = _context.Database.CreateExecutionStrategy();
+        await using var tx = await _context.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
 
-        return await executionStrategy.ExecuteAsync(async () =>
+        // Serialize every payment method for this booking before reading its status.
+        var booking = await _context.Bookings
+            .FromSqlInterpolated($"SELECT * FROM \"Bookings\" WHERE \"Id\" = {request.BookingId} FOR UPDATE")
+            .Include(b => b.StudentProfile).ThenInclude(s => s.User)
+            .Include(b => b.TutorProfile).ThenInclude(t => t.User)
+            .Include(b => b.Service)
+            .Include(b => b.Subject)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (booking == null)
         {
-            await using var tx = await _context.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+            throw new NotFoundException("Booking", request.BookingId);
+        }
 
-            // Serialize every payment method for this booking before reading its status.
-            var booking = await _context.Bookings
-                .FromSqlInterpolated($"SELECT * FROM \"Bookings\" WHERE \"Id\" = {request.BookingId} FOR UPDATE")
-                .Include(b => b.StudentProfile).ThenInclude(s => s.User)
-                .Include(b => b.TutorProfile).ThenInclude(t => t.User)
-                .Include(b => b.Service)
-                .Include(b => b.Subject)
+        // Read clock AFTER acquiring the booking row lock so lock-wait time
+        // cannot make an expired hold look still valid.
+        var now = _clock.UtcNow;
+
+        // 1. Ownership validation
+        if (booking.StudentProfile.UserId != userId)
+        {
+            throw new ForbiddenException("You do not have permission to pay for this booking.");
+        }
+
+        // 2. Status validation
+        if (booking.Status != BookingStatus.Holding)
+        {
+            throw new ConflictException($"Booking cannot be paid in '{booking.Status}' status. Must be Holding.");
+        }
+
+        // 3. Expiration validation
+        if (!booking.HoldingExpiresAt.HasValue || booking.HoldingExpiresAt.Value <= now)
+        {
+            throw new BadRequestException("Booking holding time has expired. Please create a new booking.");
+        }
+
+        // 4. Lock both Student and Tutor wallets in deterministic ORDER BY Id order
+        // so concurrent payment and enrollment/dispute refunds between the same pair cannot deadlock.
+        var lockedWallets = await WalletLockHelper.LockByUserIdsAsync(
+            _context, _transactionLock, userId, booking.TutorProfile.UserId, cancellationToken);
+        var wallet = lockedWallets.FirstOrDefault(w => w.UserId == userId || w.StudentProfileId == booking.StudentProfileId)
+            ?? await _context.Wallets
+                .FromSqlInterpolated($"SELECT * FROM \"Wallets\" WHERE \"StudentProfileId\" = {booking.StudentProfileId} OR \"UserId\" = {userId} FOR UPDATE")
                 .FirstOrDefaultAsync(cancellationToken);
+        var lockedTutorWallet = lockedWallets.FirstOrDefault(w => w.UserId == booking.TutorProfile.UserId);
 
-            if (booking == null)
-            {
-                throw new NotFoundException("Booking", request.BookingId);
-            }
+        if (wallet == null || wallet.AvailableBalance < booking.TotalPrice)
+        {
+            var available = wallet?.AvailableBalance ?? 0m;
+            var shortfall = booking.TotalPrice - available;
+            throw new BadRequestException($"Số dư ví không đủ để thanh toán. Số dư hiện có: {available:N0} VND, Số tiền cần thanh toán: {booking.TotalPrice:N0} VND. Cần nạp thêm: {shortfall:N0} VND.");
+        }
 
-            // Read clock AFTER acquiring the booking row lock so lock-wait time
-            // cannot make an expired hold look still valid.
-            var now = _clock.UtcNow;
+        // 5-6. Debit wallet and record immutable student ledger entry
+        var studentLedger = wallet.DebitAvailable(
+            booking.TotalPrice,
+            now,
+            new WalletLedgerEntry(
+                WalletTransactionType.CoursePaymentDebit,
+                ReferenceType: "Booking",
+                ReferenceId: booking.Id,
+                Description: $"Thanh toán khóa học #{booking.Id.ToString()[..8].ToUpper()}",
+                CreatedByUserId: userId));
+        _context.WalletTransactions.Add(studentLedger);
 
-            // 1. Ownership validation
-            if (booking.StudentProfile.UserId != userId)
-            {
-                throw new ForbiddenException("You do not have permission to pay for this booking.");
-            }
+        // A wallet payment is its own attempt; prior gateway references remain traceable.
+        var paymentTx = new Transaction
+        {
+            Id = Guid.NewGuid(),
+            BookingId = booking.Id,
+            Amount = booking.TotalPrice,
+            Type = TransactionType.BookingPayment,
+            Status = TransactionStatus.Held,
+            PaymentGatewayRef = $"STUDENT_WALLET:{booking.Id:N}",
+            CreatedAt = now
+        };
+        _context.Transactions.Add(paymentTx);
 
-            // 2. Status validation
-            if (booking.Status != BookingStatus.Holding)
-            {
-                throw new ConflictException($"Booking cannot be paid in '{booking.Status}' status. Must be Holding.");
-            }
+        // 8. Update Booking Status to Paid
+        booking.MarkPaid(now);
 
-            // 3. Expiration validation
-            if (!booking.HoldingExpiresAt.HasValue || booking.HoldingExpiresAt.Value <= now)
-            {
-                throw new BadRequestException("Booking holding time has expired. Please create a new booking.");
-            }
+        // 9. Activate Enrollment (reuses the tutor wallet already locked by WalletLockHelper above)
+        var activated = await _activationService.ActivateAsync(booking, now, lockedTutorWallet, cancellationToken);
+        var messages = await _notifications.CreateActivationAsync(booking, activated, cancellationToken);
 
-            // 4. Lock both Student and Tutor wallets in deterministic ORDER BY Id order
-            // so concurrent payment and enrollment/dispute refunds between the same pair cannot deadlock.
-            var lockedWallets = await WalletLockHelper.LockByUserIdsAsync(
-                _context, _transactionLock, userId, booking.TutorProfile.UserId, cancellationToken);
-            var wallet = lockedWallets.FirstOrDefault(w => w.UserId == userId || w.StudentProfileId == booking.StudentProfileId)
-                ?? await _context.Wallets
-                    .FromSqlInterpolated($"SELECT * FROM \"Wallets\" WHERE \"StudentProfileId\" = {booking.StudentProfileId} OR \"UserId\" = {userId} FOR UPDATE")
-                    .FirstOrDefaultAsync(cancellationToken);
+        try
+        {
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (ex.IsUniqueViolation(DbUpdateExceptionExtensions.EnrollmentsBookingIdIndex))
+        {
+            await tx.RollbackAsync(cancellationToken);
+            _logger.LogInformation("Wallet payment: concurrent activation for Booking #{BookingId}; treated as already paid.", booking.Id);
+            throw new ConflictException("This booking has already been paid and activated. No duplicate charge was applied.");
+        }
 
-            if (wallet == null || wallet.AvailableBalance < booking.TotalPrice)
-            {
-                var available = wallet?.AvailableBalance ?? 0m;
-                var shortfall = booking.TotalPrice - available;
-                throw new BadRequestException($"Số dư ví không đủ để thanh toán. Số dư hiện có: {available:N0} VND, Số tiền cần thanh toán: {booking.TotalPrice:N0} VND. Cần nạp thêm: {shortfall:N0} VND.");
-            }
+        await tx.CommitAsync(cancellationToken);
+        await _notifications.SendAsync(messages, cancellationToken);
 
-            // 5-6. Debit wallet and record immutable student ledger entry
-            var studentLedger = wallet.DebitAvailable(
-                booking.TotalPrice,
-                now,
-                new WalletLedgerEntry(
-                    WalletTransactionType.CoursePaymentDebit,
-                    ReferenceType: "Booking",
-                    ReferenceId: booking.Id,
-                    Description: $"Thanh toán khóa học #{booking.Id.ToString()[..8].ToUpper()}",
-                    CreatedByUserId: userId));
-            _context.WalletTransactions.Add(studentLedger);
+        _logger.LogInformation("Wallet payment {Outcome} | BookingId={BookingId} TransactionId={TransactionId}",
+            "Succeeded", booking.Id, paymentTx.Id);
 
-            // A wallet payment is its own attempt; prior gateway references remain traceable.
-            var paymentTx = new Transaction
-            {
-                Id = Guid.NewGuid(),
-                BookingId = booking.Id,
-                Amount = booking.TotalPrice,
-                Type = TransactionType.BookingPayment,
-                Status = TransactionStatus.Held,
-                PaymentGatewayRef = $"STUDENT_WALLET:{booking.Id:N}",
-                CreatedAt = now
-            };
-            _context.Transactions.Add(paymentTx);
-
-            // 8. Update Booking Status to Paid
-            booking.MarkPaid(now);
-
-            // 9. Activate Enrollment (emits PaymentSucceededNotice for student and EnrollmentActivatedNotice for tutor)
-            var activated = await _activationService.ActivateAsync(booking, now, cancellationToken);
-            var messages = await _notifications.CreateActivationAsync(booking, activated, cancellationToken);
-
-            try
-            {
-                await _context.SaveChangesAsync(cancellationToken);
-            }
-            catch (DbUpdateException ex) when (ex.IsUniqueViolation(DbUpdateExceptionExtensions.EnrollmentsBookingIdIndex))
-            {
-                await tx.RollbackAsync(cancellationToken);
-                _logger.LogInformation("Wallet payment: concurrent activation for Booking #{BookingId}; treated as already paid.", booking.Id);
-                throw new ConflictException("This booking has already been paid and activated. No duplicate charge was applied.");
-            }
-
-            await tx.CommitAsync(cancellationToken);
-            await _notifications.SendAsync(messages, cancellationToken);
-
-            _logger.LogInformation("Wallet payment {Outcome} | BookingId={BookingId} TransactionId={TransactionId}",
-                "Succeeded", booking.Id, paymentTx.Id);
-
-            return new PayBookingFromWalletResultDto
-            {
-                BookingId = booking.Id,
-                TransactionId = paymentTx.Id,
-                AmountPaid = booking.TotalPrice,
-                RemainingBalance = wallet.AvailableBalance,
-                PaidAt = now
-            };
-        });
+        return new PayBookingFromWalletResultDto
+        {
+            BookingId = booking.Id,
+            TransactionId = paymentTx.Id,
+            AmountPaid = booking.TotalPrice,
+            RemainingBalance = wallet.AvailableBalance,
+            PaidAt = now
+        };
     }
 }

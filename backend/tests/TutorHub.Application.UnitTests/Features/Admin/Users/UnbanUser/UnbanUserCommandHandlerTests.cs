@@ -20,7 +20,7 @@ public class UnbanUserCommandHandlerTests
 
     public UnbanUserCommandHandlerTests()
     {
-        _handler = new UnbanUserCommandHandler(_contextMock.Object, StubClock.Instance, _auditLogServiceMock.Object, _currentUser);
+        _handler = new UnbanUserCommandHandler(_contextMock.Object, StubClock.Instance, _auditLogServiceMock.Object, _currentUser, NoOpTransactionLock.Instance);
     }
 
     [Fact]
@@ -123,7 +123,7 @@ public class UnbanUserCommandHandlerTests
         _contextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
 
         var handler = new UnbanUserCommandHandler(
-            _contextMock.Object, StubClock.Instance, _auditLogServiceMock.Object, _currentUser);
+            _contextMock.Object, StubClock.Instance, _auditLogServiceMock.Object, _currentUser, NoOpTransactionLock.Instance);
 
         await handler.Handle(new UnbanUserCommand(targetUser.Id, "Appeal approved"), CancellationToken.None);
 

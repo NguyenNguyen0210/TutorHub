@@ -3,7 +3,8 @@ using TutorHub.Domain.Entities;
 namespace TutorHub.Application.Features.Bookings.DTOs;
 
 /// <summary>
-/// single mapping point for Booking → BookingDto/BookingSummaryDto.
+/// Single mapping point for Booking → BookingDto and Transaction → TransactionDto.
+/// List queries (<c>GetMyBookings</c>) project directly to <see cref="BookingSummaryDto"/> in SQL.
 /// The payment transaction and nested enrollment vary per use case, so they
 /// are passed in explicitly (resolved via GetPaymentTransactionAsync).
 /// </summary>
@@ -61,24 +62,6 @@ public static class BookingMapper
             CreatedAt: transaction.CreatedAt,
             ReleasedAt: transaction.ReleasedAt,
             RefundedAt: transaction.RefundedAt
-        );
-    }
-
-    public static BookingSummaryDto ToSummaryDto(Booking booking)
-    {
-        return new BookingSummaryDto(
-            Id: booking.Id,
-            StudentProfileId: booking.StudentProfileId,
-            StudentName: booking.StudentProfile.User.FullName,
-            TutorProfileId: booking.TutorProfileId,
-            TutorName: booking.TutorProfile.User.FullName,
-            SubjectId: booking.SubjectId,
-            SubjectName: booking.Subject?.Name ?? UnavailableSubjectFallback,
-            ServiceId: booking.ServiceId,
-            TotalPrice: booking.TotalPrice,
-            TotalSessions: booking.TotalSessions,
-            Status: booking.Status,
-            CreatedAt: booking.CreatedAt
         );
     }
 }

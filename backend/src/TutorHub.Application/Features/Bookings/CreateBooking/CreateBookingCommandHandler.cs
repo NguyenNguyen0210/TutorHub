@@ -31,7 +31,7 @@ public class CreateBookingCommandHandler : IRequestHandler<CreateBookingCommand,
         var userId = _currentUserService.UserIdOrThrow();
 
         // 1. Load or lazily create StudentProfile (legacy compatibility).
-        // On PostgreSQL, persist the profile before acquiring the booking advisory lock so
+        // On PostgreSQL, persist the profile before acquiring the StudentProfiles row lock so
         // concurrent requests for a legacy account converge on the same committed StudentProfile.Id
         // via the IX_StudentProfiles_UserId unique constraint.
         var student = await GetOrCreateStudentProfileAsync(userId, cancellationToken);
@@ -87,15 +87,20 @@ public class CreateBookingCommandHandler : IRequestHandler<CreateBookingCommand,
         }
 
         await using var transaction = await _transactionLock.BeginTransactionAsync(_context, cancellationToken);
-        await _transactionLock.AcquireAsync(
-            _context, $"booking-hold:{student.Id:D}:{service.Id:D}", cancellationToken);
+        // Lock the StudentProfile row so concurrent booking attempts for this student serialize
+        // even when no Holding booking row exists yet (locking an empty Bookings query would not block).
+        await _transactionLock.LockRowAsync(
+            _context,
+            $"SELECT 1 FROM \"StudentProfiles\" WHERE \"Id\" = {student.Id} FOR UPDATE",
+            cancellationToken);
 
-        // Read clock AFTER acquiring the advisory lock so hold expiry checks use the
+        // Read clock AFTER acquiring the row lock so hold expiry checks use the
         // actual decision timestamp rather than a stale pre-wait timestamp.
         var now = _clock.UtcNow;
 
         // Idempotency (RM13): If an active holding booking already exists for this student and service, return it
         var existingHolding = await _context.Bookings
+            .AsNoTracking()
             .FirstOrDefaultAsync(b => b.StudentProfileId == student.Id
                                    && b.ServiceId == service.Id
                                    && b.Status == BookingStatus.Holding
@@ -103,6 +108,8 @@ public class CreateBookingCommandHandler : IRequestHandler<CreateBookingCommand,
                                    && b.HoldingExpiresAt.Value > now, cancellationToken);
         if (existingHolding != null)
         {
+            if (transaction != null)
+                await transaction.CommitAsync(cancellationToken);
             existingHolding.StudentProfile = student;
             existingHolding.TutorProfile = service.TutorProfile;
             existingHolding.Subject = service.Subject;

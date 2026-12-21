@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
@@ -13,6 +14,8 @@ using TutorHub.Application.Features.Wallets.FailWithdrawal;
 using TutorHub.Application.Features.Wallets.ProcessWithdrawal;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
+using TutorHub.Infrastructure.Auditing;
+using TutorHub.Infrastructure.Persistence;
 
 namespace TutorHub.Api.IntegrationTests;
 
@@ -165,8 +168,7 @@ public class WithdrawalFlowTests : IntegrationTestBase
                 sp.GetRequiredService<IAppDbContext>(),
                 sp.GetRequiredService<IAuditLogService>(),
                 actor,
-                sp.GetRequiredService<IClock>(),
-                sp.GetRequiredService<ITransactionLock>());
+                sp.GetRequiredService<IClock>());
             try
             {
                 await handler.Handle(new ProcessWithdrawalCommand(created.Id), CancellationToken.None);
@@ -332,5 +334,179 @@ public class WithdrawalFlowTests : IntegrationTestBase
             t.WithdrawalId == created.Id && t.Type == WalletTransactionType.WithdrawalSuccessSettlement)).Should().Be(0);
         (await Db.Notifications.CountAsync(n => n.Type == "WithdrawalCompleted" &&
             n.DeepLink == $"/tutor/wallet?tab=withdrawals&recordId={created.Id}")).Should().Be(0);
+    }
+
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
+    public async Task Barriered_ProcessWithdrawal_TwoAdminsReadPendingSimultaneously_OnlyOneClaimsAndWritesAudit()
+    {
+        var (tutorUser, _, adminA) = await SeedHelper.SeedTutorWithWalletAsync(Db);
+        var adminB = await SeedSecondAdminAsync();
+
+        SetCurrentUser(tutorUser.Id, UserRole.Tutor);
+        var created = await SendAsync(new CreateWithdrawalCommand(
+            Amount: 200_000m,
+            BankName: "Vietcombank",
+            AccountNumber: "1234567890",
+            AccountHolderName: "INTEGRATION TUTOR"));
+
+        var connString = Db.Database.GetConnectionString()!;
+        var clock = Scope.ServiceProvider.GetRequiredService<IClock>();
+        var gateA = new SaveChangesGateInterceptor();
+        var gateB = new SaveChangesGateInterceptor();
+
+        async Task<bool> TryProcessAsync(Guid adminId, SaveChangesGateInterceptor gate)
+        {
+            var opts = new DbContextOptionsBuilder<AppDbContext>()
+                .UseNpgsql(connString)
+                .AddInterceptors(gate)
+                .Options;
+            await using var ctx = new AppDbContext(opts, clock: clock);
+            var actor = new TestCurrentUserService();
+            actor.Set(adminId, UserRole.Admin);
+            var handler = new ProcessWithdrawalCommandHandler(
+                ctx,
+                new AuditLogService(ctx, new HttpContextAccessor(), clock),
+                actor,
+                clock);
+            try
+            {
+                await handler.Handle(new ProcessWithdrawalCommand(created.Id), CancellationToken.None);
+                return true;
+            }
+            catch (ConflictException)
+            {
+                return false;
+            }
+        }
+
+        var taskA = Task.Run(() => TryProcessAsync(adminA.Id, gateA));
+        var taskB = Task.Run(() => TryProcessAsync(adminB.Id, gateB));
+
+        await Task.WhenAll(gateA.Arrived, gateB.Arrived).WaitAsync(TimeSpan.FromSeconds(10));
+        gateA.Release();
+        gateB.Release();
+
+        var results = await Task.WhenAll(taskA, taskB).WaitAsync(TimeSpan.FromSeconds(15));
+        results.Count(x => x).Should().Be(1);
+        results.Count(x => !x).Should().Be(1);
+
+        await using var verifyCtx = new AppDbContext(
+            new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
+        var fresh = await verifyCtx.Withdrawals.AsNoTracking().SingleAsync(w => w.Id == created.Id);
+        fresh.Status.Should().Be(WithdrawalStatus.Processing);
+        fresh.ProcessingStartedByAdminId.Should().NotBeNull();
+        new[] { adminA.Id, adminB.Id }.Should().Contain(fresh.ProcessingStartedByAdminId!.Value);
+
+        var wallet = await verifyCtx.Wallets.AsNoTracking().SingleAsync(w => w.Id == created.WalletId);
+        wallet.AvailableBalance.Should().Be(800_000m);
+        wallet.WithdrawingBalance.Should().Be(200_000m);
+
+        (await verifyCtx.AuditLogs.AsNoTracking().CountAsync(a =>
+            a.EntityId == created.Id.ToString() && a.Action == "WithdrawalProcessingStarted")).Should().Be(1);
+    }
+
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
+    public async Task Barriered_CompleteVsFail_BlockedOnWithdrawalRowLock_ExactlyOneWinsAndConservesBalances()
+    {
+        var (tutorUser, _, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
+        SetCurrentUser(tutorUser.Id, UserRole.Tutor);
+        var created = await SendAsync(new CreateWithdrawalCommand(
+            Amount: 200_000m,
+            BankName: "Vietcombank",
+            AccountNumber: "1234567890",
+            AccountHolderName: "INTEGRATION TUTOR"));
+
+        SetCurrentUser(admin.Id, UserRole.Admin);
+        await SendAsync(new ProcessWithdrawalCommand(created.Id));
+
+        var connString = Db.Database.GetConnectionString()!;
+        await using var barrierCtx = new AppDbContext(
+            new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
+        await using var barrierTx = await barrierCtx.Database.BeginTransactionAsync();
+        await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT 1 FROM \"Withdrawals\" WHERE \"Id\" = {created.Id} FOR UPDATE");
+
+        var scopeFactory = Factory.Services.GetRequiredService<IServiceScopeFactory>();
+
+        var completeTask = Task.Run(async () =>
+        {
+            using var scope = scopeFactory.CreateScope();
+            var sp = scope.ServiceProvider;
+            var actor = new TestCurrentUserService();
+            actor.Set(admin.Id, UserRole.Admin);
+            var handler = new CompleteWithdrawalCommandHandler(
+                new RecordingEmailSender().CreateService(sp.GetRequiredService<IAppDbContext>()),
+                sp.GetRequiredService<IAppDbContext>(),
+                sp.GetRequiredService<IAuditLogService>(),
+                actor,
+                sp.GetRequiredService<IClock>(),
+                sp.GetRequiredService<ITransactionLock>());
+            try
+            {
+                await handler.Handle(new CompleteWithdrawalCommand(created.Id, "FT-BARRIER-COMPLETE"), CancellationToken.None);
+                return "Completed";
+            }
+            catch (ConflictException)
+            {
+                return null;
+            }
+        });
+
+        var failTask = Task.Run(async () =>
+        {
+            using var scope = scopeFactory.CreateScope();
+            var sp = scope.ServiceProvider;
+            var actor = new TestCurrentUserService();
+            actor.Set(admin.Id, UserRole.Admin);
+            var handler = new FailWithdrawalCommandHandler(
+                new RecordingEmailSender().CreateService(sp.GetRequiredService<IAppDbContext>()),
+                sp.GetRequiredService<IAppDbContext>(),
+                sp.GetRequiredService<IClock>(),
+                sp.GetRequiredService<IAuditLogService>(),
+                actor,
+                sp.GetRequiredService<ITransactionLock>());
+            try
+            {
+                await handler.Handle(new FailWithdrawalCommand(created.Id, "Bank rejected transfer"), CancellationToken.None);
+                return "Failed";
+            }
+            catch (ConflictException)
+            {
+                return null;
+            }
+        });
+
+        await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), completeTask, failTask);
+        await barrierTx.CommitAsync();
+
+        var outcomes = await Task.WhenAll(completeTask, failTask).WaitAsync(TimeSpan.FromSeconds(15));
+        outcomes.Count(o => o != null).Should().Be(1);
+
+        await using var verifyCtx = new AppDbContext(
+            new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
+        var fresh = await verifyCtx.Withdrawals.AsNoTracking().SingleAsync(w => w.Id == created.Id);
+        var wallet = await verifyCtx.Wallets.AsNoTracking().SingleAsync(w => w.Id == created.WalletId);
+        wallet.WithdrawingBalance.Should().Be(0m);
+
+        var settlements = await verifyCtx.WalletTransactions.AsNoTracking().CountAsync(t =>
+            t.WithdrawalId == created.Id && t.Type == WalletTransactionType.WithdrawalSuccessSettlement);
+        var reversals = await verifyCtx.WalletTransactions.AsNoTracking().CountAsync(t =>
+            t.WithdrawalId == created.Id && t.Type == WalletTransactionType.WithdrawalFailedAdjustmentCredit);
+
+        if (fresh.Status == WithdrawalStatus.Completed)
+        {
+            wallet.AvailableBalance.Should().Be(800_000m);
+            settlements.Should().Be(1);
+            reversals.Should().Be(0);
+        }
+        else
+        {
+            fresh.Status.Should().Be(WithdrawalStatus.Failed);
+            wallet.AvailableBalance.Should().Be(1_000_000m);
+            settlements.Should().Be(0);
+            reversals.Should().Be(1);
+        }
     }
 }

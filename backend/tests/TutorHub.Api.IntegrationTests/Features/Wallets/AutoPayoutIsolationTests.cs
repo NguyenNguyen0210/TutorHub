@@ -596,4 +596,93 @@ public class AutoPayoutIsolationTests : IntegrationTestBase
             .Should().Be(0);
         Emails.Sent.Should().NotContain(e => e.ToEmail == studentUser.Email && e.Subject.Contains("báo cáo sự cố"));
     }
+
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
+    public async Task ConcurrentReminderJobs_BarrieredOnSessionLock_NotifyParticipantsOnce_AndRescheduleOrCancelSuppressesStaleNotice()
+    {
+        // Case 1: Two workers blocked on the same Session FOR UPDATE lock process the due reminder only once.
+        var (student, tutor, _, _, _, sessions) = await SeedPaidEnrollmentAsync();
+        var session1 = sessions[0];
+        var now = DateTime.UtcNow;
+        session1.Schedule(now.AddHours(23), now.AddHours(24), now.AddDays(-1));
+        var dueReminder = Reminder.ForClass(session1.Id, session1.StartAt!.Value, now.AddDays(-1))!;
+        Db.Reminders.Add(dueReminder);
+        await Db.SaveChangesAsync();
+        Db.ChangeTracker.Clear();
+
+        var scopes = Factory.Services.GetRequiredService<IServiceScopeFactory>();
+        var worker1 = new SessionReminderJob(scopes, new MutableClock(now), NullLogger<SessionReminderJob>.Instance);
+        var worker2 = new SessionReminderJob(scopes, new MutableClock(now), NullLogger<SessionReminderJob>.Instance);
+
+        await using (var barrier = await Db.Database.BeginTransactionAsync())
+        {
+            await Db.Sessions
+                .FromSqlInterpolated($"SELECT * FROM \"Sessions\" WHERE \"Id\" = {session1.Id} FOR UPDATE")
+                .AsNoTracking()
+                .FirstAsync();
+
+            var run1 = worker1.ProcessDueAsync(CancellationToken.None);
+            var run2 = worker2.ProcessDueAsync(CancellationToken.None);
+
+            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2);
+            await barrier.CommitAsync();
+
+            await Task.WhenAll(run1, run2).WaitAsync(TimeSpan.FromSeconds(15));
+        }
+
+        var notices = await Db.Notifications.AsNoTracking()
+            .Where(n => n.Type == NotificationTypes.SessionReminderDue
+                && n.DeepLink != null && n.DeepLink.EndsWith(session1.Id.ToString()))
+            .ToListAsync();
+        notices.Select(n => n.UserId).Should().BeEquivalentTo([student.Id, tutor.Id]);
+        (await Db.Reminders.AsNoTracking().SingleAsync(r => r.Id == dueReminder.Id))
+            .Status.Should().Be(ReminderStatus.Processed);
+
+        // Case 2: Reschedule committed before reminder worker acquires session lock -> zero notices for old schedule.
+        var session2 = await Db.Sessions.SingleAsync(s => s.Id == sessions[1].Id);
+        var oldStart = now.AddHours(23);
+        session2.Schedule(oldStart, oldStart.AddHours(1), now.AddDays(-1));
+        var staleRescheduleReminder = Reminder.ForClass(session2.Id, oldStart, now.AddDays(-1))!;
+        Db.Reminders.Add(staleRescheduleReminder);
+
+        // Case 3: Cancel committed before reminder worker acquires session lock -> zero notices for cancelled schedule.
+        var session3 = await Db.Sessions.SingleAsync(s => s.Id == sessions[2].Id);
+        var cancelStart = now.AddHours(23);
+        session3.Schedule(cancelStart, cancelStart.AddHours(1), now.AddDays(-1));
+        var staleCancelReminder = Reminder.ForClass(session3.Id, cancelStart, now.AddDays(-1))!;
+        Db.Reminders.Add(staleCancelReminder);
+        await Db.SaveChangesAsync();
+        Db.ChangeTracker.Clear();
+
+        // Reschedule session2 and cancel session3 through real handlers before workers run past the Session barrier.
+        SetCurrentUser(tutor.Id, UserRole.Tutor);
+        await SendAsync(new TutorHub.Application.Features.Sessions.ScheduleSession.ScheduleSessionCommand(
+            session2.Id, now.AddDays(4), now.AddDays(4).AddHours(1)));
+        await SendAsync(new TutorHub.Application.Features.Sessions.CancelSession.CancelSessionCommand(
+            session3.Id, "Tutor unavailable"));
+
+        // Re-activate stale Pending reminder rows directly to prove SessionReminderJob rejects stale schedules
+        // even if it scanned the old reminder IDs before reschedule/cancel committed.
+        // Drop the new future Pending reminder on session2 first so partial unique index allows only the stale test row.
+        await Db.Reminders
+            .Where(r => r.SessionId == session2.Id && r.Id != staleRescheduleReminder.Id && r.Status == ReminderStatus.Pending)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, ReminderStatus.Cancelled));
+        await Db.Reminders
+            .Where(r => r.Id == staleRescheduleReminder.Id || r.Id == staleCancelReminder.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, ReminderStatus.Pending));
+
+        var workerAfterMutation = new SessionReminderJob(scopes, new MutableClock(now), NullLogger<SessionReminderJob>.Instance);
+        await workerAfterMutation.ProcessDueAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(15));
+
+        (await Db.Reminders.AsNoTracking().SingleAsync(r => r.Id == staleRescheduleReminder.Id))
+            .Status.Should().Be(ReminderStatus.Cancelled);
+        (await Db.Reminders.AsNoTracking().SingleAsync(r => r.Id == staleCancelReminder.Id))
+            .Status.Should().Be(ReminderStatus.Cancelled);
+        (await Db.Notifications.AsNoTracking().AnyAsync(n =>
+            n.Type == NotificationTypes.SessionReminderDue
+            && n.DeepLink != null
+            && (n.DeepLink.EndsWith(session2.Id.ToString()) || n.DeepLink.EndsWith(session3.Id.ToString()))))
+            .Should().BeFalse();
+    }
 }

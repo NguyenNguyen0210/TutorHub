@@ -1,8 +1,8 @@
 namespace TutorHub.Domain.Services;
 
 /// <summary>
-/// Pure domain logic rules for session scheduling, minimum notice, duration, and overlap detection.
-/// Zero external dependencies, pure business invariants.
+/// Pure domain logic rules for session scheduling time range, duration, and minimum notice.
+/// Overlap checks run directly in PostgreSQL queries under profile row locks.
 /// </summary>
 public static class SessionSchedulingRules
 {
@@ -28,24 +28,5 @@ public static class SessionSchedulingRules
     public static bool HasSufficientNotice(DateTime startAt, DateTime now, TimeSpan minNotice)
     {
         return startAt >= now.Add(minNotice);
-    }
-
-    /// <summary>
-    /// Checks if a proposed session window [startAt, endAt) collides with any existing scheduled session slots.
-    /// Standard half-open interval overlap: A.Start &lt; B.End &amp;&amp; B.Start &lt; A.End.
-    /// </summary>
-    public static bool HasOverlap(
-        DateTime startAt,
-        DateTime endAt,
-        IEnumerable<(DateTime StartAt, DateTime? EndAt)> existingScheduledSlots)
-    {
-        if (existingScheduledSlots == null)
-        {
-            return false;
-        }
-
-        return existingScheduledSlots.Any(s =>
-            startAt < (s.EndAt ?? DateTime.MaxValue) &&
-            s.StartAt < endAt);
     }
 }

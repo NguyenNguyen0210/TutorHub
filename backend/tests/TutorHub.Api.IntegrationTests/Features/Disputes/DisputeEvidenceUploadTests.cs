@@ -41,7 +41,7 @@ public class DisputeEvidenceUploadTests : IntegrationTestBase
             .FirstAsync(b => b.Id == bookingDto.Id);
 
         var activation = Scope.ServiceProvider.GetRequiredService<IEnrollmentActivationService>();
-        await activation.ActivateAsync(booking, DateTime.UtcNow, CancellationToken.None);
+        await activation.ActivateAsync(booking, DateTime.UtcNow);
         booking.MarkPaid(DateTime.UtcNow);
         await Db.SaveChangesAsync();
 
@@ -107,7 +107,7 @@ public class DisputeEvidenceUploadTests : IntegrationTestBase
         SetCurrentUser(student.Id, UserRole.Student);
         var dto = await SendAsync(new CreateBookingCommand(service.Id));
         var booking = await Db.Bookings.Include(b => b.StudentProfile).Include(b => b.TutorProfile).SingleAsync(b => b.Id == dto.Id);
-        await Scope.ServiceProvider.GetRequiredService<IEnrollmentActivationService>().ActivateAsync(booking, DateTime.UtcNow, CancellationToken.None);
+        await Scope.ServiceProvider.GetRequiredService<IEnrollmentActivationService>().ActivateAsync(booking, DateTime.UtcNow);
         booking.MarkPaid(DateTime.UtcNow);
         await Db.SaveChangesAsync();
         var session = await Db.Sessions.FirstAsync(s => s.Enrollment.BookingId == booking.Id && s.SessionNumber == 1);

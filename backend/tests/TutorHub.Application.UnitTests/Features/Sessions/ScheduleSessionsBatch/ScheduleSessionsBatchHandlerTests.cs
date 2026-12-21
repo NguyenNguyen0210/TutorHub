@@ -253,6 +253,26 @@ public class ScheduleSessionsBatchHandlerTests : IDisposable
     }
 
     [Fact]
+    public async Task Handle_WhenBatchItemsAreAdjacentToEachOtherAndExistingSession_SchedulesBoth()
+    {
+        var (s1, s2, enrollment, _, tutorUser) = await SeedAggregateAsync();
+        var existingStart = _fixedNow.AddDays(2);
+        await SeedScheduledSessionForEnrollmentAsync(enrollment, existingStart); // [10:00, 11:00)
+
+        _currentUserService.Set(tutorUser.Id, UserRole.Tutor);
+        var command = new ScheduleSessionsBatchCommand(new List<SessionScheduleItem>
+        {
+            new(s1.Id, existingStart.AddHours(-1), existingStart),             // [09:00, 10:00) adjacent before
+            new(s2.Id, existingStart.AddHours(1), existingStart.AddHours(2))   // [11:00, 12:00) adjacent after
+        });
+
+        var result = await CreateHandler().Handle(command, CancellationToken.None);
+
+        result.Should().HaveCount(2);
+        result.Should().OnlyContain(d => d.Status == SessionStatus.Scheduled);
+    }
+
+    [Fact]
     public async Task Handle_WhenSessionIdUnknown_ThrowsNotFoundException()
     {
         var (_, _, _, _, tutorUser) = await SeedAggregateAsync();
