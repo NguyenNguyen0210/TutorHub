@@ -122,15 +122,30 @@ public class CancelSessionCommandHandler : IRequestHandler<CancelSessionCommand,
             IReadOnlyList<NotificationMessage> refundMessages = [];
             if (session.SessionPrice > 0)
             {
+                // Ensure the student wallet row exists BEFORE acquiring the first wallet lock so both
+                // wallets are locked together in a single ORDER BY "Id" FOR UPDATE pass.
+                await _studentWalletService.EnsureWalletExistsAsync(
+                    enrollment.StudentProfileId, enrollment.StudentProfile.UserId, now, cancellationToken);
+
                 var lockedWallets = await WalletLockHelper.LockByUserIdsAsync(
                     _context, _transactionLock, enrollment.TutorProfile.UserId, enrollment.StudentProfile.UserId, cancellationToken);
 
-                var tutorWallet = lockedWallets.FirstOrDefault(w =>
-                    w.UserId == enrollment.TutorProfile.UserId || w.TutorProfileId == enrollment.TutorProfileId);
+                var tutorWallet = lockedWallets.FirstOrDefault(w => w.UserId == enrollment.TutorProfile.UserId);
 
                 if (tutorWallet == null)
                 {
                     throw new InvalidOperationException("Financial invariant violated: Tutor wallet not found for escrow debit during single session cancellation.");
+                }
+
+                if (tutorWallet.TutorProfileId.HasValue && tutorWallet.TutorProfileId.Value != enrollment.TutorProfileId)
+                {
+                    throw new InvalidOperationException(
+                        $"Locked tutor wallet '{tutorWallet.Id}' does not belong to TutorProfile '{enrollment.TutorProfileId}' (User '{enrollment.TutorProfile.UserId}').");
+                }
+
+                if (tutorWallet.TutorProfileId is null)
+                {
+                    tutorWallet.TutorProfileId = enrollment.TutorProfileId;
                 }
 
                 var escrowLedger = tutorWallet.DebitPending(
@@ -145,8 +160,7 @@ public class CancelSessionCommandHandler : IRequestHandler<CancelSessionCommand,
                         CreatedByUserId: userId));
                 _context.WalletTransactions.Add(escrowLedger);
 
-                var studentWallet = lockedWallets.FirstOrDefault(w =>
-                    w.UserId == enrollment.StudentProfile.UserId || w.StudentProfileId == enrollment.StudentProfileId);
+                var studentWallet = lockedWallets.FirstOrDefault(w => w.UserId == enrollment.StudentProfile.UserId);
 
                 await _studentWalletService.CreditRefundAsync(
                     studentWallet,

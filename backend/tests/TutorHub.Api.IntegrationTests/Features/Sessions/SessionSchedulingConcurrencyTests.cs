@@ -215,16 +215,27 @@ public class SessionSchedulingConcurrencyTests : IntegrationTestBase
         }
 
         var connString = Db.Database.GetConnectionString()!;
-        await using var barrierCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
-        await using var barrierTx = await barrierCtx.Database.BeginTransactionAsync();
-        await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
-            $"SELECT 1 FROM \"StudentProfiles\" WHERE \"Id\" = {studentProfile.Id} FOR UPDATE");
+        Task<bool> t1;
+        Task<bool> t2;
+        await using (var barrierCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        await using (var barrierTx = await barrierCtx.Database.BeginTransactionAsync())
+        {
+            await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"StudentProfiles\" WHERE \"Id\" = {studentProfile.Id} FOR UPDATE");
+            var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(barrierCtx);
 
-        var t1 = Task.Run(() => TryScheduleInOwnScopeAsync(tutorAUser.Id, sessionsA[0].Id));
-        var t2 = Task.Run(() => TryScheduleInOwnScopeAsync(tutorBUser.Id, sessionsB[0].Id));
+            t1 = Task.Run(() => TryScheduleInOwnScopeAsync(tutorAUser.Id, sessionsA[0].Id));
+            t2 = Task.Run(() => TryScheduleInOwnScopeAsync(tutorBUser.Id, sessionsB[0].Id));
 
-        await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), t1, t2);
-        await barrierTx.CommitAsync();
+            try
+            {
+                await PostgresLockWaitHelper.WaitForBlockedByAsync(Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), t1, t2);
+            }
+            finally
+            {
+                await barrierTx.CommitAsync();
+            }
+        }
 
         var outcomes = await Task.WhenAll(t1, t2).WaitAsync(TimeSpan.FromSeconds(15));
 
@@ -461,12 +472,19 @@ public class SessionSchedulingConcurrencyTests : IntegrationTestBase
         {
             await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT 1 FROM \"TutorProfiles\" WHERE \"Id\" = {tutor.Id} FOR UPDATE");
+            var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(barrierCtx);
 
             var t1 = Task.Run(() => TryScheduleAsync(sessionsA[0].Id, overlapStart, overlapEnd));
             var t2 = Task.Run(() => TryScheduleAsync(sessionsB[0].Id, overlapStart, overlapEnd));
 
-            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), t1, t2);
-            await barrierTx.CommitAsync();
+            try
+            {
+                await PostgresLockWaitHelper.WaitForBlockedByAsync(Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), t1, t2);
+            }
+            finally
+            {
+                await barrierTx.CommitAsync();
+            }
 
             var outcomes = await Task.WhenAll(t1, t2).WaitAsync(TimeSpan.FromSeconds(15));
             outcomes.Should().BeEquivalentTo([true, false]);
@@ -483,12 +501,19 @@ public class SessionSchedulingConcurrencyTests : IntegrationTestBase
         {
             await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT 1 FROM \"TutorProfiles\" WHERE \"Id\" = {tutor.Id} FOR UPDATE");
+            var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(barrierCtx);
 
             var t1 = Task.Run(() => TryScheduleAsync(sessionsA[1].Id, slot1Start, slot1End));
             var t2 = Task.Run(() => TryScheduleAsync(sessionsB[1].Id, slot2Start, slot2End));
 
-            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), t1, t2);
-            await barrierTx.CommitAsync();
+            try
+            {
+                await PostgresLockWaitHelper.WaitForBlockedByAsync(Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), t1, t2);
+            }
+            finally
+            {
+                await barrierTx.CommitAsync();
+            }
 
             var outcomes = await Task.WhenAll(t1, t2).WaitAsync(TimeSpan.FromSeconds(15));
             outcomes.Should().AllBeEquivalentTo(true);
@@ -558,12 +583,19 @@ public class SessionSchedulingConcurrencyTests : IntegrationTestBase
         {
             await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT 1 FROM \"StudentProfiles\" WHERE \"Id\" = {firstStudentId} FOR UPDATE");
+            var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(barrierCtx);
 
             var b1 = Task.Run(() => TryBatchAsync(batch1Items));
             var b2 = Task.Run(() => TryBatchAsync(batch2Items));
 
-            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), b1, b2);
-            await barrierTx.CommitAsync();
+            try
+            {
+                await PostgresLockWaitHelper.WaitForBlockedByAsync(Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), b1, b2);
+            }
+            finally
+            {
+                await barrierTx.CommitAsync();
+            }
 
             var outcomes = await Task.WhenAll(b1, b2).WaitAsync(TimeSpan.FromSeconds(15));
             outcomes.Should().AllBeEquivalentTo(true);
@@ -587,12 +619,19 @@ public class SessionSchedulingConcurrencyTests : IntegrationTestBase
         {
             await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT 1 FROM \"StudentProfiles\" WHERE \"Id\" = {firstStudentId} FOR UPDATE");
+            var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(barrierCtx);
 
             var b1 = Task.Run(() => TryBatchAsync(overlapBatch1));
             var b2 = Task.Run(() => TryBatchAsync(overlapBatch2));
 
-            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), b1, b2);
-            await barrierTx.CommitAsync();
+            try
+            {
+                await PostgresLockWaitHelper.WaitForBlockedByAsync(Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), b1, b2);
+            }
+            finally
+            {
+                await barrierTx.CommitAsync();
+            }
 
             var outcomes = await Task.WhenAll(b1, b2).WaitAsync(TimeSpan.FromSeconds(15));
             outcomes.Should().BeEquivalentTo([true, false]);

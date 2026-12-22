@@ -171,8 +171,18 @@ public class AdminResolveDisputeCommandHandler : IRequestHandler<AdminResolveDis
         }
 
         // Lock only the wallets actually mutated by this verdict in deterministic ORDER BY Id order:
-        // TutorWins locks only Tutor wallet; refund verdicts lock Tutor + Student wallets together.
+        // TutorWins locks only Tutor wallet (never creating/locking student wallet); refund verdicts
+        // pre-provision the student wallet before locking both wallets together in one ordered pass.
         var lockStudentWallet = allocation.StudentRefund > 0;
+        if (lockStudentWallet)
+        {
+            await _studentWalletService.EnsureWalletExistsAsync(
+                enrollment.StudentProfileId,
+                enrollment.StudentProfile.UserId,
+                now,
+                cancellationToken);
+        }
+
         var secondUserIdToLock = lockStudentWallet
             ? enrollment.StudentProfile.UserId
             : enrollment.TutorProfile.UserId;
@@ -183,16 +193,22 @@ public class AdminResolveDisputeCommandHandler : IRequestHandler<AdminResolveDis
             secondUserIdToLock,
             cancellationToken);
 
-        var tutorWallet = lockedWallets.FirstOrDefault(w =>
-                w.UserId == enrollment.TutorProfile.UserId || w.TutorProfileId == enrollment.TutorProfileId)
-            ?? await _context.Wallets
-                .FromSqlInterpolated($"SELECT * FROM \"Wallets\" WHERE \"TutorProfileId\" = {enrollment.TutorProfileId} FOR UPDATE")
-                .FirstOrDefaultAsync(cancellationToken)
+        var tutorWallet = lockedWallets.FirstOrDefault(w => w.UserId == enrollment.TutorProfile.UserId)
             ?? throw new NotFoundException(nameof(Wallet), enrollment.TutorProfileId);
 
+        if (tutorWallet.TutorProfileId.HasValue && tutorWallet.TutorProfileId.Value != enrollment.TutorProfileId)
+        {
+            throw new InvalidOperationException(
+                $"Locked tutor wallet '{tutorWallet.Id}' does not belong to TutorProfile '{enrollment.TutorProfileId}' (User '{enrollment.TutorProfile.UserId}').");
+        }
+
+        if (tutorWallet.TutorProfileId is null)
+        {
+            tutorWallet.TutorProfileId = enrollment.TutorProfileId;
+        }
+
         var lockedStudentWallet = lockStudentWallet
-            ? lockedWallets.FirstOrDefault(w =>
-                w.UserId == enrollment.StudentProfile.UserId || w.StudentProfileId == enrollment.StudentProfileId)
+            ? lockedWallets.FirstOrDefault(w => w.UserId == enrollment.StudentProfile.UserId)
             : null;
 
         // Remove the session's gross slice from Pending escrow before crediting either party.

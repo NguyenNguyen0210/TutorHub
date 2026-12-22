@@ -21,6 +21,7 @@ public class CreateBookingCommandHandlerTests
 
     public CreateBookingCommandHandlerTests()
     {
+        _contextMock.Setup(c => c.Bookings).Returns(MockDbSetHelper.CreateMockDbSet(new List<Booking>()).Object);
         _handler = new CreateBookingCommandHandler(
             _contextMock.Object,
             Mock.Of<TutorHub.Application.Abstractions.Time.IClock>(c => c.UtcNow == new DateTime(2026, 9, 6, 0, 0, 0, DateTimeKind.Utc)),
@@ -117,6 +118,13 @@ public class CreateBookingCommandHandlerTests
                 sql.Format.Contains("\"StudentProfiles\"") &&
                 sql.Format.Contains("FOR UPDATE") &&
                 sql.GetArguments().Contains(studentProfile.Id)),
+            CancellationToken.None), Times.Once);
+        _transactionLock.Verify(l => l.LockRowAsync(
+            _contextMock.Object,
+            It.Is<FormattableString>(sql =>
+                sql.Format.Contains("\"Services\"") &&
+                sql.Format.Contains("FOR SHARE") &&
+                sql.GetArguments().Contains(service.Id)),
             CancellationToken.None), Times.Once);
         result.TotalPrice.Should().Be(3_500_000m);
         result.TotalSessions.Should().Be(10);
@@ -299,7 +307,9 @@ public class CreateBookingCommandHandlerTests
             Id = Guid.NewGuid(),
             StudentProfileId = studentProfile.Id,
             TutorProfileId = tutorProfile.Id,
+            TutorProfile = tutorProfile,
             SubjectId = service.SubjectId,
+            Subject = service.Subject,
             ServiceId = service.Id,
             TotalPrice = service.Price,
             TotalSessions = service.TotalSessions,
@@ -328,6 +338,10 @@ public class CreateBookingCommandHandlerTests
         result.Status.Should().Be(BookingStatus.Holding);
         bookingsList.Should().HaveCount(1);
         _contextMock.Verify(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+        _transactionLock.Verify(l => l.LockRowAsync(
+            _contextMock.Object,
+            It.Is<FormattableString>(sql => sql.Format.Contains("\"Services\"")),
+            CancellationToken.None), Times.Never);
     }
 
     [Fact]

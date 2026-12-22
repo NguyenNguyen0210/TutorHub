@@ -621,12 +621,19 @@ public class AutoPayoutIsolationTests : IntegrationTestBase
                 .FromSqlInterpolated($"SELECT * FROM \"Sessions\" WHERE \"Id\" = {session1.Id} FOR UPDATE")
                 .AsNoTracking()
                 .FirstAsync();
+            var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(Db);
 
             var run1 = worker1.ProcessDueAsync(CancellationToken.None);
             var run2 = worker2.ProcessDueAsync(CancellationToken.None);
 
-            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2);
-            await barrier.CommitAsync();
+            try
+            {
+                await PostgresLockWaitHelper.WaitForBlockedByAsync(Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), run1, run2);
+            }
+            finally
+            {
+                await barrier.CommitAsync();
+            }
 
             await Task.WhenAll(run1, run2).WaitAsync(TimeSpan.FromSeconds(15));
         }

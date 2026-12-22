@@ -271,14 +271,26 @@ public class LatePaymentWebhookTests : IntegrationTestBase
         }
 
         var connString = Db.Database.GetConnectionString()!;
-        await using var blockerCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
-        await using var blocker = await blockerCtx.Database.BeginTransactionAsync();
-        await blockerCtx.Database.ExecuteSqlInterpolatedAsync(
-            $"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {booking.Id} FOR UPDATE");
-        var firstTask = Task.Run(() => ProcessAsync(first));
-        var secondTask = Task.Run(() => ProcessAsync(second));
-        await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), firstTask, secondTask);
-        await blocker.CommitAsync();
+        Task<PaymentWebhookAck> firstTask;
+        Task<PaymentWebhookAck> secondTask;
+        await using (var blockerCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        await using (var blocker = await blockerCtx.Database.BeginTransactionAsync())
+        {
+            await blockerCtx.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {booking.Id} FOR UPDATE");
+            var blockerPid = await PostgresLockWaitHelper.GetBackendPidAsync(blockerCtx);
+
+            firstTask = Task.Run(() => ProcessAsync(first));
+            secondTask = Task.Run(() => ProcessAsync(second));
+            try
+            {
+                await PostgresLockWaitHelper.WaitForBlockedByAsync(Db, blockerPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), firstTask, secondTask);
+            }
+            finally
+            {
+                await blocker.CommitAsync();
+            }
+        }
 
         (await Task.WhenAll(firstTask, secondTask).WaitAsync(TimeSpan.FromSeconds(15))).Should().OnlyContain(a => a.Code == "00");
         (await Db.Enrollments.AsNoTracking().CountAsync(e => e.BookingId == booking.Id)).Should().Be(1);
@@ -342,6 +354,7 @@ public class LatePaymentWebhookTests : IntegrationTestBase
         {
             await blockerCtx.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {booking2.Id} FOR UPDATE");
+            var blockerPid = await PostgresLockWaitHelper.GetBackendPidAsync(blockerCtx);
 
             var ipnTask = Task.Run(async () =>
             {
@@ -369,8 +382,14 @@ public class LatePaymentWebhookTests : IntegrationTestBase
                 return await handler.Handle(new ProcessBookingTimeoutsCommand(), CancellationToken.None);
             });
 
-            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), ipnTask, timeoutTask);
-            await blockerTx.CommitAsync();
+            try
+            {
+                await PostgresLockWaitHelper.WaitForBlockedByAsync(Db, blockerPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), ipnTask, timeoutTask);
+            }
+            finally
+            {
+                await blockerTx.CommitAsync();
+            }
 
             var ack = await ipnTask.WaitAsync(TimeSpan.FromSeconds(15));
             await timeoutTask.WaitAsync(TimeSpan.FromSeconds(15));

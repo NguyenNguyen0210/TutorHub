@@ -1142,6 +1142,7 @@ public class CancellationRegressionTests : IntegrationTestBase
         {
             await Db.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT 1 FROM \"Sessions\" WHERE \"Id\" = {session1.Id} FOR UPDATE");
+            var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(Db);
 
             sessionTask = Task.Run(async () =>
             {
@@ -1171,9 +1172,15 @@ public class CancellationRegressionTests : IntegrationTestBase
                 }
             });
 
-            await PostgresLockWaitHelper.WaitForLockWaitersAsync(
-                Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), sessionTask, enrollmentTask);
-            await barrierTx.CommitAsync();
+            try
+            {
+                await PostgresLockWaitHelper.WaitForBlockedByAsync(
+                    Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), sessionTask, enrollmentTask);
+            }
+            finally
+            {
+                await barrierTx.CommitAsync();
+            }
         }
 
         var outcomes = await Task.WhenAll(sessionTask, enrollmentTask).WaitAsync(TimeSpan.FromSeconds(15));
@@ -1219,6 +1226,7 @@ public class CancellationRegressionTests : IntegrationTestBase
         {
             await Db.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT 1 FROM \"Sessions\" WHERE \"Id\" = {session1.Id} FOR UPDATE");
+            var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(Db);
 
             cancelTask = Task.Run(async () =>
             {
@@ -1241,9 +1249,15 @@ public class CancellationRegressionTests : IntegrationTestBase
                 return await payoutService.ProcessDueSessionsAsync(CancellationToken.None);
             });
 
-            await PostgresLockWaitHelper.WaitForLockWaitersAsync(
-                Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), cancelTask, payoutTask);
-            await barrierTx.CommitAsync();
+            try
+            {
+                await PostgresLockWaitHelper.WaitForBlockedByAsync(
+                    Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), cancelTask, payoutTask);
+            }
+            finally
+            {
+                await barrierTx.CommitAsync();
+            }
         }
 
         var cancelOutcome = await cancelTask.WaitAsync(TimeSpan.FromSeconds(15));
@@ -1323,6 +1337,7 @@ public class CancellationRegressionTests : IntegrationTestBase
         {
             await Db.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT 1 FROM \"Sessions\" WHERE \"Id\" = {session1.Id} FOR UPDATE");
+            var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(Db);
 
             cancelTask = Task.Run(async () =>
             {
@@ -1347,9 +1362,15 @@ public class CancellationRegressionTests : IntegrationTestBase
                     AdminNotes: "Full refund for disputed session 1."));
             });
 
-            await PostgresLockWaitHelper.WaitForLockWaitersAsync(
-                Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), cancelTask, resolveTask);
-            await barrierTx.CommitAsync();
+            try
+            {
+                await PostgresLockWaitHelper.WaitForBlockedByAsync(
+                    Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), cancelTask, resolveTask);
+            }
+            finally
+            {
+                await barrierTx.CommitAsync();
+            }
         }
 
         var cancelOutcome = await cancelTask.WaitAsync(TimeSpan.FromSeconds(15));

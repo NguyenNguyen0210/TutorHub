@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
@@ -5,6 +6,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using TutorHub.Application.Abstractions.Auditing;
@@ -20,8 +22,13 @@ using TutorHub.Application.Features.Bookings.GetBookingById;
 using TutorHub.Application.Features.Bookings.GetMyBookings;
 using TutorHub.Application.Features.Bookings.ProcessBookingTimeouts;
 using TutorHub.Application.Features.Enrollments.Common;
+using TutorHub.Application.Features.Payments.DTOs;
 using TutorHub.Application.Features.Payments.HandlePaymentWebhook;
+using TutorHub.Application.Features.Payments.InitiatePayment;
 using TutorHub.Application.Features.Payments.PayBookingFromWallet;
+using TutorHub.Application.Features.Services.PauseService;
+using TutorHub.Application.Features.Services.ResumeService;
+using TutorHub.Application.Features.Services.UpdateService;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Infrastructure.Persistence;
@@ -225,15 +232,26 @@ public class BookingLifecycleConcurrencyTests : IntegrationTestBase
         // Hold a real PostgreSQL FOR UPDATE row lock on the booking so both tasks queue behind the lock
         // and race the instant the barrier commits.
         var connString = Db.Database.GetConnectionString()!;
-        await using var barrierCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
-        await using var barrier = await barrierCtx.Database.BeginTransactionAsync();
-        await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
-            $"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {booking.Id} FOR UPDATE");
+        Task<bool> cancelTask;
+        Task<bool> payTask;
+        await using (var barrierCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        await using (var barrier = await barrierCtx.Database.BeginTransactionAsync())
+        {
+            await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {booking.Id} FOR UPDATE");
+            var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(barrierCtx);
 
-        var cancelTask = Task.Run(TryCancelAsync);
-        var payTask = Task.Run(TryPayAsync);
-        await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), cancelTask, payTask);
-        await barrier.CommitAsync();
+            cancelTask = Task.Run(TryCancelAsync);
+            payTask = Task.Run(TryPayAsync);
+            try
+            {
+                await PostgresLockWaitHelper.WaitForBlockedByAsync(Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), cancelTask, payTask);
+            }
+            finally
+            {
+                await barrier.CommitAsync();
+            }
+        }
 
         var cancelled = await cancelTask.WaitAsync(TimeSpan.FromSeconds(15));
         var paid = await payTask.WaitAsync(TimeSpan.FromSeconds(15));
@@ -296,15 +314,26 @@ public class BookingLifecycleConcurrencyTests : IntegrationTestBase
         }
 
         var connString = Db.Database.GetConnectionString()!;
-        await using var barrierCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
-        await using var barrier = await barrierCtx.Database.BeginTransactionAsync();
-        await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
-            $"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {created.Id} FOR UPDATE");
+        Task<bool> cancelTask;
+        Task<PaymentWebhookAck> ipnTask;
+        await using (var barrierCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        await using (var barrier = await barrierCtx.Database.BeginTransactionAsync())
+        {
+            await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {created.Id} FOR UPDATE");
+            var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(barrierCtx);
 
-        var cancelTask = Task.Run(TryCancelAsync);
-        var ipnTask = Task.Run(() => DispatchWebhookInFreshScopeAsync(BuildSuccessIpn(tx)));
-        await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), cancelTask, ipnTask);
-        await barrier.CommitAsync();
+            cancelTask = Task.Run(TryCancelAsync);
+            ipnTask = Task.Run(() => DispatchWebhookInFreshScopeAsync(BuildSuccessIpn(tx)));
+            try
+            {
+                await PostgresLockWaitHelper.WaitForBlockedByAsync(Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), cancelTask, ipnTask);
+            }
+            finally
+            {
+                await barrier.CommitAsync();
+            }
+        }
 
         var cancelled = await cancelTask.WaitAsync(TimeSpan.FromSeconds(15));
         var ack = await ipnTask.WaitAsync(TimeSpan.FromSeconds(15));
@@ -400,15 +429,26 @@ public class BookingLifecycleConcurrencyTests : IntegrationTestBase
         var parameters = BuildSuccessIpn(tx, txnNo: "555111222");
 
         var connString = Db.Database.GetConnectionString()!;
-        await using var barrierCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
-        await using var barrier = await barrierCtx.Database.BeginTransactionAsync();
-        await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
-            $"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {created.Id} FOR UPDATE");
+        Task<PaymentWebhookAck> returnTask;
+        Task<PaymentWebhookAck> ipnTask;
+        await using (var barrierCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        await using (var barrier = await barrierCtx.Database.BeginTransactionAsync())
+        {
+            await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {created.Id} FOR UPDATE");
+            var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(barrierCtx);
 
-        var returnTask = Task.Run(() => DispatchWebhookInFreshScopeAsync(parameters));
-        var ipnTask = Task.Run(() => DispatchWebhookInFreshScopeAsync(parameters));
-        await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), returnTask, ipnTask);
-        await barrier.CommitAsync();
+            returnTask = Task.Run(() => DispatchWebhookInFreshScopeAsync(parameters));
+            ipnTask = Task.Run(() => DispatchWebhookInFreshScopeAsync(parameters));
+            try
+            {
+                await PostgresLockWaitHelper.WaitForBlockedByAsync(Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), returnTask, ipnTask);
+            }
+            finally
+            {
+                await barrier.CommitAsync();
+            }
+        }
 
         var acks = await Task.WhenAll(returnTask, ipnTask).WaitAsync(TimeSpan.FromSeconds(15));
         acks.Select(a => a.Code).Should().BeEquivalentTo(["00", "02"]);
@@ -440,26 +480,35 @@ public class BookingLifecycleConcurrencyTests : IntegrationTestBase
         {
             await lockCtx.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {created.Id} FOR UPDATE");
+            var blockerPid = await PostgresLockWaitHelper.GetBackendPidAsync(lockCtx);
+            var payPid = new BackendPidCaptureInterceptor();
 
             var payTask = Task.Run(async () =>
             {
+                await using var ctx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).AddInterceptors(payPid).Options);
                 using var scope = Factory.Services.CreateScope();
-                var ctx = scope.ServiceProvider.GetRequiredService<AppDbContext>();
                 var handler = new PayBookingFromWalletCommandHandler(
                     new RecordingEmailSender().CreateService(ctx),
                     ctx,
                     payClock,
                     Factory.CurrentUser,
-                    scope.ServiceProvider.GetRequiredService<IEnrollmentActivationService>(),
+                    new EnrollmentActivationService(ctx, scope.ServiceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<TutorHub.Application.Options.PlatformFeeOptions>>()),
                     NullLogger<PayBookingFromWalletCommandHandler>.Instance,
                     scope.ServiceProvider.GetRequiredService<ITransactionLock>());
 
                 return await handler.Handle(new PayBookingFromWalletCommand(created.Id), CancellationToken.None);
             });
 
-            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 1, timeout: TimeSpan.FromSeconds(10), payTask);
-            payClock.UtcNow = expiry.AddSeconds(2);
-            await lockTx.CommitAsync();
+            try
+            {
+                await PostgresLockWaitHelper.WaitForWaitersBlockedByAsync(
+                    Db, blockerPid, () => [payPid.CurrentPid], expectedWaiterCount: 1, timeout: TimeSpan.FromSeconds(10), payTask);
+                payClock.UtcNow = expiry.AddSeconds(2);
+            }
+            finally
+            {
+                await lockTx.CommitAsync();
+            }
 
             var act = async () => await payTask.WaitAsync(TimeSpan.FromSeconds(15));
             await act.Should().ThrowAsync<BadRequestException>();
@@ -473,19 +522,28 @@ public class BookingLifecycleConcurrencyTests : IntegrationTestBase
         {
             await lockCtx.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT 1 FROM \"StudentProfiles\" WHERE \"Id\" = {student.Id} FOR UPDATE");
+            var blockerPid = await PostgresLockWaitHelper.GetBackendPidAsync(lockCtx);
+            var createPid = new BackendPidCaptureInterceptor();
 
             var createTask = Task.Run(async () =>
             {
+                await using var ctx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).AddInterceptors(createPid).Options);
                 using var scope = Factory.Services.CreateScope();
-                var ctx = scope.ServiceProvider.GetRequiredService<AppDbContext>();
                 var txLock = scope.ServiceProvider.GetRequiredService<ITransactionLock>();
                 var handler = new CreateBookingCommandHandler(ctx, createClock, Factory.CurrentUser, txLock);
                 return await handler.Handle(new CreateBookingCommand(service.Id), CancellationToken.None);
             });
 
-            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 1, timeout: TimeSpan.FromSeconds(10), createTask);
-            createClock.UtcNow = expiry.AddSeconds(2);
-            await lockTx.CommitAsync();
+            try
+            {
+                await PostgresLockWaitHelper.WaitForWaitersBlockedByAsync(
+                    Db, blockerPid, () => [createPid.CurrentPid], expectedWaiterCount: 1, timeout: TimeSpan.FromSeconds(10), createTask);
+                createClock.UtcNow = expiry.AddSeconds(2);
+            }
+            finally
+            {
+                await lockTx.CommitAsync();
+            }
 
             var nextBooking = await createTask.WaitAsync(TimeSpan.FromSeconds(15));
             nextBooking.Id.Should().NotBe(created.Id);
@@ -539,12 +597,19 @@ public class BookingLifecycleConcurrencyTests : IntegrationTestBase
         {
             await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT 1 FROM \"StudentProfiles\" WHERE \"Id\" = {student.Id} FOR UPDATE");
+            var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(barrierCtx);
 
             var tab1 = Task.Run(() => PostBookingInOwnClientAsync(service1.Id, $"tab1-{Guid.NewGuid():N}"));
             var tab2 = Task.Run(() => PostBookingInOwnClientAsync(service1.Id, $"tab2-{Guid.NewGuid():N}"));
 
-            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), tab1, tab2);
-            await barrierTx.CommitAsync();
+            try
+            {
+                await PostgresLockWaitHelper.WaitForBlockedByAsync(Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), tab1, tab2);
+            }
+            finally
+            {
+                await barrierTx.CommitAsync();
+            }
 
             var ids = await Task.WhenAll(tab1, tab2).WaitAsync(TimeSpan.FromSeconds(15));
             ids[0].Should().Be(ids[1]);
@@ -573,12 +638,19 @@ public class BookingLifecycleConcurrencyTests : IntegrationTestBase
         {
             await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT 1 FROM \"StudentProfiles\" WHERE \"Id\" = {student.Id} FOR UPDATE");
+            var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(barrierCtx);
 
             var req2 = Task.Run(() => PostBookingInOwnClientAsync(service2.Id, $"svc2-{Guid.NewGuid():N}"));
             var req3 = Task.Run(() => PostBookingInOwnClientAsync(service3.Id, $"svc3-{Guid.NewGuid():N}"));
 
-            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), req2, req3);
-            await barrierTx.CommitAsync();
+            try
+            {
+                await PostgresLockWaitHelper.WaitForBlockedByAsync(Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), req2, req3);
+            }
+            finally
+            {
+                await barrierTx.CommitAsync();
+            }
 
             var distinctIds = await Task.WhenAll(req2, req3).WaitAsync(TimeSpan.FromSeconds(15));
             distinctIds[0].Should().NotBe(distinctIds[1]);
@@ -628,9 +700,647 @@ public class BookingLifecycleConcurrencyTests : IntegrationTestBase
         doc.RootElement.GetProperty("data").GetProperty("subjectName").GetString().Should().Be(BookingMapper.UnavailableSubjectFallback);
     }
 
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
+    public async Task CreateBooking_WhenServicePausedWhileWaitingOnStudentLock_AndOldHoldRemoved_RejectsWithoutCreatingBooking()
+    {
+        var (studentUser, student, _, tutor, _, service) = await SeedCheckoutScenarioAsync();
+        SetCurrentUser(studentUser.Id, UserRole.Student);
+        var oldHolding = await SendAsync(new CreateBookingCommand(service.Id));
+
+        var connString = Db.Database.GetConnectionString()!;
+        var createPid = new BackendPidCaptureInterceptor();
+        Task<BookingDto> createTask;
+
+        await using (var lockCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        await using (var lockTx = await lockCtx.Database.BeginTransactionAsync())
+        {
+            await lockCtx.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"StudentProfiles\" WHERE \"Id\" = {student.Id} FOR UPDATE");
+            var blockerPid = await PostgresLockWaitHelper.GetBackendPidAsync(lockCtx);
+
+            var studentCurrentUser = new TestCurrentUserService();
+            studentCurrentUser.Set(studentUser.Id, UserRole.Student);
+
+            createTask = Task.Run(async () =>
+            {
+                await using var ctx = new AppDbContext(
+                    new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).AddInterceptors(createPid).Options);
+                using var scope = Factory.Services.CreateScope();
+                var handler = new CreateBookingCommandHandler(
+                    ctx,
+                    scope.ServiceProvider.GetRequiredService<IClock>(),
+                    studentCurrentUser,
+                    scope.ServiceProvider.GetRequiredService<ITransactionLock>());
+                return await handler.Handle(new CreateBookingCommand(service.Id), CancellationToken.None);
+            });
+
+            try
+            {
+                await PostgresLockWaitHelper.WaitForWaitersBlockedByAsync(
+                    Db,
+                    blockerPid,
+                    () => [createPid.CurrentPid],
+                    expectedWaiterCount: 1,
+                    timeout: TimeSpan.FromSeconds(10),
+                    createTask);
+
+                // While A waits on StudentProfiles FOR UPDATE, B pauses the service and cancels the old holding booking.
+                await SendAsAsync(tutor.UserId, UserRole.Tutor, new PauseServiceCommand(service.Id));
+                await SendAsAsync(studentUser.Id, UserRole.Student, new CancelBookingCommand(oldHolding.Id, "Cancel before pause"));
+            }
+            finally
+            {
+                await lockTx.CommitAsync();
+            }
+        }
+
+        var act = async () => await createTask.WaitAsync(TimeSpan.FromSeconds(15));
+        var ex = await act.Should().ThrowAsync<BadRequestException>();
+        ex.Which.Errors.Should().Contain("Only published services can be booked.");
+
+        await using var verifyCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
+        var bookings = await verifyCtx.Bookings.AsNoTracking()
+            .Where(b => b.StudentProfileId == student.Id && b.ServiceId == service.Id)
+            .ToListAsync();
+        bookings.Should().ContainSingle();
+        bookings[0].Id.Should().Be(oldHolding.Id);
+        bookings[0].Status.Should().Be(BookingStatus.Cancelled);
+    }
+
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
+    public async Task CreateBooking_WhenServiceTermsUpdatedAndResumedWhileWaitingOnStudentLock_SnapshotsFreshTerms()
+    {
+        var (studentUser, student, _, tutor, _, service) = await SeedCheckoutScenarioAsync();
+        SetCurrentUser(studentUser.Id, UserRole.Student);
+        var oldHolding = await SendAsync(new CreateBookingCommand(service.Id));
+
+        const decimal updatedPrice = 1_250_000m;
+        const int updatedSessions = 8;
+        const int updatedDuration = 90;
+
+        var connString = Db.Database.GetConnectionString()!;
+        var createPid = new BackendPidCaptureInterceptor();
+        Task<BookingDto> createTask;
+
+        await using (var lockCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        await using (var lockTx = await lockCtx.Database.BeginTransactionAsync())
+        {
+            await lockCtx.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"StudentProfiles\" WHERE \"Id\" = {student.Id} FOR UPDATE");
+            var blockerPid = await PostgresLockWaitHelper.GetBackendPidAsync(lockCtx);
+
+            var studentCurrentUser = new TestCurrentUserService();
+            studentCurrentUser.Set(studentUser.Id, UserRole.Student);
+
+            createTask = Task.Run(async () =>
+            {
+                await using var ctx = new AppDbContext(
+                    new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).AddInterceptors(createPid).Options);
+                using var scope = Factory.Services.CreateScope();
+                var handler = new CreateBookingCommandHandler(
+                    ctx,
+                    scope.ServiceProvider.GetRequiredService<IClock>(),
+                    studentCurrentUser,
+                    scope.ServiceProvider.GetRequiredService<ITransactionLock>());
+                return await handler.Handle(new CreateBookingCommand(service.Id), CancellationToken.None);
+            });
+
+            try
+            {
+                await PostgresLockWaitHelper.WaitForWaitersBlockedByAsync(
+                    Db,
+                    blockerPid,
+                    () => [createPid.CurrentPid],
+                    expectedWaiterCount: 1,
+                    timeout: TimeSpan.FromSeconds(10),
+                    createTask);
+
+                // Pause, update price/sessions/duration, resume, and expire the old holding while A waits.
+                await SendAsAsync(tutor.UserId, UserRole.Tutor, new PauseServiceCommand(service.Id));
+                await SendAsAsync(tutor.UserId, UserRole.Tutor, new UpdateServiceCommand(
+                    ServiceId: service.Id,
+                    Title: null,
+                    Description: null,
+                    ShortDescription: null,
+                    Tags: null,
+                    LearningScope: null,
+                    ExpectedOutcome: null,
+                    TotalSessions: updatedSessions,
+                    SessionDurationMinutes: updatedDuration,
+                    Price: updatedPrice,
+                    TrialLessonUrl: null,
+                    TrialVideoUrl: null,
+                    CoverImageUrl: null));
+                await SendAsAsync(tutor.UserId, UserRole.Tutor, new ResumeServiceCommand(service.Id));
+
+                await using var expireCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
+                await expireCtx.Bookings
+                    .Where(b => b.Id == oldHolding.Id)
+                    .ExecuteUpdateAsync(s => s.SetProperty(b => b.HoldingExpiresAt, DateTime.UtcNow.AddMinutes(-5)));
+            }
+            finally
+            {
+                await lockTx.CommitAsync();
+            }
+        }
+
+        var created = await createTask.WaitAsync(TimeSpan.FromSeconds(15));
+        created.Id.Should().NotBe(oldHolding.Id);
+        created.TotalPrice.Should().Be(updatedPrice);
+        created.TotalSessions.Should().Be(updatedSessions);
+        created.SessionDurationMinutes.Should().Be(updatedDuration);
+
+        await using var verifyCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
+        var persisted = await verifyCtx.Bookings.AsNoTracking().SingleAsync(b => b.Id == created.Id);
+        persisted.TotalPrice.Should().Be(updatedPrice);
+        persisted.TotalSessions.Should().Be(updatedSessions);
+        persisted.SessionDurationMinutes.Should().Be(updatedDuration);
+    }
+
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
+    public async Task CreateBooking_WhenActiveHoldingExistsAndServiceLaterPausedOrRepriced_ReturnsOriginalSnapshotUnchanged()
+    {
+        var (studentUser, student, _, tutor, _, service) = await SeedCheckoutScenarioAsync();
+        SetCurrentUser(studentUser.Id, UserRole.Student);
+        var original = await SendAsync(new CreateBookingCommand(service.Id));
+
+        await SendAsAsync(tutor.UserId, UserRole.Tutor, new PauseServiceCommand(service.Id));
+        await SendAsAsync(tutor.UserId, UserRole.Tutor, new UpdateServiceCommand(
+            ServiceId: service.Id,
+            Title: null,
+            Description: null,
+            ShortDescription: null,
+            Tags: null,
+            LearningScope: null,
+            ExpectedOutcome: null,
+            TotalSessions: 9,
+            SessionDurationMinutes: 90,
+            Price: 1_800_000m,
+            TrialLessonUrl: null,
+            TrialVideoUrl: null,
+            CoverImageUrl: null));
+
+        // While service is still paused, re-requesting CreateBooking returns the valid holding unchanged.
+        var reusedWhilePaused = await SendAsAsync(studentUser.Id, UserRole.Student, new CreateBookingCommand(service.Id));
+        reusedWhilePaused.Id.Should().Be(original.Id);
+        reusedWhilePaused.TotalPrice.Should().Be(original.TotalPrice);
+        reusedWhilePaused.TotalSessions.Should().Be(original.TotalSessions);
+        reusedWhilePaused.SessionDurationMinutes.Should().Be(original.SessionDurationMinutes);
+        reusedWhilePaused.HoldingExpiresAt.Should().BeCloseTo(original.HoldingExpiresAt!.Value, TimeSpan.FromMilliseconds(1));
+
+        // After resuming at the new price, the still-valid holding is STILL returned with its original locked terms.
+        await SendAsAsync(tutor.UserId, UserRole.Tutor, new ResumeServiceCommand(service.Id));
+        var reusedAfterReprice = await SendAsAsync(studentUser.Id, UserRole.Student, new CreateBookingCommand(service.Id));
+        reusedAfterReprice.Id.Should().Be(original.Id);
+        reusedAfterReprice.TotalPrice.Should().Be(original.TotalPrice);
+        reusedAfterReprice.TotalSessions.Should().Be(original.TotalSessions);
+        reusedAfterReprice.SessionDurationMinutes.Should().Be(original.SessionDurationMinutes);
+        reusedAfterReprice.HoldingExpiresAt.Should().BeCloseTo(original.HoldingExpiresAt!.Value, TimeSpan.FromMilliseconds(1));
+
+        (await Db.Bookings.AsNoTracking().CountAsync(b => b.StudentProfileId == student.Id && b.ServiceId == service.Id))
+            .Should().Be(1);
+    }
+
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
+    public async Task CreateBooking_WhenPauseServiceHoldsUncommittedServiceUpdate_WaitsAndRejectsPausedService()
+    {
+        var (studentUser, student, _, tutor, _, service) = await SeedCheckoutScenarioAsync();
+        var connString = Db.Database.GetConnectionString()!;
+        var createPid = new BackendPidCaptureInterceptor();
+        Task<BookingDto> createTask;
+
+        // Hold an uncommitted UPDATE "Services" (Paused) — equivalent to PauseService mid-commit.
+        await using (var pauseCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        await using (var pauseTx = await pauseCtx.Database.BeginTransactionAsync())
+        {
+            var svc = await pauseCtx.Services.SingleAsync(s => s.Id == service.Id);
+            svc.Pause();
+            await pauseCtx.SaveChangesAsync();
+            var pausePid = await PostgresLockWaitHelper.GetBackendPidAsync(pauseCtx);
+
+            var studentCurrentUser = new TestCurrentUserService();
+            studentCurrentUser.Set(studentUser.Id, UserRole.Student);
+
+            createTask = Task.Run(async () =>
+            {
+                await using var ctx = new AppDbContext(
+                    new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).AddInterceptors(createPid).Options);
+                using var scope = Factory.Services.CreateScope();
+                var handler = new CreateBookingCommandHandler(
+                    ctx,
+                    scope.ServiceProvider.GetRequiredService<IClock>(),
+                    studentCurrentUser,
+                    scope.ServiceProvider.GetRequiredService<ITransactionLock>());
+                return await handler.Handle(new CreateBookingCommand(service.Id), CancellationToken.None);
+            });
+
+            try
+            {
+                await PostgresLockWaitHelper.WaitForWaitersBlockedByAsync(
+                    Db,
+                    pausePid,
+                    () => [createPid.CurrentPid],
+                    expectedWaiterCount: 1,
+                    timeout: TimeSpan.FromSeconds(10),
+                    createTask);
+            }
+            finally
+            {
+                await pauseTx.CommitAsync();
+            }
+        }
+
+        var act = async () => await createTask.WaitAsync(TimeSpan.FromSeconds(15));
+        await act.Should().ThrowAsync<BadRequestException>();
+        (await Db.Bookings.AsNoTracking().CountAsync(b => b.StudentProfileId == student.Id && b.ServiceId == service.Id))
+            .Should().Be(0);
+    }
+
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
+    public async Task CreateBooking_WhenWaitingOnServiceLock_NewBookingUsesPostWaitClockForCreatedAtAndFull15MinuteHold()
+    {
+        var (studentUser, _, _, _, _, service) = await SeedCheckoutScenarioAsync();
+        var connString = Db.Database.GetConnectionString()!;
+        var t0 = new DateTime(2026, 12, 22, 10, 0, 0, DateTimeKind.Utc);
+        var t1 = t0.AddMinutes(2);
+        var clock = new MutableClock(t0);
+        var createPid = new BackendPidCaptureInterceptor();
+        Task<BookingDto> createTask;
+
+        // Hold an exclusive lock on Services from another connection so CreateBooking passes
+        // StudentProfiles FOR UPDATE (reading holdCheckNow = t0) and blocks on Services FOR SHARE.
+        await using (var lockCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        await using (var lockTx = await lockCtx.Database.BeginTransactionAsync())
+        {
+            await lockCtx.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"Services\" WHERE \"Id\" = {service.Id} FOR UPDATE");
+            var blockerPid = await PostgresLockWaitHelper.GetBackendPidAsync(lockCtx);
+
+            var studentCurrentUser = new TestCurrentUserService();
+            studentCurrentUser.Set(studentUser.Id, UserRole.Student);
+
+            createTask = Task.Run(async () =>
+            {
+                await using var ctx = new AppDbContext(
+                    new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).AddInterceptors(createPid).Options);
+                using var scope = Factory.Services.CreateScope();
+                var handler = new CreateBookingCommandHandler(
+                    ctx,
+                    clock,
+                    studentCurrentUser,
+                    scope.ServiceProvider.GetRequiredService<ITransactionLock>());
+                return await handler.Handle(new CreateBookingCommand(service.Id), CancellationToken.None);
+            });
+
+            try
+            {
+                await PostgresLockWaitHelper.WaitForWaitersBlockedByAsync(
+                    Db,
+                    blockerPid,
+                    () => [createPid.CurrentPid],
+                    expectedWaiterCount: 1,
+                    timeout: TimeSpan.FromSeconds(10),
+                    createTask);
+
+                // Advance clock by 2 minutes while CreateBooking is blocked waiting on Services FOR SHARE.
+                clock.UtcNow = t1;
+            }
+            finally
+            {
+                await lockTx.CommitAsync();
+            }
+        }
+
+        var created = await createTask.WaitAsync(TimeSpan.FromSeconds(15));
+
+        // Assert exact post-wait timestamps (not merely HoldingExpiresAt - CreatedAt == 15m).
+        created.CreatedAt.Should().Be(t1);
+        created.HoldingExpiresAt.Should().Be(t1.AddMinutes(15));
+
+        await using var verifyCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
+        var persisted = await verifyCtx.Bookings.AsNoTracking().SingleAsync(b => b.Id == created.Id);
+        persisted.CreatedAt.Should().Be(t1);
+        persisted.HoldingExpiresAt.Should().Be(t1.AddMinutes(15));
+    }
+
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
+    public async Task InitiatePayment_WhenPayBookingFromWalletHoldsBeforeCommit_WaitsThenRejectsWithoutPendingTxOrLink()
+    {
+        var (studentUser, _, studentWallet, _, _, service) = await SeedCheckoutScenarioAsync(walletBalance: 2_000_000m);
+        SetCurrentUser(studentUser.Id, UserRole.Student);
+        var booking = await SendAsync(new CreateBookingCommand(service.Id));
+
+        var connString = Db.Database.GetConnectionString()!;
+        var payPid = new BackendPidCaptureInterceptor();
+        var payCommitGate = new TransactionCommittingGateInterceptor();
+        var initiatePid = new BackendPidCaptureInterceptor();
+        var countingGateway = new CountingPaymentGateway();
+
+        var studentCurrentUser = new TestCurrentUserService();
+        studentCurrentUser.Set(studentUser.Id, UserRole.Student);
+
+        var payTask = Task.Run(async () =>
+        {
+            await using var ctx = new AppDbContext(
+                new DbContextOptionsBuilder<AppDbContext>()
+                    .UseNpgsql(connString)
+                    .AddInterceptors(payPid, payCommitGate)
+                    .Options);
+            using var scope = Factory.Services.CreateScope();
+            var handler = new PayBookingFromWalletCommandHandler(
+                new RecordingEmailSender().CreateService(ctx),
+                ctx,
+                scope.ServiceProvider.GetRequiredService<IClock>(),
+                studentCurrentUser,
+                new EnrollmentActivationService(ctx, scope.ServiceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<TutorHub.Application.Options.PlatformFeeOptions>>()),
+                NullLogger<PayBookingFromWalletCommandHandler>.Instance,
+                scope.ServiceProvider.GetRequiredService<ITransactionLock>());
+            return await handler.Handle(new PayBookingFromWalletCommand(booking.Id), CancellationToken.None);
+        });
+
+        Task<PaymentRedirectDto>? initiateTask = null;
+        try
+        {
+            // Hold PayBookingFromWallet right before COMMIT while it holds Bookings FOR UPDATE.
+            await payCommitGate.Arrived.WaitAsync(TimeSpan.FromSeconds(10));
+
+            initiateTask = Task.Run(async () =>
+            {
+                await using var ctx = new AppDbContext(
+                    new DbContextOptionsBuilder<AppDbContext>()
+                        .UseNpgsql(connString)
+                        .AddInterceptors(initiatePid)
+                        .Options);
+                using var scope = Factory.Services.CreateScope();
+                var handler = ActivatorUtilities.CreateInstance<InitiatePaymentCommandHandler>(
+                    scope.ServiceProvider,
+                    ctx,
+                    countingGateway,
+                    scope.ServiceProvider.GetRequiredService<IClock>(),
+                    studentCurrentUser);
+                return await handler.Handle(new InitiatePaymentCommand(booking.Id, "127.0.0.1"), CancellationToken.None);
+            });
+
+            await PostgresLockWaitHelper.WaitForWaitersBlockedByAsync(
+                Db,
+                payPid.CurrentPid,
+                () => [initiatePid.CurrentPid],
+                expectedWaiterCount: 1,
+                timeout: TimeSpan.FromSeconds(10),
+                payTask,
+                initiateTask);
+        }
+        finally
+        {
+            payCommitGate.Release();
+        }
+
+        await payTask.WaitAsync(TimeSpan.FromSeconds(15));
+        var act = async () => await initiateTask!.WaitAsync(TimeSpan.FromSeconds(15));
+        await act.Should().ThrowAsync<ConflictException>();
+
+        countingGateway.CreateRedirectCalls.Should().Be(0);
+
+        await using var verifyCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
+        var txs = await verifyCtx.Transactions.AsNoTracking().Where(t => t.BookingId == booking.Id).ToListAsync();
+        txs.Should().ContainSingle();
+        txs[0].Status.Should().Be(TransactionStatus.Held);
+        (await verifyCtx.Enrollments.AsNoTracking().CountAsync(e => e.BookingId == booking.Id)).Should().Be(1);
+        (await verifyCtx.WalletTransactions.AsNoTracking().CountAsync(w => w.WalletId == studentWallet.Id && w.ReferenceId == booking.Id))
+            .Should().Be(1);
+    }
+
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
+    public async Task InitiatePayment_WhenCancelBookingHoldsBeforeCommit_WaitsThenRejectsWithoutPendingTxOrLink()
+    {
+        var (studentUser, _, _, _, _, service) = await SeedCheckoutScenarioAsync();
+        SetCurrentUser(studentUser.Id, UserRole.Student);
+        var booking = await SendAsync(new CreateBookingCommand(service.Id));
+
+        var connString = Db.Database.GetConnectionString()!;
+        var cancelPid = new BackendPidCaptureInterceptor();
+        var cancelCommitGate = new TransactionCommittingGateInterceptor();
+        var initiatePid = new BackendPidCaptureInterceptor();
+        var countingGateway = new CountingPaymentGateway();
+
+        var studentCurrentUser = new TestCurrentUserService();
+        studentCurrentUser.Set(studentUser.Id, UserRole.Student);
+
+        var cancelTask = Task.Run(async () =>
+        {
+            await using var ctx = new AppDbContext(
+                new DbContextOptionsBuilder<AppDbContext>()
+                    .UseNpgsql(connString)
+                    .AddInterceptors(cancelPid, cancelCommitGate)
+                    .Options);
+            using var scope = Factory.Services.CreateScope();
+            var handler = new CancelBookingCommandHandler(
+                ctx,
+                scope.ServiceProvider.GetRequiredService<IClock>(),
+                studentCurrentUser,
+                scope.ServiceProvider.GetRequiredService<ITransactionLock>());
+            return await handler.Handle(new CancelBookingCommand(booking.Id, "Cancel before VNPay"), CancellationToken.None);
+        });
+
+        Task<PaymentRedirectDto>? initiateTask = null;
+        try
+        {
+            await cancelCommitGate.Arrived.WaitAsync(TimeSpan.FromSeconds(10));
+
+            initiateTask = Task.Run(async () =>
+            {
+                await using var ctx = new AppDbContext(
+                    new DbContextOptionsBuilder<AppDbContext>()
+                        .UseNpgsql(connString)
+                        .AddInterceptors(initiatePid)
+                        .Options);
+                using var scope = Factory.Services.CreateScope();
+                var handler = ActivatorUtilities.CreateInstance<InitiatePaymentCommandHandler>(
+                    scope.ServiceProvider,
+                    ctx,
+                    countingGateway,
+                    scope.ServiceProvider.GetRequiredService<IClock>(),
+                    studentCurrentUser);
+                return await handler.Handle(new InitiatePaymentCommand(booking.Id, "127.0.0.1"), CancellationToken.None);
+            });
+
+            await PostgresLockWaitHelper.WaitForWaitersBlockedByAsync(
+                Db,
+                cancelPid.CurrentPid,
+                () => [initiatePid.CurrentPid],
+                expectedWaiterCount: 1,
+                timeout: TimeSpan.FromSeconds(10),
+                cancelTask,
+                initiateTask);
+        }
+        finally
+        {
+            cancelCommitGate.Release();
+        }
+
+        await cancelTask.WaitAsync(TimeSpan.FromSeconds(15));
+        var act = async () => await initiateTask!.WaitAsync(TimeSpan.FromSeconds(15));
+        await act.Should().ThrowAsync<ConflictException>();
+
+        countingGateway.CreateRedirectCalls.Should().Be(0);
+
+        await using var verifyCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
+        (await verifyCtx.Transactions.AsNoTracking().CountAsync(t => t.BookingId == booking.Id)).Should().Be(0);
+        (await verifyCtx.Enrollments.AsNoTracking().CountAsync(e => e.BookingId == booking.Id)).Should().Be(0);
+        (await verifyCtx.Bookings.AsNoTracking().SingleAsync(b => b.Id == booking.Id)).Status.Should().Be(BookingStatus.Cancelled);
+    }
+
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
+    public async Task InitiatePayment_WhenHoldingExpiresWhileWaitingOnBookingLock_RejectsWithoutPendingTxOrLink()
+    {
+        var (studentUser, _, _, _, _, service) = await SeedCheckoutScenarioAsync();
+        SetCurrentUser(studentUser.Id, UserRole.Student);
+        var booking = await SendAsync(new CreateBookingCommand(service.Id));
+
+        var expiry = new DateTime(2026, 12, 16, 12, 0, 0, DateTimeKind.Utc);
+        await Db.Bookings
+            .Where(b => b.Id == booking.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(b => b.HoldingExpiresAt, expiry));
+
+        var connString = Db.Database.GetConnectionString()!;
+        var initiatePid = new BackendPidCaptureInterceptor();
+        var countingGateway = new CountingPaymentGateway();
+        var clock = new MutableClock(expiry.AddSeconds(-1));
+        var studentCurrentUser = new TestCurrentUserService();
+        studentCurrentUser.Set(studentUser.Id, UserRole.Student);
+
+        Task<PaymentRedirectDto> initiateTask;
+        await using (var lockCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        await using (var lockTx = await lockCtx.Database.BeginTransactionAsync())
+        {
+            await lockCtx.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {booking.Id} FOR UPDATE");
+            var blockerPid = await PostgresLockWaitHelper.GetBackendPidAsync(lockCtx);
+
+            initiateTask = Task.Run(async () =>
+            {
+                await using var ctx = new AppDbContext(
+                    new DbContextOptionsBuilder<AppDbContext>()
+                        .UseNpgsql(connString)
+                        .AddInterceptors(initiatePid)
+                        .Options);
+                using var scope = Factory.Services.CreateScope();
+                var handler = ActivatorUtilities.CreateInstance<InitiatePaymentCommandHandler>(
+                    scope.ServiceProvider,
+                    ctx,
+                    countingGateway,
+                    clock,
+                    studentCurrentUser);
+                return await handler.Handle(new InitiatePaymentCommand(booking.Id, "127.0.0.1"), CancellationToken.None);
+            });
+
+            try
+            {
+                await PostgresLockWaitHelper.WaitForWaitersBlockedByAsync(
+                    Db,
+                    blockerPid,
+                    () => [initiatePid.CurrentPid],
+                    expectedWaiterCount: 1,
+                    timeout: TimeSpan.FromSeconds(10),
+                    initiateTask);
+                clock.UtcNow = expiry.AddSeconds(2);
+            }
+            finally
+            {
+                await lockTx.CommitAsync();
+            }
+        }
+
+        var act = async () => await initiateTask.WaitAsync(TimeSpan.FromSeconds(15));
+        await act.Should().ThrowAsync<BadRequestException>();
+
+        countingGateway.CreateRedirectCalls.Should().Be(0);
+        (await Db.Transactions.AsNoTracking().CountAsync(t => t.BookingId == booking.Id)).Should().Be(0);
+    }
+
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
+    public async Task InitiatePayment_ValidAttemptsBeforeWalletPayment_IssueLinksAndLateIpnTriggersSingleEnrollmentWithRefund()
+    {
+        var (studentUser, _, studentWallet, tutor, _, service) = await SeedCheckoutScenarioAsync(walletBalance: 2_000_000m);
+        SetCurrentUser(studentUser.Id, UserRole.Student);
+        var booking = await SendAsync(new CreateBookingCommand(service.Id));
+
+        // Multiple valid gateway attempts before payment remain allowed and produce distinct merchant references.
+        var attempt1 = await SendAsAsync(studentUser.Id, UserRole.Student, new InitiatePaymentCommand(booking.Id, "127.0.0.1"));
+        var attempt2 = await SendAsAsync(studentUser.Id, UserRole.Student, new InitiatePaymentCommand(booking.Id, "127.0.0.1"));
+        attempt1.PaymentUrl.Should().NotBeNullOrWhiteSpace();
+        attempt2.PaymentUrl.Should().NotBeNullOrWhiteSpace();
+        attempt1.MerchantReference.Should().NotBe(attempt2.MerchantReference);
+
+        // Wallet payment succeeds first and activates the single enrollment.
+        await SendAsAsync(studentUser.Id, UserRole.Student, new PayBookingFromWalletCommand(booking.Id));
+
+        // Earlier issued VNPay link still settles cleanly as a duplicate capture requiring refund (no double enrollment/ledger).
+        var attempt1Tx = await Db.Transactions.AsNoTracking().SingleAsync(t => t.PaymentGatewayRef == attempt1.MerchantReference);
+        var ack = await DispatchWebhookInFreshScopeAsync(BuildSuccessIpn(attempt1Tx, txnNo: "77889900"));
+        ack.Code.Should().Be("00");
+
+        var connString = Db.Database.GetConnectionString()!;
+        await using var verifyCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
+        (await verifyCtx.Enrollments.AsNoTracking().CountAsync(e => e.BookingId == booking.Id)).Should().Be(1);
+        (await verifyCtx.WalletTransactions.AsNoTracking().CountAsync(w => w.WalletId == studentWallet.Id && w.ReferenceId == booking.Id))
+            .Should().Be(1);
+        var tutorWallet = await verifyCtx.Wallets.AsNoTracking().SingleAsync(w => w.UserId == tutor.UserId);
+        tutorWallet.PendingBalance.Should().Be(service.Price);
+        (await verifyCtx.Transactions.AsNoTracking().CountAsync(t => t.BookingId == booking.Id && t.Type == TransactionType.StudentRefund && t.SettlementRequired))
+            .Should().Be(1);
+    }
+
     private sealed class MutableClock(DateTime initial) : IClock
     {
         public DateTime UtcNow { get; set; } = initial;
+    }
+
+    private sealed class CountingPaymentGateway : IPaymentGateway
+    {
+        private int _createRedirectCalls;
+        public int CreateRedirectCalls => Volatile.Read(ref _createRedirectCalls);
+
+        public string CreateRedirect(PaymentRedirectRequest request)
+        {
+            Interlocked.Increment(ref _createRedirectCalls);
+            return $"https://sandbox.test/pay?ref={request.MerchantReference}";
+        }
+
+        public PaymentCallbackResult VerifyAndParseCallback(IReadOnlyDictionary<string, string> parameters) =>
+            throw new NotSupportedException();
+
+        public PaymentWebhookAck BuildAcknowledgement(PaymentWebhookOutcome outcome) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class TransactionCommittingGateInterceptor : DbTransactionInterceptor
+    {
+        private readonly TaskCompletionSource _arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Arrived => _arrived.Task;
+        public void Release() => _release.TrySetResult();
+
+        public override async ValueTask<InterceptionResult> TransactionCommittingAsync(
+            DbTransaction transaction,
+            TransactionEventData eventData,
+            InterceptionResult result,
+            CancellationToken cancellationToken = default)
+        {
+            _arrived.TrySetResult();
+            await _release.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+            return result;
+        }
     }
 
     private sealed class AlwaysValidGateway : IPaymentGateway

@@ -5,9 +5,10 @@ using TutorHub.Domain.Entities;
 namespace TutorHub.Application.Features.Wallets.Common;
 
 /// <summary>
-/// Acquires PostgreSQL <c>FOR UPDATE</c> row locks on one or two wallets in a single
-/// deterministic <c>ORDER BY "Id"</c> query so flows that debit one wallet and credit
-/// another (payment vs enrollment cancellation / dispute refund) never deadlock.
+/// Acquires PostgreSQL <c>FOR UPDATE</c> row locks on one or two existing wallets in a single
+/// deterministic <c>ORDER BY "Id"</c> query. Callers that credit a refund to a student wallet that
+/// may not exist yet must provision the row first via <c>IStudentWalletService.EnsureWalletExistsAsync</c>
+/// before calling this helper so both wallets are locked in one ordered pass.
 /// </summary>
 public static class WalletLockHelper
 {

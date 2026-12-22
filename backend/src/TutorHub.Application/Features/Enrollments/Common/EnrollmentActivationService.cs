@@ -66,6 +66,50 @@ public class EnrollmentActivationService : IEnrollmentActivationService
                 $"Platform fee rate configuration 'PlatformFee:Rate' has invalid value '{feeRate}'. Expected a decimal in [0, 0.9999] with at most 4 decimal places.");
         }
 
+        // Escrow holds the GROSS enrollment amount; the platform fee is only
+        // removed when each session is released. Approved tutors are guaranteed
+        // to have a provisioned wallet (created atomically in ApproveTutorApplication).
+        // Never infer locking from EF tracking; reuse only an explicitly locked wallet
+        // passed by the caller after verifying tracking in this DbContext, and enforce
+        // identical UserId + TutorProfileId ownership checks across both paths before mutating state.
+        Wallet? wallet;
+        if (lockedTutorWallet is not null)
+        {
+            wallet = lockedTutorWallet;
+        }
+        else
+        {
+            wallet = await _context.Wallets
+                .FromSqlInterpolated($"SELECT * FROM \"Wallets\" WHERE \"UserId\" = {booking.TutorProfile.UserId} FOR UPDATE")
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+
+        if (wallet == null)
+        {
+            throw new InvalidOperationException(
+                $"Tutor wallet not found for TutorProfile '{booking.TutorProfileId}' (User '{booking.TutorProfile.UserId}'). Ensure tutor approval provisioned a wallet before activation.");
+        }
+
+        if (wallet.UserId != booking.TutorProfile.UserId ||
+            (wallet.TutorProfileId.HasValue && wallet.TutorProfileId.Value != booking.TutorProfileId))
+        {
+            throw new InvalidOperationException(
+                $"Tutor wallet '{wallet.Id}' does not belong to TutorProfile '{booking.TutorProfileId}' (User '{booking.TutorProfile.UserId}').");
+        }
+
+        if (lockedTutorWallet is not null &&
+            _context is DbContext efContext &&
+            efContext.Entry(lockedTutorWallet).State == EntityState.Detached)
+        {
+            throw new InvalidOperationException(
+                $"Locked tutor wallet '{lockedTutorWallet.Id}' must be tracked by the current DbContext.");
+        }
+
+        if (wallet.TutorProfileId is null)
+        {
+            wallet.TutorProfileId = booking.TutorProfileId;
+        }
+
         var enrollment = new Enrollment
         {
             Id = Guid.NewGuid(),
@@ -98,46 +142,6 @@ public class EnrollmentActivationService : IEnrollmentActivationService
         _context.Enrollments.Add(enrollment);
         booking.Enrollment = enrollment;
         enrollment.Activate();
-
-        // Escrow holds the GROSS enrollment amount; the platform fee is only
-        // removed when each session is released. Approved tutors are guaranteed
-        // to have a provisioned wallet (created atomically in ApproveTutorApplication).
-        // Never infer locking from EF tracking; reuse only an explicitly locked wallet
-        // passed by the caller after verifying ownership and tracking in this DbContext.
-        Wallet? wallet;
-        if (lockedTutorWallet is not null)
-        {
-            if (lockedTutorWallet.UserId != booking.TutorProfile.UserId ||
-                (lockedTutorWallet.TutorProfileId.HasValue && lockedTutorWallet.TutorProfileId.Value != booking.TutorProfileId))
-            {
-                throw new InvalidOperationException(
-                    $"Locked tutor wallet '{lockedTutorWallet.Id}' does not belong to TutorProfile '{booking.TutorProfileId}' (User '{booking.TutorProfile.UserId}').");
-            }
-
-            if (_context is DbContext efContext && efContext.Entry(lockedTutorWallet).State == EntityState.Detached)
-            {
-                throw new InvalidOperationException(
-                    $"Locked tutor wallet '{lockedTutorWallet.Id}' must be tracked by the current DbContext.");
-            }
-
-            wallet = lockedTutorWallet;
-        }
-        else
-        {
-            wallet = await _context.Wallets
-                .FromSqlInterpolated($"SELECT * FROM \"Wallets\" WHERE \"UserId\" = {booking.TutorProfile.UserId} FOR UPDATE")
-                .FirstOrDefaultAsync(cancellationToken);
-        }
-        if (wallet == null)
-        {
-            throw new InvalidOperationException(
-                $"Tutor wallet not found for TutorProfile '{booking.TutorProfileId}' (User '{booking.TutorProfile.UserId}'). Ensure tutor approval provisioned a wallet before activation.");
-        }
-
-        if (wallet.TutorProfileId != booking.TutorProfileId)
-        {
-            wallet.TutorProfileId = booking.TutorProfileId;
-        }
 
         var escrowLedger = wallet.CreditPending(
             booking.TotalPrice,

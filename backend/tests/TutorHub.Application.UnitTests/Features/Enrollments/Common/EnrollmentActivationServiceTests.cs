@@ -199,6 +199,34 @@ public class EnrollmentActivationServiceTests
 
         await act.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("*does not belong to TutorProfile*");
+        mismatchedProfileWallet.TutorProfileId.Should().NotBe(booking.TutorProfileId);
+        mismatchedProfileWallet.PendingBalance.Should().Be(0m);
+        _walletTransactions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ActivateAsync_WhenSelfLockingWalletWithMismatchedTutorProfileId_ThrowsWithoutOverwritingLink()
+    {
+        var sut = new EnrollmentActivationService(_contextMock.Object, CreateOptions(0.10m));
+        var booking = CreateBookingWithTutorWallet(totalPrice: 300_000m, totalSessions: 3, seedWallet: false);
+        var otherProfileId = Guid.NewGuid();
+        var mismatchedWallet = new Wallet
+        {
+            Id = Guid.NewGuid(),
+            UserId = booking.TutorProfile.UserId,
+            TutorProfileId = otherProfileId,
+            CreatedAt = Now,
+            UpdatedAt = Now
+        };
+        _wallets.Add(mismatchedWallet);
+
+        var act = () => sut.ActivateAsync(booking, Now, lockedTutorWallet: null, CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*does not belong to TutorProfile*");
+        mismatchedWallet.TutorProfileId.Should().Be(otherProfileId);
+        mismatchedWallet.PendingBalance.Should().Be(0m);
+        _walletTransactions.Should().BeEmpty();
     }
 
     [Fact]

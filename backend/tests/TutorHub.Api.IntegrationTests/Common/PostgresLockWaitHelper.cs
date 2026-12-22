@@ -2,19 +2,67 @@ using System.Collections.Concurrent;
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Npgsql;
 
 namespace TutorHub.Api.IntegrationTests;
 
 /// <summary>
 /// Deterministic PostgreSQL concurrency test helpers:
-/// - Queries pg_stat_activity to verify competing connections are genuinely blocked on a DB lock
-///   before releasing a barrier or advancing a test clock.
-/// - Records executed SQL statements via EF Core DbCommandInterceptor to verify lock elimination.
+/// - Resolves the exact PostgreSQL backend PID of an open DbContext connection.
+/// - Verifies via pg_blocking_pids (including queued/indirect waiters via recursive CTE)
+///   that competing connections are genuinely blocked by the intended blocker PID rather than
+///   counting unrelated lock waiters elsewhere in the database.
+/// - Records executed SQL statements via EF Core DbCommandInterceptor.
 /// </summary>
 internal static class PostgresLockWaitHelper
 {
-    public static async Task WaitForLockWaitersAsync(
-        DbContext db,
+    public static async Task<int> GetBackendPidAsync(DbContext db, CancellationToken cancellationToken = default)
+    {
+        var pids = await db.Database
+            .SqlQueryRaw<int>("SELECT pg_backend_pid() AS \"Value\"")
+            .ToListAsync(cancellationToken);
+        return pids.Single();
+    }
+
+    public static async Task<HashSet<int>> GetBlockedPidsByBlockerAsync(
+        DbContext monitorDb,
+        int blockerPid,
+        CancellationToken cancellationToken = default)
+    {
+        // Clear PostgreSQL's transaction-cached stats snapshot so connections opened after a
+        // barrier transaction began are immediately visible in pg_stat_activity.
+        await monitorDb.Database.ExecuteSqlRawAsync("SELECT pg_stat_clear_snapshot()", cancellationToken);
+
+        // Traverse pg_blocking_pids transitively so queued waiters (e.g., C waiting on tuple lock
+        // held by B, where B waits on transactionid held by blockerPid) are recognized accurately,
+        // while waiters blocked by any unrelated session X are excluded.
+        var pids = await monitorDb.Database
+            .SqlQuery<int>(
+                $"""
+                 WITH RECURSIVE blocked_chain AS (
+                     SELECT a.pid, 1 AS depth
+                     FROM pg_stat_activity a
+                     WHERE a.datname = current_database()
+                       AND a.pid <> {blockerPid}
+                       AND {blockerPid} = ANY(pg_blocking_pids(a.pid))
+                     UNION
+                     SELECT a.pid, bc.depth + 1
+                     FROM pg_stat_activity a
+                     JOIN blocked_chain bc ON bc.pid = ANY(pg_blocking_pids(a.pid))
+                     WHERE a.datname = current_database()
+                       AND a.pid <> {blockerPid}
+                       AND bc.depth < 16
+                 )
+                 SELECT DISTINCT pid AS "Value" FROM blocked_chain
+                 """)
+            .ToListAsync(cancellationToken);
+
+        return pids.ToHashSet();
+    }
+
+    public static async Task WaitForBlockedByAsync(
+        DbContext monitorDb,
+        int blockerPid,
         int minimumWaiters,
         TimeSpan? timeout = null,
         params Task[] expectedWaitingTasks)
@@ -24,24 +72,10 @@ internal static class PostgresLockWaitHelper
 
         while (DateTime.UtcNow < deadline)
         {
-            foreach (var task in expectedWaitingTasks)
-            {
-                if (task.IsCompleted)
-                {
-                    if (task.IsFaulted)
-                    {
-                        throw new InvalidOperationException(
-                            "A competing task faulted before blocking on the PostgreSQL lock.",
-                            task.Exception!.GetBaseException());
-                    }
+            ThrowIfAnyTaskCompletedEarly(expectedWaitingTasks);
 
-                    throw new InvalidOperationException(
-                        "A competing task completed early without waiting on the PostgreSQL lock.");
-                }
-            }
-
-            var waiting = await CountActiveLockWaitersAsync(db);
-            if (waiting >= minimumWaiters)
+            var blockedPids = await GetBlockedPidsByBlockerAsync(monitorDb, blockerPid);
+            if (blockedPids.Count >= minimumWaiters)
             {
                 return;
             }
@@ -49,43 +83,128 @@ internal static class PostgresLockWaitHelper
             await Task.Delay(15);
         }
 
-        var actual = await CountActiveLockWaitersAsync(db);
-        await db.Database.ExecuteSqlRawAsync("SELECT pg_stat_clear_snapshot()");
-        var activity = await db.Database
-            .SqlQueryRaw<string>(
-                """
-                SELECT COALESCE(state, '') || '|' || COALESCE(wait_event_type, '') || '|' || COALESCE(wait_event, '') || '|' || LEFT(COALESCE(query, ''), 120) AS "Value"
-                FROM pg_stat_activity
-                WHERE datname = current_database() AND pid <> pg_backend_pid()
-                """)
-            .ToListAsync();
+        var actualBlocked = await GetBlockedPidsByBlockerAsync(monitorDb, blockerPid);
+        var activity = await DescribeDatabaseActivityAsync(monitorDb);
         throw new TimeoutException(
-            $"Timed out after {limit.TotalSeconds:F1}s waiting for {minimumWaiters} PostgreSQL lock waiter(s); observed {actual}. Activity: [{string.Join("; ", activity)}]");
+            $"Timed out after {limit.TotalSeconds:F1}s waiting for {minimumWaiters} waiter(s) blocked by PID {blockerPid}; " +
+            $"observed [{string.Join(", ", actualBlocked.OrderBy(p => p))}]. Activity: [{string.Join("; ", activity)}]");
     }
 
-    public static async Task<int> CountActiveLockWaitersAsync(DbContext db)
-    {
-        // Clear PostgreSQL's transaction-cached stats snapshot so connections opened after the
-        // barrier transaction began are immediately visible in pg_stat_activity.
-        await db.Database.ExecuteSqlRawAsync("SELECT pg_stat_clear_snapshot()");
+    public static Task WaitForWaitersBlockedByAsync(
+        DbContext monitorDb,
+        int blockerPid,
+        IReadOnlyCollection<int> expectedWaiterPids,
+        TimeSpan? timeout = null,
+        params Task[] expectedWaitingTasks) =>
+        WaitForWaitersBlockedByAsync(
+            monitorDb,
+            blockerPid,
+            () => expectedWaiterPids,
+            expectedWaiterPids.Count,
+            timeout,
+            expectedWaitingTasks);
 
-        // Query pg_locks joined to pg_stat_activity (NOT granted) rather than filtering state = 'active':
-        // under Npgsql's extended query protocol, a backend waiting on a PostgreSQL transactionid/tuple
-        // lock can report state = 'idle' from the prior pooled command, and transactionid locks have
-        // database IS NULL in pg_locks.
-        var counts = await db.Database
-            .SqlQueryRaw<int>(
+    public static async Task WaitForWaitersBlockedByAsync(
+        DbContext monitorDb,
+        int blockerPid,
+        Func<IReadOnlyCollection<int>> getWaiterPids,
+        int expectedWaiterCount,
+        TimeSpan? timeout = null,
+        params Task[] expectedWaitingTasks)
+    {
+        var limit = timeout ?? TimeSpan.FromSeconds(10);
+        var deadline = DateTime.UtcNow + limit;
+
+        while (DateTime.UtcNow < deadline)
+        {
+            ThrowIfAnyTaskCompletedEarly(expectedWaitingTasks);
+
+            var waiterPids = getWaiterPids()
+                .Where(pid => pid > 0 && pid != blockerPid)
+                .Distinct()
+                .ToList();
+
+            if (waiterPids.Count >= expectedWaiterCount)
+            {
+                var blockedPids = await GetBlockedPidsByBlockerAsync(monitorDb, blockerPid);
+                if (waiterPids.All(blockedPids.Contains))
+                {
+                    return;
+                }
+            }
+
+            await Task.Delay(15);
+        }
+
+        var finalWaiters = getWaiterPids().Where(pid => pid > 0).Distinct().OrderBy(p => p).ToList();
+        var actualBlocked = await GetBlockedPidsByBlockerAsync(monitorDb, blockerPid);
+        var activity = await DescribeDatabaseActivityAsync(monitorDb);
+        throw new TimeoutException(
+            $"Timed out after {limit.TotalSeconds:F1}s waiting for waiter PID(s) [{string.Join(", ", finalWaiters)}] " +
+            $"(expected count {expectedWaiterCount}) to be blocked by PID {blockerPid}; " +
+            $"blocked by {blockerPid}: [{string.Join(", ", actualBlocked.OrderBy(p => p))}]. " +
+            $"Activity: [{string.Join("; ", activity)}]");
+    }
+
+    private static void ThrowIfAnyTaskCompletedEarly(Task[] expectedWaitingTasks)
+    {
+        foreach (var task in expectedWaitingTasks)
+        {
+            if (task.IsCompleted)
+            {
+                if (task.IsFaulted)
+                {
+                    throw new InvalidOperationException(
+                        "A competing task faulted before blocking on the PostgreSQL lock.",
+                        task.Exception!.GetBaseException());
+                }
+
+                throw new InvalidOperationException(
+                    "A competing task completed early without waiting on the PostgreSQL lock.");
+            }
+        }
+    }
+
+    private static async Task<List<string>> DescribeDatabaseActivityAsync(DbContext monitorDb)
+    {
+        await monitorDb.Database.ExecuteSqlRawAsync("SELECT pg_stat_clear_snapshot()");
+        return await monitorDb.Database
+            .SqlQueryRaw<string>(
                 """
-                SELECT COUNT(DISTINCT l.pid)::int AS "Value"
-                FROM pg_locks l
-                JOIN pg_stat_activity a ON a.pid = l.pid
-                WHERE a.datname = current_database()
-                  AND l.pid <> pg_backend_pid()
-                  AND NOT l.granted
+                SELECT pid::text || '|' || COALESCE(state, '') || '|' || COALESCE(wait_event_type, '') || '|' || COALESCE(wait_event, '') || '|blockers=' || COALESCE(array_to_string(pg_blocking_pids(pid), ','), '') || '|' || LEFT(COALESCE(query, ''), 120) AS "Value"
+                FROM pg_stat_activity
+                WHERE datname = current_database() AND pid <> pg_backend_pid()
+                ORDER BY pid
                 """)
             .ToListAsync();
+    }
+}
 
-        return counts.Single();
+/// <summary>
+/// Captures the live PostgreSQL backend PID whenever EF Core opens an NpgsqlConnection
+/// (safe under connection pooling because ProcessID updates on each open).
+/// </summary>
+internal sealed class BackendPidCaptureInterceptor : DbConnectionInterceptor
+{
+    private int _currentPid;
+
+    public int CurrentPid => Volatile.Read(ref _currentPid);
+
+    public override void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData)
+    {
+        if (connection is NpgsqlConnection npgsql && npgsql.ProcessID > 0)
+        {
+            Volatile.Write(ref _currentPid, npgsql.ProcessID);
+        }
+    }
+
+    public override Task ConnectionOpenedAsync(
+        DbConnection connection,
+        ConnectionEndEventData eventData,
+        CancellationToken cancellationToken = default)
+    {
+        ConnectionOpened(connection, eventData);
+        return Task.CompletedTask;
     }
 }
 

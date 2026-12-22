@@ -6,17 +6,27 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
+using Serilog;
+using Serilog.Core;
+using Serilog.Events;
+using Serilog.Extensions.Logging;
+using TutorHub.Api.Logging;
+using TutorHub.Application.Abstractions.Auditing;
 using TutorHub.Application.Abstractions.Concurrency;
+using TutorHub.Application.Abstractions.Payments;
 using TutorHub.Application.Abstractions.Realtime;
+using TutorHub.Application.Abstractions.Time;
 using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Bookings.CreateBooking;
 using TutorHub.Application.Features.Enrollments.CancelEnrollment;
 using TutorHub.Application.Features.Enrollments.Common;
 using TutorHub.Application.Features.Notifications;
+using TutorHub.Application.Features.Payments.HandlePaymentWebhook;
 using TutorHub.Application.Features.Payments.InitiatePayment;
 using TutorHub.Application.Features.Payments.PayBookingFromWallet;
 using TutorHub.Application.Features.Services.CreateService;
@@ -322,6 +332,246 @@ public class EnrollmentActivationRegressionTests : IntegrationTestBase
             .CountAsync(n => n.UserId == studentUser.Id || n.UserId == tutorUser.Id)).Should().Be(notifBefore);
     }
 
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
+    public async Task VnPayAndWalletActivation_UnifiedTutorWalletOwnership_HandlesValidNullAndMismatchedLinksCleanly()
+    {
+        var (tutorUser, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
+        var (_, otherTutor, _) = await SeedHelper.SeedTutorWithWalletAsync(Db);
+        var (studentUser, studentProfile, service) = await SeedHelper.SeedMarketplaceAsync(Db, tutor, admin.Id);
+        var connString = Db.Database.GetConnectionString()!;
+
+        var studentWallet = new Wallet
+        {
+            Id = Guid.NewGuid(),
+            UserId = studentUser.Id,
+            StudentProfileId = null, // Legacy student wallet with null StudentProfileId (also tests backfill on wallet payment)
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow
+        };
+        var seedCredit = studentWallet.CreditAvailable(
+            3_000_000m,
+            DateTime.UtcNow,
+            new WalletLedgerEntry(WalletTransactionType.TopUpCredit, "Seed", studentWallet.Id, "Initial balance"));
+        Db.Wallets.Add(studentWallet);
+        Db.WalletTransactions.Add(seedCredit);
+        await Db.SaveChangesAsync();
+
+        var tutorWalletId = await Db.Wallets.AsNoTracking()
+            .Where(w => w.UserId == tutorUser.Id)
+            .Select(w => w.Id)
+            .SingleAsync();
+
+        // Corrupt tutor wallet's TutorProfileId so it points to a DIFFERENT TutorProfile while keeping tutorUser.Id.
+        await Db.Wallets
+            .Where(w => w.Id == tutorWalletId)
+            .ExecuteUpdateAsync(s => s.SetProperty(w => w.TutorProfileId, otherTutor.Id));
+        Db.ChangeTracker.Clear();
+
+        // 1A. VNPay IPN (self-locked path, lockedTutorWallet = null) MUST reject mismatched TutorProfileId,
+        //     NEVER overwrite the link, roll back completely, emit safe reconciliation logs (BookingId,
+        //     TransactionId, MerchantReference, ProviderTransactionId, ErrorCode, CorrelationId, NO secrets/PII),
+        //     create NO automatic refund, and remain retryable after operator repair.
+        SetCurrentUser(studentUser.Id, UserRole.Student);
+        var vnPayBooking = await SendAsync(new CreateBookingCommand(service.Id));
+        var vnPayPayment = await SendAsync(new InitiatePaymentCommand(vnPayBooking.Id, "127.0.0.1"));
+        var pendingTxId = await Db.Transactions.AsNoTracking()
+            .Where(t => t.PaymentGatewayRef == vnPayPayment.MerchantReference)
+            .Select(t => t.Id)
+            .SingleAsync();
+        using var client = Factory.CreateClient();
+        var ipnUrl = SignedIpnUrl(vnPayPayment.MerchantReference, amount: service.Price, transactionNo: "550001");
+        const string correlationId = "corr-vnpay-reconcile-01";
+
+        using (var failedRequest = new HttpRequestMessage(HttpMethod.Get, ipnUrl))
+        {
+            failedRequest.Headers.Add(CorrelationIdMiddleware.CorrelationIdHeader, correlationId);
+            using var failedIpn = await client.SendAsync(failedRequest);
+            failedIpn.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+            failedIpn.Headers.TryGetValues(CorrelationIdMiddleware.CorrelationIdHeader, out var headerValues).Should().BeTrue();
+            headerValues!.Single().Should().Be(correlationId);
+
+            var failedBody = await failedIpn.Content.ReadAsStringAsync();
+            using var failedDoc = JsonDocument.Parse(failedBody);
+            failedDoc.RootElement.GetProperty("traceId").GetString().Should().Be(correlationId);
+            failedBody.Should().NotContain(Factory.Services.GetRequiredService<IOptions<VnPayOptions>>().Value.HashSecret);
+        }
+
+        // Also invoke HandlePaymentWebhookCommandHandler directly with a captured Serilog + ConsoleLogFormatter sink
+        // to prove post-rollback reconciliation logs preserve safe identifiers and redact secrets/PII.
+        var logSink = new InMemorySerilogSink();
+        using (var serilogLogger = new LoggerConfiguration()
+            .Enrich.FromLogContext()
+            .WriteTo.Sink(logSink)
+            .CreateLogger())
+        using (var loggerFactory = new SerilogLoggerFactory(serilogLogger))
+        using (Serilog.Context.LogContext.PushProperty("CorrelationId", correlationId))
+        {
+            var options = Factory.Services.GetRequiredService<IOptions<VnPayOptions>>().Value;
+            var lib = new VnPayLibrary();
+            lib.AddRequestData("vnp_TmnCode", options.TmnCode);
+            lib.AddRequestData("vnp_CurrCode", "VND");
+            lib.AddRequestData("vnp_TxnRef", vnPayPayment.MerchantReference);
+            lib.AddRequestData("vnp_Amount", VnPayLibrary.FormatMinorUnits(service.Price));
+            lib.AddRequestData("vnp_ResponseCode", "00");
+            lib.AddRequestData("vnp_TransactionStatus", "00");
+            lib.AddRequestData("vnp_TransactionNo", "550001");
+            var signedQuery = new Uri("http://localhost" + lib.CreateRequestUrl("/api/v1/payments/vnpay/ipn", options.HashSecret)).Query;
+            var parsedParams = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(signedQuery)
+                .ToDictionary(kv => kv.Key, kv => kv.Value.ToString(), StringComparer.OrdinalIgnoreCase);
+
+            await using var logCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
+            using var handlerScope = Factory.Services.CreateScope();
+            var webhookHandler = new HandlePaymentWebhookCommandHandler(
+                new RecordingEmailSender().CreateService(logCtx),
+                logCtx,
+                handlerScope.ServiceProvider.GetRequiredService<IClock>(),
+                handlerScope.ServiceProvider.GetRequiredService<IPaymentGateway>(),
+                new EnrollmentActivationService(logCtx, handlerScope.ServiceProvider.GetRequiredService<IOptions<PlatformFeeOptions>>()),
+                handlerScope.ServiceProvider.GetRequiredService<IAuditLogService>(),
+                loggerFactory.CreateLogger<HandlePaymentWebhookCommandHandler>());
+
+            await FluentActions.Awaiting(() => webhookHandler.Handle(new HandlePaymentWebhookCommand(parsedParams), CancellationToken.None))
+                .Should().ThrowAsync<InvalidOperationException>()
+                .WithMessage("*does not belong to TutorProfile*");
+
+            var errorLog = logSink.Events.Should().ContainSingle(e => e.Level == LogEventLevel.Error).Subject;
+            var formatter = new ConsoleLogFormatter(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(), development: false);
+            using var sw = new StringWriter();
+            formatter.Format(errorLog, sw);
+            var formattedLog = sw.ToString();
+
+            formattedLog.Should().Contain("ManualReviewRequired");
+            formattedLog.Should().Contain("TUTOR_WALLET_OWNERSHIP_MISMATCH");
+            formattedLog.Should().Contain(vnPayBooking.Id.ToString());
+            formattedLog.Should().Contain(pendingTxId.ToString());
+            formattedLog.Should().Contain(vnPayPayment.MerchantReference);
+            formattedLog.Should().Contain("550001");
+            formattedLog.Should().Contain(correlationId);
+            formattedLog.Should().NotContain(parsedParams["vnp_SecureHash"]);
+            formattedLog.Should().NotContain(options.HashSecret);
+            formattedLog.Should().NotContain(studentUser.Email);
+            formattedLog.Should().NotContain(tutorUser.Email);
+        }
+
+        await using (var verifyDb = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        {
+            var freshTutorWallet = await verifyDb.Wallets.AsNoTracking().SingleAsync(w => w.Id == tutorWalletId);
+            freshTutorWallet.TutorProfileId.Should().Be(otherTutor.Id, "VNPay path must never overwrite a mismatched TutorProfileId");
+            freshTutorWallet.PendingBalance.Should().Be(0m);
+            freshTutorWallet.AvailableBalance.Should().Be(1_000_000m);
+            (await verifyDb.Bookings.AsNoTracking().SingleAsync(b => b.Id == vnPayBooking.Id)).Status.Should().Be(BookingStatus.Holding);
+            (await verifyDb.Enrollments.AsNoTracking().CountAsync(e => e.BookingId == vnPayBooking.Id)).Should().Be(0);
+            (await verifyDb.Sessions.AsNoTracking().CountAsync(s => s.Enrollment.BookingId == vnPayBooking.Id)).Should().Be(0);
+            (await verifyDb.WalletTransactions.AsNoTracking().CountAsync(wt => wt.WalletId == tutorWalletId)).Should().Be(0);
+            var bookingTxs = await verifyDb.Transactions.AsNoTracking().Where(t => t.BookingId == vnPayBooking.Id).ToListAsync();
+            bookingTxs.Should().ContainSingle("failed activation must not auto-create any refund transaction");
+            bookingTxs[0].Status.Should().Be(TransactionStatus.Pending);
+            bookingTxs[0].PaymentGatewayRef.Should().Be(vnPayPayment.MerchantReference);
+        }
+
+        // 1B. PayBookingFromWallet (explicit lockedTutorWallet path) MUST also reject mismatched TutorProfileId
+        //     and leave both student and tutor wallets, booking, enrollments, sessions, and ledger untouched.
+        var walletPayAct = () => SendAsAsync(studentUser.Id, UserRole.Student, new PayBookingFromWalletCommand(vnPayBooking.Id));
+        await walletPayAct.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*does not belong to TutorProfile*");
+
+        await using (var verifyDb = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        {
+            var freshStudentWallet = await verifyDb.Wallets.AsNoTracking().SingleAsync(w => w.Id == studentWallet.Id);
+            freshStudentWallet.AvailableBalance.Should().Be(3_000_000m);
+            freshStudentWallet.StudentProfileId.Should().BeNull("failed transaction must roll back student wallet backfill too");
+            var freshTutorWallet = await verifyDb.Wallets.AsNoTracking().SingleAsync(w => w.Id == tutorWalletId);
+            freshTutorWallet.TutorProfileId.Should().Be(otherTutor.Id);
+            freshTutorWallet.PendingBalance.Should().Be(0m);
+            (await verifyDb.Enrollments.AsNoTracking().CountAsync(e => e.BookingId == vnPayBooking.Id)).Should().Be(0);
+            (await verifyDb.WalletTransactions.AsNoTracking().CountAsync(wt => wt.WalletId == studentWallet.Id)).Should().Be(1);
+            (await verifyDb.WalletTransactions.AsNoTracking().CountAsync(wt => wt.WalletId == tutorWalletId)).Should().Be(0);
+        }
+
+        // 2. Operator clears corrupted TutorProfileId to null (legacy state) -> VNPay IPN retry succeeds,
+        //    backfills TutorProfileId = tutor.Id, activates 1 enrollment, and credits escrow once.
+        await Db.Wallets
+            .Where(w => w.Id == tutorWalletId)
+            .ExecuteUpdateAsync(s => s.SetProperty(w => w.TutorProfileId, (Guid?)null));
+        Db.ChangeTracker.Clear();
+
+        using var retryIpn = await client.GetAsync(ipnUrl);
+        retryIpn.StatusCode.Should().Be(HttpStatusCode.OK);
+        var ack = await retryIpn.Content.ReadFromJsonAsync<JsonElement>();
+        ack.GetProperty("RspCode").GetString().Should().Be("00");
+
+        // Replaying the exact same IPN again must return VNPay duplicate code "02" with zero extra money/ledger/enrollment.
+        using var duplicateIpn = await client.GetAsync(ipnUrl);
+        duplicateIpn.StatusCode.Should().Be(HttpStatusCode.OK);
+        var duplicateAck = await duplicateIpn.Content.ReadFromJsonAsync<JsonElement>();
+        duplicateAck.GetProperty("RspCode").GetString().Should().Be("02");
+
+        await using (var verifyDb = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        {
+            var freshTutorWallet = await verifyDb.Wallets.AsNoTracking().SingleAsync(w => w.Id == tutorWalletId);
+            freshTutorWallet.TutorProfileId.Should().Be(tutor.Id);
+            freshTutorWallet.PendingBalance.Should().Be(service.Price);
+            (await verifyDb.Enrollments.AsNoTracking().CountAsync(e => e.BookingId == vnPayBooking.Id)).Should().Be(1);
+            (await verifyDb.Sessions.AsNoTracking().CountAsync(s => s.Enrollment.BookingId == vnPayBooking.Id)).Should().Be(service.TotalSessions);
+            (await verifyDb.WalletTransactions.AsNoTracking().CountAsync(wt => wt.WalletId == tutorWalletId)).Should().Be(1);
+            (await verifyDb.Transactions.AsNoTracking().CountAsync(t => t.BookingId == vnPayBooking.Id && t.Type == TransactionType.StudentRefund)).Should().Be(0);
+        }
+
+        // 3. Valid TutorProfileId + legacy null StudentProfileId on PayBookingFromWallet -> succeeds and backfills StudentProfileId.
+        var walletBooking = await SendAsAsync(studentUser.Id, UserRole.Student, new CreateBookingCommand(service.Id));
+        await SendAsAsync(studentUser.Id, UserRole.Student, new PayBookingFromWalletCommand(walletBooking.Id));
+
+        await using (var verifyDb = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        {
+            var freshStudentWallet = await verifyDb.Wallets.AsNoTracking().SingleAsync(w => w.Id == studentWallet.Id);
+            freshStudentWallet.StudentProfileId.Should().Be(studentProfile.Id);
+            freshStudentWallet.AvailableBalance.Should().Be(3_000_000m - service.Price);
+            var freshTutorWallet = await verifyDb.Wallets.AsNoTracking().SingleAsync(w => w.Id == tutorWalletId);
+            freshTutorWallet.PendingBalance.Should().Be(service.Price * 2);
+            (await verifyDb.Enrollments.AsNoTracking().CountAsync(e => e.BookingId == walletBooking.Id)).Should().Be(1);
+        }
+
+        // 4. Mismatched StudentProfileId on PayBookingFromWallet -> rejected without debit or link overwrite.
+        var otherStudentUser = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = $"other-student-{Guid.NewGuid():N}@test.local",
+            PasswordHash = "hash",
+            FullName = "Other Student",
+            Role = UserRole.Student,
+            Status = AccountStatus.Active,
+            CreatedAt = DateTime.UtcNow
+        };
+        var otherStudentProfile = new StudentProfile
+        {
+            Id = Guid.NewGuid(),
+            UserId = otherStudentUser.Id,
+            User = otherStudentUser
+        };
+        Db.Users.Add(otherStudentUser);
+        Db.StudentProfiles.Add(otherStudentProfile);
+        await Db.SaveChangesAsync();
+        await Db.Wallets
+            .Where(w => w.Id == studentWallet.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(w => w.StudentProfileId, otherStudentProfile.Id));
+        Db.ChangeTracker.Clear();
+
+        var badStudentLinkBooking = await SendAsAsync(studentUser.Id, UserRole.Student, new CreateBookingCommand(service.Id));
+        var badStudentPayAct = () => SendAsAsync(studentUser.Id, UserRole.Student, new PayBookingFromWalletCommand(badStudentLinkBooking.Id));
+        await badStudentPayAct.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*does not belong to StudentProfile*");
+
+        await using (var verifyDb = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        {
+            var freshStudentWallet = await verifyDb.Wallets.AsNoTracking().SingleAsync(w => w.Id == studentWallet.Id);
+            freshStudentWallet.StudentProfileId.Should().Be(otherStudentProfile.Id);
+            freshStudentWallet.AvailableBalance.Should().Be(3_000_000m - service.Price);
+            (await verifyDb.Enrollments.AsNoTracking().CountAsync(e => e.BookingId == badStudentLinkBooking.Id)).Should().Be(0);
+            (await verifyDb.Bookings.AsNoTracking().SingleAsync(b => b.Id == badStudentLinkBooking.Id)).Status.Should().Be(BookingStatus.Holding);
+        }
+    }
+
     private sealed class FailOnLedgerInsertInterceptor : DbCommandInterceptor
     {
         public bool Triggered { get; private set; }
@@ -355,5 +605,11 @@ public class EnrollmentActivationRegressionTests : IntegrationTestBase
 
             return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
         }
+    }
+
+    private sealed class InMemorySerilogSink : ILogEventSink
+    {
+        public List<LogEvent> Events { get; } = new();
+        public void Emit(LogEvent logEvent) => Events.Add(logEvent);
     }
 }

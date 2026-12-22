@@ -36,8 +36,49 @@ public class CreateBookingCommandHandler : IRequestHandler<CreateBookingCommand,
         // via the IX_StudentProfiles_UserId unique constraint.
         var student = await GetOrCreateStudentProfileAsync(userId, cancellationToken);
 
-        // 2. Load Service Offering with TutorProfile.User and Subject
+        await using var transaction = await _transactionLock.BeginTransactionAsync(_context, cancellationToken);
+        // Lock the StudentProfile row so concurrent booking attempts for this student serialize
+        // even when no Holding booking row exists yet (locking an empty Bookings query would not block).
+        await _transactionLock.LockRowAsync(
+            _context,
+            $"SELECT 1 FROM \"StudentProfiles\" WHERE \"Id\" = {student.Id} FOR UPDATE",
+            cancellationToken);
+
+        // Read clock AFTER acquiring the student lock so hold expiry checks use the
+        // actual decision timestamp rather than a stale pre-wait timestamp.
+        var holdCheckNow = _clock.UtcNow;
+
+        // 2. Idempotency (RM13): Return any still-valid holding booking unchanged (never altering
+        // its locked price/terms or extending its expiry even if the service was later paused/repriced).
+        var existingHolding = await _context.Bookings
+            .AsNoTracking()
+            .Include(b => b.TutorProfile).ThenInclude(t => t.User)
+            .Include(b => b.Subject)
+            .FirstOrDefaultAsync(b => b.StudentProfileId == student.Id
+                                   && b.ServiceId == request.ServiceId
+                                   && b.Status == BookingStatus.Holding
+                                   && b.HoldingExpiresAt.HasValue
+                                   && b.HoldingExpiresAt.Value > holdCheckNow, cancellationToken);
+        if (existingHolding != null)
+        {
+            if (transaction != null)
+                await transaction.CommitAsync(cancellationToken);
+            existingHolding.StudentProfile = student;
+            return BookingMapper.ToDto(existingHolding, transaction: null);
+        }
+
+        // 3. For a new booking, take a shared row lock on Services (global order: StudentProfiles -> Services).
+        // FOR SHARE conflicts with PauseService/UpdateService/AdminForceUnpublish UPDATEs without blocking
+        // other students booking the same service concurrently.
+        await _transactionLock.LockRowAsync(
+            _context,
+            $"SELECT 1 FROM \"Services\" WHERE \"Id\" = {request.ServiceId} FOR SHARE",
+            cancellationToken);
+
+        // Load fresh, non-tracked service and eligibility data after both locks are held
+        // so we never reuse a stale entity from EF Core's ChangeTracker.
         var service = await _context.Services
+            .AsNoTracking()
             .Include(s => s.TutorProfile).ThenInclude(t => t.User)
             .Include(s => s.Subject)
             .FirstOrDefaultAsync(s => s.Id == request.ServiceId, cancellationToken);
@@ -47,13 +88,14 @@ public class CreateBookingCommandHandler : IRequestHandler<CreateBookingCommand,
             throw new NotFoundException("Service", request.ServiceId);
         }
 
-        // 3. Invariant Validations
+        // 4. Invariant Validations
         if (service.Status != ServiceStatus.Published)
         {
             throw new BadRequestException("Only published services can be booked.");
         }
 
         var isTutorApproved = await _context.TutorApplications
+            .AsNoTracking()
             .AnyAsync(a => a.UserId == service.TutorProfile.UserId && a.Status == TutorApplicationStatus.Approved, cancellationToken);
 
         if (!isTutorApproved)
@@ -72,6 +114,7 @@ public class CreateBookingCommandHandler : IRequestHandler<CreateBookingCommand,
         }
 
         var hasActiveTutorSubject = await _context.TutorSubjects
+            .AsNoTracking()
             .AnyAsync(ts => ts.TutorProfileId == service.TutorProfileId
                          && ts.SubjectId == service.SubjectId
                          && ts.IsActive, cancellationToken);
@@ -86,37 +129,11 @@ public class CreateBookingCommandHandler : IRequestHandler<CreateBookingCommand,
             throw new BadRequestException("Tutors cannot book their own services.");
         }
 
-        await using var transaction = await _transactionLock.BeginTransactionAsync(_context, cancellationToken);
-        // Lock the StudentProfile row so concurrent booking attempts for this student serialize
-        // even when no Holding booking row exists yet (locking an empty Bookings query would not block).
-        await _transactionLock.LockRowAsync(
-            _context,
-            $"SELECT 1 FROM \"StudentProfiles\" WHERE \"Id\" = {student.Id} FOR UPDATE",
-            cancellationToken);
-
-        // Read clock AFTER acquiring the row lock so hold expiry checks use the
-        // actual decision timestamp rather than a stale pre-wait timestamp.
+        // Read clock again AFTER the final lock wait (Services FOR SHARE) so the new booking
+        // receives a full 15-minute hold from creation time rather than a pre-wait timestamp.
         var now = _clock.UtcNow;
 
-        // Idempotency (RM13): If an active holding booking already exists for this student and service, return it
-        var existingHolding = await _context.Bookings
-            .AsNoTracking()
-            .FirstOrDefaultAsync(b => b.StudentProfileId == student.Id
-                                   && b.ServiceId == service.Id
-                                   && b.Status == BookingStatus.Holding
-                                   && b.HoldingExpiresAt.HasValue
-                                   && b.HoldingExpiresAt.Value > now, cancellationToken);
-        if (existingHolding != null)
-        {
-            if (transaction != null)
-                await transaction.CommitAsync(cancellationToken);
-            existingHolding.StudentProfile = student;
-            existingHolding.TutorProfile = service.TutorProfile;
-            existingHolding.Subject = service.Subject;
-            return BookingMapper.ToDto(existingHolding, transaction: null);
-        }
-
-        // 4. Pure Service Checkout Holding Snapshot (15m expiration lock)
+        // 5. Pure Service Checkout Holding Snapshot (15m expiration lock)
         var booking = new Booking
         {
             Id = Guid.NewGuid(),
@@ -136,7 +153,7 @@ public class CreateBookingCommandHandler : IRequestHandler<CreateBookingCommand,
         if (transaction != null)
             await transaction.CommitAsync(cancellationToken);
 
-        // centralized mapping (attach loaded navs first).
+        // Attach non-tracked navs after SaveChanges so EF never attempts to re-insert them.
         booking.StudentProfile = student;
         booking.TutorProfile = service.TutorProfile;
         booking.Subject = service.Subject;

@@ -97,6 +97,8 @@ internal sealed class ConsoleLogFormatter(IConfiguration configuration, bool dev
             "Outcome" => text is "Initiated" or "Succeeded" or "Failed" or "Pending"
                 or "DuplicateIgnored" or "ManualReviewRequired" or "Recovered",
             "Endpoint" => text == "(unmatched)" || text.StartsWith('/') && !text.Contains('?'),
+            "MerchantReference" or "ProviderTransactionId" or "ErrorCode" =>
+                text.Length <= 64 && text.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'),
             "CorrelationId" or "RequestMethod" or "JobName" or "EnvironmentName" or "Runtime"
                 or "Application" or "ErrorType" or "ExceptionType" or "Dependency" or "HealthStatus" or "NextMigration"
                 or "UseCase" or "EventType" or "RequestName" or "WorkerId" =>

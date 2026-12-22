@@ -145,7 +145,7 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
         if (transaction.Booking.Status != BookingStatus.Holding)
         {
             return await HandleNonHoldingBookingAsync(
-                transaction, capturedGatewayRef, transactionNo, parsed.GatewayResponseCode, parsed.IsSuccessful, dbTx, cancellationToken);
+                transaction, txnRef, capturedGatewayRef, transactionNo, parsed.GatewayResponseCode, parsed.IsSuccessful, dbTx, cancellationToken);
         }
 
         return await HandleHoldingBookingPaymentAsync(
@@ -180,11 +180,12 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
         transaction.PaymentGatewayRef = capturedGatewayRef;
 
         transaction.Booking.MarkPaid(now);
-        var activated = await _activationService.ActivateAsync(transaction.Booking, now, cancellationToken: cancellationToken);
-        var messages = await _notifications.CreateActivationAsync(transaction.Booking, activated, cancellationToken);
+        IReadOnlyList<NotificationMessage> messages;
 
         try
         {
+            var activated = await _activationService.ActivateAsync(transaction.Booking, now, cancellationToken: cancellationToken);
+            messages = await _notifications.CreateActivationAsync(transaction.Booking, activated, cancellationToken);
             await _context.SaveChangesAsync(cancellationToken);
         }
         catch (DbUpdateException ex) when (ex.IsUniqueViolation(DbUpdateExceptionExtensions.EnrollmentsBookingIdIndex))
@@ -196,6 +197,13 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
                 return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.Duplicate);
             }
 
+            LogCapturedActivationFailure(ex, transaction, txnRef, transactionNo);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            await dbTx.RollbackAsync(CancellationToken.None);
+            LogCapturedActivationFailure(ex, transaction, txnRef, transactionNo);
             throw;
         }
 
@@ -210,6 +218,7 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
 
     private async Task<PaymentWebhookAck> HandleNonHoldingBookingAsync(
         Transaction transaction,
+        string txnRef,
         string capturedGatewayRef,
         string? transactionNo,
         string? gatewayResponseCode,
@@ -243,11 +252,12 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
         if (booking.CanReactivateForPayment() && !alreadyActivated)
         {
             booking.ReactivateForPayment(now);
-            var activated = await _activationService.ActivateAsync(booking, now, cancellationToken: cancellationToken);
-            var messages = await _notifications.CreateActivationAsync(booking, activated, cancellationToken);
+            IReadOnlyList<NotificationMessage> messages;
 
             try
             {
+                var activated = await _activationService.ActivateAsync(booking, now, cancellationToken: cancellationToken);
+                messages = await _notifications.CreateActivationAsync(booking, activated, cancellationToken);
                 await _context.SaveChangesAsync(cancellationToken);
             }
             catch (DbUpdateException ex) when (ex.IsUniqueViolation(DbUpdateExceptionExtensions.EnrollmentsBookingIdIndex))
@@ -258,6 +268,13 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
                     return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.Duplicate);
                 }
 
+                LogCapturedActivationFailure(ex, transaction, txnRef, transactionNo);
+                throw;
+            }
+            catch (Exception ex)
+            {
+                await dbTx.RollbackAsync(CancellationToken.None);
+                LogCapturedActivationFailure(ex, transaction, txnRef, transactionNo);
                 throw;
             }
 
@@ -269,6 +286,36 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
 
         return await RecordLateOrDuplicateRefundAsync(transaction, booking, alreadyActivated, now, dbTx, cancellationToken);
     }
+
+    private void LogCapturedActivationFailure(
+        Exception exception,
+        Transaction transaction,
+        string merchantReference,
+        string? providerTransactionId)
+    {
+        var errorCode = ClassifyActivationErrorCode(exception);
+        var providerRef = string.IsNullOrWhiteSpace(providerTransactionId) ? "none" : providerTransactionId;
+        _logger.LogError(
+            exception,
+            "Payment webhook {Outcome} | Activation failed after gateway capture; rolled back for reconciliation | ErrorCode={ErrorCode} BookingId={BookingId} TransactionId={TransactionId} MerchantReference={MerchantReference} ProviderTransactionId={ProviderTransactionId}",
+            "ManualReviewRequired",
+            errorCode,
+            transaction.BookingId,
+            transaction.Id,
+            merchantReference,
+            providerRef);
+    }
+
+    private static string ClassifyActivationErrorCode(Exception exception) => exception switch
+    {
+        InvalidOperationException ioe when ioe.Message.Contains("does not belong to TutorProfile", StringComparison.Ordinal)
+            => "TUTOR_WALLET_OWNERSHIP_MISMATCH",
+        InvalidOperationException ioe when ioe.Message.Contains("Tutor wallet not found", StringComparison.Ordinal)
+            => "TUTOR_WALLET_MISSING",
+        InvalidOperationException ioe when ioe.Message.Contains("PlatformFee:Rate", StringComparison.Ordinal)
+            => "PLATFORM_FEE_CONFIG_INVALID",
+        _ => "ENROLLMENT_ACTIVATION_FAILED"
+    };
 
     private async Task<PaymentWebhookAck> RecordLateOrDuplicateRefundAsync(
         Transaction transaction,

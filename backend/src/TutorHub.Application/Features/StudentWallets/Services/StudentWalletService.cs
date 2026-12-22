@@ -16,6 +16,50 @@ public class StudentWalletService : IStudentWalletService
         _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
     }
 
+    public async Task EnsureWalletExistsAsync(
+        Guid studentProfileId,
+        Guid studentUserId,
+        DateTime now,
+        CancellationToken cancellationToken = default)
+    {
+        if (studentProfileId == Guid.Empty)
+        {
+            throw new ArgumentException("Student profile ID must not be empty.", nameof(studentProfileId));
+        }
+
+        if (studentUserId == Guid.Empty)
+        {
+            throw new ArgumentException("Student user ID must not be empty.", nameof(studentUserId));
+        }
+
+        if (_transactionLock.IsPostgres(_context))
+        {
+            if (_context.Database?.CurrentTransaction is null)
+            {
+                throw new InvalidOperationException(
+                    "An active database transaction is required before provisioning a student wallet ahead of pair locking.");
+            }
+
+            // Provision the row only if missing; never update an existing wallet's StudentProfileId
+            // before the ordered pair lock in WalletLockHelper.
+            await InsertWalletIfMissingAsync(studentProfileId, studentUserId, now, cancellationToken);
+            return;
+        }
+
+        var exists = await _context.Wallets.AnyAsync(w => w.UserId == studentUserId, cancellationToken);
+        if (!exists)
+        {
+            _context.Wallets.Add(new Wallet
+            {
+                Id = Guid.NewGuid(),
+                UserId = studentUserId,
+                StudentProfileId = studentProfileId,
+                CreatedAt = now,
+                UpdatedAt = now
+            });
+        }
+    }
+
     public async Task<Guid> EnsureWalletIdAsync(
         Guid studentProfileId,
         DateTime now,
@@ -43,14 +87,7 @@ public class StudentWalletService : IStudentWalletService
 
             if (existing == null)
             {
-                // Race-safe lazy provisioning for legacy accounts without a wallet row.
-                await _context.Database.ExecuteSqlInterpolatedAsync(
-                    $"""
-                    INSERT INTO "Wallets" ("Id", "UserId", "StudentProfileId", "AvailableBalance", "PendingBalance", "WithdrawingBalance", "CreatedAt", "UpdatedAt")
-                    VALUES ({Guid.NewGuid()}, {userId.Value}, {studentProfileId}, 0, 0, 0, {now}, {now})
-                    ON CONFLICT ("UserId") DO NOTHING
-                    """,
-                    cancellationToken);
+                await InsertWalletIfMissingAsync(studentProfileId, userId.Value, now, cancellationToken);
 
                 existing = await _context.Wallets
                     .AsNoTracking()
@@ -82,7 +119,7 @@ public class StudentWalletService : IStudentWalletService
         return wallet.Id;
     }
 
-    public async Task CreditRefundAsync(
+    public Task CreditRefundAsync(
         Wallet? lockedStudentWallet,
         Guid studentProfileId,
         Guid studentUserId,
@@ -109,7 +146,7 @@ public class StudentWalletService : IStudentWalletService
 
         if (amount <= 0)
         {
-            return;
+            return Task.CompletedTask;
         }
 
         if (studentProfileId == Guid.Empty)
@@ -122,76 +159,48 @@ public class StudentWalletService : IStudentWalletService
             throw new ArgumentException("Student user ID must not be empty.", nameof(studentUserId));
         }
 
-        Wallet wallet;
-        if (lockedStudentWallet is not null)
+        if (lockedStudentWallet is null)
         {
-            if (lockedStudentWallet.UserId != studentUserId ||
-                (lockedStudentWallet.StudentProfileId.HasValue && lockedStudentWallet.StudentProfileId.Value != studentProfileId))
-            {
-                throw new InvalidOperationException(
-                    $"Locked student wallet '{lockedStudentWallet.Id}' does not belong to StudentProfile '{studentProfileId}' (User '{studentUserId}').");
-            }
-
-            if (_context is DbContext efContext && efContext.Entry(lockedStudentWallet).State == EntityState.Detached)
-            {
-                throw new InvalidOperationException(
-                    $"Locked student wallet '{lockedStudentWallet.Id}' must be tracked by the current DbContext.");
-            }
-
-            wallet = lockedStudentWallet;
-        }
-        else
-        {
-            wallet = await EnsureLockedWalletAsync(studentProfileId, studentUserId, now, cancellationToken);
+            throw new InvalidOperationException(
+                $"A pre-locked student wallet for User '{studentUserId}' is required before crediting a positive refund. " +
+                "Call EnsureWalletExistsAsync and WalletLockHelper.LockByUserIdsAsync in ORDER BY \"Id\" order first.");
         }
 
-        if (wallet.StudentProfileId is null)
+        if (lockedStudentWallet.UserId != studentUserId ||
+            (lockedStudentWallet.StudentProfileId.HasValue && lockedStudentWallet.StudentProfileId.Value != studentProfileId))
         {
-            wallet.StudentProfileId = studentProfileId;
+            throw new InvalidOperationException(
+                $"Locked student wallet '{lockedStudentWallet.Id}' does not belong to StudentProfile '{studentProfileId}' (User '{studentUserId}').");
         }
 
-        var ledger = wallet.CreditAvailable(amount, now, entry);
+        if (_context is DbContext efContext && efContext.Entry(lockedStudentWallet).State == EntityState.Detached)
+        {
+            throw new InvalidOperationException(
+                $"Locked student wallet '{lockedStudentWallet.Id}' must be tracked by the current DbContext.");
+        }
+
+        if (lockedStudentWallet.StudentProfileId is null)
+        {
+            lockedStudentWallet.StudentProfileId = studentProfileId;
+        }
+
+        var ledger = lockedStudentWallet.CreditAvailable(amount, now, entry);
         _context.WalletTransactions.Add(ledger);
+        return Task.CompletedTask;
     }
 
-    private async Task<Wallet> EnsureLockedWalletAsync(
+    private Task InsertWalletIfMissingAsync(
         Guid studentProfileId,
         Guid userId,
         DateTime now,
-        CancellationToken cancellationToken)
-    {
-        if (_transactionLock.IsPostgres(_context))
-        {
-            // Race-safe lazy provisioning: ON CONFLICT DO NOTHING avoids 23505 under concurrent
-            // first-time refunds or top-ups, followed by FOR UPDATE so callers serialize on the row.
-            await _context.Database.ExecuteSqlInterpolatedAsync(
-                $"""
-                INSERT INTO "Wallets" ("Id", "UserId", "StudentProfileId", "AvailableBalance", "PendingBalance", "WithdrawingBalance", "CreatedAt", "UpdatedAt")
-                VALUES ({Guid.NewGuid()}, {userId}, {studentProfileId}, 0, 0, 0, {now}, {now})
-                ON CONFLICT ("UserId") DO NOTHING
-                """,
-                cancellationToken);
-
-            var wallet = await _context.Wallets
-                .FromSqlInterpolated($"SELECT * FROM \"Wallets\" WHERE \"UserId\" = {userId} FOR UPDATE")
-                .FirstAsync(cancellationToken);
-
-            if (wallet.StudentProfileId.HasValue && wallet.StudentProfileId.Value != studentProfileId)
-            {
-                throw new InvalidOperationException(
-                    $"Wallet '{wallet.Id}' for User '{userId}' is already linked to another StudentProfile '{wallet.StudentProfileId.Value}'.");
-            }
-
-            if (wallet.StudentProfileId is null)
-            {
-                wallet.StudentProfileId = studentProfileId;
-            }
-
-            return wallet;
-        }
-
-        return await EnsureNonPostgresWalletAsync(studentProfileId, userId, now, cancellationToken);
-    }
+        CancellationToken cancellationToken) =>
+        _context.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            INSERT INTO "Wallets" ("Id", "UserId", "StudentProfileId", "AvailableBalance", "PendingBalance", "WithdrawingBalance", "CreatedAt", "UpdatedAt")
+            VALUES ({Guid.NewGuid()}, {userId}, {studentProfileId}, 0, 0, 0, {now}, {now})
+            ON CONFLICT ("UserId") DO NOTHING
+            """,
+            cancellationToken);
 
     private async Task<Wallet> EnsureNonPostgresWalletAsync(
         Guid studentProfileId,

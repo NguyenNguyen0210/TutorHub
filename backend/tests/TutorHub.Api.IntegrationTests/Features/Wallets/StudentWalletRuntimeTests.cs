@@ -22,6 +22,7 @@ using TutorHub.Application.Features.StudentWallets.CreateVnPayTopUp;
 using TutorHub.Application.Features.StudentWallets.GetMyTopUpRequests;
 using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.Users.GetAdminUserById;
+using TutorHub.Application.Features.Wallets.Common;
 using TutorHub.Application.Features.Wallets.CompleteWithdrawal;
 using TutorHub.Application.Features.Wallets.CreateWithdrawal;
 using TutorHub.Application.Features.Wallets.DTOs;
@@ -201,25 +202,35 @@ public class StudentWalletRuntimeTests : IntegrationTestBase
         var txLock = Factory.Services.GetRequiredService<ITransactionLock>();
         var gateA = new SqlMatchGateInterceptor("INSERT INTO \"Wallets\"");
         var gateB = new SqlMatchGateInterceptor("INSERT INTO \"Wallets\"");
+        var pidA = new BackendPidCaptureInterceptor();
+        var pidB = new BackendPidCaptureInterceptor();
         var holdBeforeCommitA = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var reachedBeforeCommitA = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        async Task RunRefundAsync(decimal amount, string tag, SqlMatchGateInterceptor insertGate, bool holdBeforeCommit)
+        async Task RunRefundAsync(
+            decimal amount,
+            string tag,
+            SqlMatchGateInterceptor insertGate,
+            BackendPidCaptureInterceptor pidCapture,
+            bool holdBeforeCommit)
         {
             var opts = new DbContextOptionsBuilder<TutorHub.Infrastructure.Persistence.AppDbContext>()
                 .UseNpgsql(connString)
-                .AddInterceptors(insertGate)
+                .AddInterceptors(insertGate, pidCapture)
                 .Options;
             await using var db = new TutorHub.Infrastructure.Persistence.AppDbContext(opts);
             var walletService = new StudentWalletService(db, txLock);
 
             await using var tx = await txLock.BeginTransactionAsync(db, CancellationToken.None);
+            var now = DateTime.UtcNow;
+            await walletService.EnsureWalletExistsAsync(student.Id, studentUser.Id, now, CancellationToken.None);
+            var lockedWallets = await WalletLockHelper.LockByUserIdsAsync(db, txLock, studentUser.Id, studentUser.Id, CancellationToken.None);
             await walletService.CreditRefundAsync(
-                lockedStudentWallet: null,
+                lockedStudentWallet: lockedWallets.Single(),
                 studentProfileId: student.Id,
                 studentUserId: studentUser.Id,
                 amount: amount,
-                now: DateTime.UtcNow,
+                now: now,
                 entry: new WalletLedgerEntry(
                     WalletTransactionType.RefundCredit,
                     ReferenceType: "ConcurrentRefundTest",
@@ -235,19 +246,34 @@ public class StudentWalletRuntimeTests : IntegrationTestBase
             if (tx is not null) await tx.CommitAsync(CancellationToken.None);
         }
 
-        var taskA = Task.Run(() => RunRefundAsync(200_000m, "A", gateA, holdBeforeCommit: true));
-        var taskB = Task.Run(() => RunRefundAsync(300_000m, "B", gateB, holdBeforeCommit: false));
+        var taskA = Task.Run(() => RunRefundAsync(200_000m, "A", gateA, pidA, holdBeforeCommit: true));
+        var taskB = Task.Run(() => RunRefundAsync(300_000m, "B", gateB, pidB, holdBeforeCommit: false));
 
-        // Prove both connections reached first-time wallet INSERT simultaneously while no wallet exists.
-        await Task.WhenAll(gateA.Arrived, gateB.Arrived).WaitAsync(TimeSpan.FromSeconds(10));
+        try
+        {
+            // Prove both connections reached first-time wallet INSERT simultaneously while no wallet exists.
+            await Task.WhenAll(gateA.Arrived, gateB.Arrived).WaitAsync(TimeSpan.FromSeconds(10));
 
-        // Let A insert & hold the uncommitted unique index row lock, then release B and prove B genuinely
-        // blocks in PostgreSQL waiting on A before A commits.
-        gateA.Release();
-        await reachedBeforeCommitA.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        gateB.Release();
-        await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 1, timeout: TimeSpan.FromSeconds(10), taskB);
-        holdBeforeCommitA.TrySetResult();
+            // Let A insert & hold the uncommitted unique index row lock, then release B and prove B genuinely
+            // blocks in PostgreSQL waiting on A's exact backend PID before A commits.
+            gateA.Release();
+            await reachedBeforeCommitA.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            gateB.Release();
+            await PostgresLockWaitHelper.WaitForWaitersBlockedByAsync(
+                Db,
+                pidA.CurrentPid,
+                () => [pidB.CurrentPid],
+                expectedWaiterCount: 1,
+                timeout: TimeSpan.FromSeconds(10),
+                taskA,
+                taskB);
+        }
+        finally
+        {
+            gateA.Release();
+            gateB.Release();
+            holdBeforeCommitA.TrySetResult();
+        }
 
         await Task.WhenAll(taskA, taskB).WaitAsync(TimeSpan.FromSeconds(15));
 
@@ -287,13 +313,19 @@ public class StudentWalletRuntimeTests : IntegrationTestBase
 
         var txLock = Scope.ServiceProvider.GetRequiredService<ITransactionLock>();
         var walletService = Scope.ServiceProvider.GetRequiredService<IStudentWalletService>();
+        var now = DateTime.UtcNow;
         await using var tx = await txLock.BeginTransactionAsync(Db, CancellationToken.None);
+        await walletService.EnsureWalletExistsAsync(student.Id, studentUser.Id, now, CancellationToken.None);
+        // EnsureWalletExistsAsync must NOT mutate an existing wallet's StudentProfileId before locking.
+        (await Db.Wallets.AsNoTracking().SingleAsync(w => w.Id == legacyWallet.Id)).StudentProfileId.Should().BeNull();
+
+        var lockedWallets = await WalletLockHelper.LockByUserIdsAsync(Db, txLock, studentUser.Id, studentUser.Id, CancellationToken.None);
         await walletService.CreditRefundAsync(
-            lockedStudentWallet: null,
+            lockedStudentWallet: lockedWallets.Single(),
             studentProfileId: student.Id,
             studentUserId: studentUser.Id,
             amount: 125_000m,
-            now: DateTime.UtcNow,
+            now: now,
             entry: new WalletLedgerEntry(
                 WalletTransactionType.RefundCredit,
                 ReferenceType: "LegacyWalletRefund",
@@ -440,14 +472,22 @@ public class StudentWalletRuntimeTests : IntegrationTestBase
             .Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("*must be tracked by the current DbContext*");
 
-        // 4. Lazy lookup path (lockedStudentWallet = null) must also refuse overwriting an existing StudentProfileId link.
+        // 4. Positive refund without a pre-locked wallet must fail rather than issuing an out-of-order fallback lock.
+        await FluentActions.Awaiting(() => walletService.CreditRefundAsync(
+                lockedStudentWallet: null, profileB.Id, studentB.Id, 100_000m, now, validEntry, CancellationToken.None))
+            .Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*pre-locked student wallet*");
+
+        // 5. EnsureWalletExistsAsync + ordered pair lock must also refuse overwriting an existing mismatched StudentProfileId.
         var txLock = Scope.ServiceProvider.GetRequiredService<ITransactionLock>();
         await using (var tx = await txLock.BeginTransactionAsync(Db, CancellationToken.None))
         {
+            await walletService.EnsureWalletExistsAsync(profileA.Id, studentB.Id, now, CancellationToken.None);
+            var lockedB = (await WalletLockHelper.LockByUserIdsAsync(Db, txLock, studentB.Id, studentB.Id, CancellationToken.None)).Single();
             await FluentActions.Awaiting(() => walletService.CreditRefundAsync(
-                    lockedStudentWallet: null, profileA.Id, studentB.Id, 100_000m, now, validEntry, CancellationToken.None))
+                    lockedB, profileA.Id, studentB.Id, 100_000m, now, validEntry, CancellationToken.None))
                 .Should().ThrowAsync<InvalidOperationException>()
-                .WithMessage("*already linked to another StudentProfile*");
+                .WithMessage("*does not belong to StudentProfile*");
             await tx!.RollbackAsync();
         }
 
@@ -730,6 +770,7 @@ public class StudentWalletRuntimeTests : IntegrationTestBase
 
         await using (var ipnBarrier = await Db.Database.BeginTransactionAsync())
         {
+            var blockerPid = await PostgresLockWaitHelper.GetBackendPidAsync(Db);
             await Db.TopUpRequests
                 .FromSqlInterpolated($"SELECT * FROM \"TopUpRequests\" WHERE \"Id\" = {topUp.TopUpRequestId} FOR UPDATE")
                 .AsNoTracking()
@@ -737,8 +778,14 @@ public class StudentWalletRuntimeTests : IntegrationTestBase
 
             var ipn1 = ipnClient1.GetAsync(ipnUrl);
             var ipn2 = ipnClient2.GetAsync(ipnUrl);
-            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, expectedWaitingTasks: [ipn1, ipn2]);
-            await ipnBarrier.CommitAsync();
+            try
+            {
+                await PostgresLockWaitHelper.WaitForBlockedByAsync(Db, blockerPid, minimumWaiters: 2, expectedWaitingTasks: [ipn1, ipn2]);
+            }
+            finally
+            {
+                await ipnBarrier.CommitAsync();
+            }
 
             var responses = await Task.WhenAll(ipn1, ipn2).WaitAsync(TimeSpan.FromSeconds(15));
             var codes = new List<string>();

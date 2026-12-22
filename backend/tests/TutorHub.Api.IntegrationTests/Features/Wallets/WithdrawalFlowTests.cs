@@ -422,64 +422,75 @@ public class WithdrawalFlowTests : IntegrationTestBase
         await SendAsync(new ProcessWithdrawalCommand(created.Id));
 
         var connString = Db.Database.GetConnectionString()!;
-        await using var barrierCtx = new AppDbContext(
-            new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
-        await using var barrierTx = await barrierCtx.Database.BeginTransactionAsync();
-        await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
-            $"SELECT 1 FROM \"Withdrawals\" WHERE \"Id\" = {created.Id} FOR UPDATE");
-
-        var scopeFactory = Factory.Services.GetRequiredService<IServiceScopeFactory>();
-
-        var completeTask = Task.Run(async () =>
+        Task<string?> completeTask;
+        Task<string?> failTask;
+        await using (var barrierCtx = new AppDbContext(
+            new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        await using (var barrierTx = await barrierCtx.Database.BeginTransactionAsync())
         {
-            using var scope = scopeFactory.CreateScope();
-            var sp = scope.ServiceProvider;
-            var actor = new TestCurrentUserService();
-            actor.Set(admin.Id, UserRole.Admin);
-            var handler = new CompleteWithdrawalCommandHandler(
-                new RecordingEmailSender().CreateService(sp.GetRequiredService<IAppDbContext>()),
-                sp.GetRequiredService<IAppDbContext>(),
-                sp.GetRequiredService<IAuditLogService>(),
-                actor,
-                sp.GetRequiredService<IClock>(),
-                sp.GetRequiredService<ITransactionLock>());
+            await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"Withdrawals\" WHERE \"Id\" = {created.Id} FOR UPDATE");
+            var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(barrierCtx);
+
+            var scopeFactory = Factory.Services.GetRequiredService<IServiceScopeFactory>();
+
+            completeTask = Task.Run(async () =>
+            {
+                using var scope = scopeFactory.CreateScope();
+                var sp = scope.ServiceProvider;
+                var actor = new TestCurrentUserService();
+                actor.Set(admin.Id, UserRole.Admin);
+                var handler = new CompleteWithdrawalCommandHandler(
+                    new RecordingEmailSender().CreateService(sp.GetRequiredService<IAppDbContext>()),
+                    sp.GetRequiredService<IAppDbContext>(),
+                    sp.GetRequiredService<IAuditLogService>(),
+                    actor,
+                    sp.GetRequiredService<IClock>(),
+                    sp.GetRequiredService<ITransactionLock>());
+                try
+                {
+                    await handler.Handle(new CompleteWithdrawalCommand(created.Id, "FT-BARRIER-COMPLETE"), CancellationToken.None);
+                    return "Completed";
+                }
+                catch (ConflictException)
+                {
+                    return null;
+                }
+            });
+
+            failTask = Task.Run(async () =>
+            {
+                using var scope = scopeFactory.CreateScope();
+                var sp = scope.ServiceProvider;
+                var actor = new TestCurrentUserService();
+                actor.Set(admin.Id, UserRole.Admin);
+                var handler = new FailWithdrawalCommandHandler(
+                    new RecordingEmailSender().CreateService(sp.GetRequiredService<IAppDbContext>()),
+                    sp.GetRequiredService<IAppDbContext>(),
+                    sp.GetRequiredService<IClock>(),
+                    sp.GetRequiredService<IAuditLogService>(),
+                    actor,
+                    sp.GetRequiredService<ITransactionLock>());
+                try
+                {
+                    await handler.Handle(new FailWithdrawalCommand(created.Id, "Bank rejected transfer"), CancellationToken.None);
+                    return "Failed";
+                }
+                catch (ConflictException)
+                {
+                    return null;
+                }
+            });
+
             try
             {
-                await handler.Handle(new CompleteWithdrawalCommand(created.Id, "FT-BARRIER-COMPLETE"), CancellationToken.None);
-                return "Completed";
+                await PostgresLockWaitHelper.WaitForBlockedByAsync(Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), completeTask, failTask);
             }
-            catch (ConflictException)
+            finally
             {
-                return null;
+                await barrierTx.CommitAsync();
             }
-        });
-
-        var failTask = Task.Run(async () =>
-        {
-            using var scope = scopeFactory.CreateScope();
-            var sp = scope.ServiceProvider;
-            var actor = new TestCurrentUserService();
-            actor.Set(admin.Id, UserRole.Admin);
-            var handler = new FailWithdrawalCommandHandler(
-                new RecordingEmailSender().CreateService(sp.GetRequiredService<IAppDbContext>()),
-                sp.GetRequiredService<IAppDbContext>(),
-                sp.GetRequiredService<IClock>(),
-                sp.GetRequiredService<IAuditLogService>(),
-                actor,
-                sp.GetRequiredService<ITransactionLock>());
-            try
-            {
-                await handler.Handle(new FailWithdrawalCommand(created.Id, "Bank rejected transfer"), CancellationToken.None);
-                return "Failed";
-            }
-            catch (ConflictException)
-            {
-                return null;
-            }
-        });
-
-        await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), completeTask, failTask);
-        await barrierTx.CommitAsync();
+        }
 
         var outcomes = await Task.WhenAll(completeTask, failTask).WaitAsync(TimeSpan.FromSeconds(15));
         outcomes.Count(o => o != null).Should().Be(1);

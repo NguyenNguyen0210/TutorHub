@@ -3,22 +3,35 @@ using TutorHub.Application.Features.Enrollments.GetMyEnrollments;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using TutorHub.Application.Abstractions.Concurrency;
+using TutorHub.Application.Abstractions.Time;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Bookings.CancelBooking;
 using TutorHub.Application.Features.Bookings.CreateBooking;
+using TutorHub.Application.Features.Bookings.DTOs;
 using TutorHub.Application.Features.Bookings.ProcessBookingTimeouts;
 using TutorHub.Application.Features.Disputes.AdminProcessRefundCallback;
+using TutorHub.Application.Features.Disputes.AdminResolveDispute;
+using TutorHub.Application.Features.Disputes.CreateDispute;
+using TutorHub.Application.Features.Disputes.UploadDisputeEvidence;
 using TutorHub.Application.Features.Enrollments.CancelEnrollment;
+using TutorHub.Application.Features.Enrollments.Common;
 using TutorHub.Application.Features.Payments.InitiatePayment;
 using TutorHub.Application.Features.Payments.PayBookingFromWallet;
+using TutorHub.Application.Features.Sessions.CancelSession;
+using TutorHub.Application.Features.Sessions.Scheduling;
 using TutorHub.Application.Features.StudentWallets.CreateVnPayTopUp;
+using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.Wallets.Common;
+using TutorHub.Application.Options;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
+using TutorHub.Infrastructure.Auditing;
 using TutorHub.Infrastructure.Payments.VnPay;
 
 namespace TutorHub.Api.IntegrationTests;
@@ -603,11 +616,18 @@ public class ConcurrentSettlementTests : IntegrationTestBase
                 .FromSqlInterpolated($"SELECT * FROM \"Bookings\" WHERE \"Id\" = {booking1.Id} FOR UPDATE")
                 .AsNoTracking()
                 .FirstAsync();
+            var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(Db);
 
             var t1 = TryPayWalletAsync(booking1.Id);
             var t2 = TryPayWalletAsync(booking1.Id);
-            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2);
-            await barrier.CommitAsync();
+            try
+            {
+                await PostgresLockWaitHelper.WaitForBlockedByAsync(Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), t1, t2);
+            }
+            finally
+            {
+                await barrier.CommitAsync();
+            }
 
             var outcomes = await Task.WhenAll(t1, t2).WaitAsync(TimeSpan.FromSeconds(15));
             outcomes.Count(ok => ok).Should().Be(1);
@@ -635,11 +655,18 @@ public class ConcurrentSettlementTests : IntegrationTestBase
                 .FromSqlInterpolated($"SELECT * FROM \"Bookings\" WHERE \"Id\" = {booking2.Id} FOR UPDATE")
                 .AsNoTracking()
                 .FirstAsync();
+            var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(Db);
 
             var payTask = TryPayWalletAsync(booking2.Id);
             var ipnTask = CallIpnAsync(client, ipnUrl);
-            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, expectedWaitingTasks: [payTask, ipnTask]);
-            await barrier.CommitAsync();
+            try
+            {
+                await PostgresLockWaitHelper.WaitForBlockedByAsync(Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), payTask, ipnTask);
+            }
+            finally
+            {
+                await barrier.CommitAsync();
+            }
 
             walletWon = await payTask.WaitAsync(TimeSpan.FromSeconds(15));
             ipnAck = await ipnTask.WaitAsync(TimeSpan.FromSeconds(15));
@@ -691,20 +718,32 @@ public class ConcurrentSettlementTests : IntegrationTestBase
         {
             var single = await WalletLockHelper.LockByUserIdsAsync(ctx1, txLock, tutorUser.Id, tutorUser.Id, CancellationToken.None);
             single.Should().ContainSingle(w => w.Id == tutorWallet.Id);
+            var blockerPid = await PostgresLockWaitHelper.GetBackendPidAsync(ctx1);
+            var waiterPid = new BackendPidCaptureInterceptor();
 
             // Second independent connection locking the same user must block until tx1 commits.
             var waiterTask = Task.Run(async () =>
             {
                 await using var ctx2 = new TutorHub.Infrastructure.Persistence.AppDbContext(
-                    new DbContextOptionsBuilder<TutorHub.Infrastructure.Persistence.AppDbContext>().UseNpgsql(connString).Options);
+                    new DbContextOptionsBuilder<TutorHub.Infrastructure.Persistence.AppDbContext>()
+                        .UseNpgsql(connString)
+                        .AddInterceptors(waiterPid)
+                        .Options);
                 await using var tx2 = await ctx2.Database.BeginTransactionAsync();
                 var locked = await WalletLockHelper.LockByUserIdsAsync(ctx2, txLock, tutorUser.Id, tutorUser.Id, CancellationToken.None);
                 await tx2.CommitAsync();
                 return locked.Select(w => w.Id).ToList();
             });
 
-            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 1, timeout: TimeSpan.FromSeconds(10), waiterTask);
-            await tx1.CommitAsync();
+            try
+            {
+                await PostgresLockWaitHelper.WaitForWaitersBlockedByAsync(
+                    Db, blockerPid, () => [waiterPid.CurrentPid], expectedWaiterCount: 1, timeout: TimeSpan.FromSeconds(10), waiterTask);
+            }
+            finally
+            {
+                await tx1.CommitAsync();
+            }
 
             var waiterIds = await waiterTask.WaitAsync(TimeSpan.FromSeconds(10));
             waiterIds.Should().ContainSingle().Which.Should().Be(tutorWallet.Id);
@@ -721,26 +760,563 @@ public class ConcurrentSettlementTests : IntegrationTestBase
         {
             await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT 1 FROM \"Wallets\" WHERE \"Id\" = {lowerWalletId} FOR UPDATE");
+            var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(barrierCtx);
+            var forwardPid = new BackendPidCaptureInterceptor();
+            var reversedPid = new BackendPidCaptureInterceptor();
 
-            async Task<List<Guid>> LockPairAsync(Guid first, Guid second)
+            async Task<List<Guid>> LockPairAsync(Guid first, Guid second, BackendPidCaptureInterceptor pidCapture)
             {
                 await using var ctx = new TutorHub.Infrastructure.Persistence.AppDbContext(
-                    new DbContextOptionsBuilder<TutorHub.Infrastructure.Persistence.AppDbContext>().UseNpgsql(connString).Options);
+                    new DbContextOptionsBuilder<TutorHub.Infrastructure.Persistence.AppDbContext>()
+                        .UseNpgsql(connString)
+                        .AddInterceptors(pidCapture)
+                        .Options);
                 await using var tx = await ctx.Database.BeginTransactionAsync();
                 var wallets = await WalletLockHelper.LockByUserIdsAsync(ctx, txLock, first, second, CancellationToken.None);
                 await tx.CommitAsync();
                 return wallets.Select(w => w.Id).ToList();
             }
 
-            var forwardTask = Task.Run(() => LockPairAsync(studentUser.Id, tutorUser.Id));
-            var reversedTask = Task.Run(() => LockPairAsync(tutorUser.Id, studentUser.Id));
+            var forwardTask = Task.Run(() => LockPairAsync(studentUser.Id, tutorUser.Id, forwardPid));
+            var reversedTask = Task.Run(() => LockPairAsync(tutorUser.Id, studentUser.Id, reversedPid));
 
-            await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), forwardTask, reversedTask);
-            await barrierTx.CommitAsync();
+            try
+            {
+                await PostgresLockWaitHelper.WaitForWaitersBlockedByAsync(
+                    Db,
+                    barrierPid,
+                    () => [forwardPid.CurrentPid, reversedPid.CurrentPid],
+                    expectedWaiterCount: 2,
+                    timeout: TimeSpan.FromSeconds(10),
+                    forwardTask,
+                    reversedTask);
+            }
+            finally
+            {
+                await barrierTx.CommitAsync();
+            }
 
             var results = await Task.WhenAll(forwardTask, reversedTask).WaitAsync(TimeSpan.FromSeconds(15));
             results[0].Should().Equal(expectedOrderedIds);
             results[1].Should().Equal(expectedOrderedIds);
         }
+    }
+
+    private static Guid CreateControlledUuid(string prefix) =>
+        Guid.Parse(prefix + Guid.NewGuid().ToString("N")[20..]);
+
+    private async Task<(User TutorUser, TutorProfile Tutor, Wallet TutorWallet, User StudentUser, StudentProfile Student, Service Service, User Admin)>
+        SeedControlledHighTutorWalletPairWithoutStudentWalletAsync()
+    {
+        var (tutorUser, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
+        var (studentUser, student, service) = await SeedHelper.SeedMarketplaceAsync(Db, tutor, admin.Id);
+
+        // Update the seeded tutor wallet's PK to a controlled high UUID (T = ffffffff-...) so any student
+        // wallet S (both controlled 00000001-... and production Guid.NewGuid()) sorts strictly S < T in PostgreSQL.
+        var controlledTutorWalletId = CreateControlledUuid("ffffffff-ffff-4fff-bfff-");
+        await Db.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE \"Wallets\" SET \"Id\" = {controlledTutorWalletId} WHERE \"UserId\" = {tutorUser.Id}");
+        Db.ChangeTracker.Clear();
+
+        var controlledTutorWallet = await Db.Wallets.AsNoTracking().SingleAsync(w => w.Id == controlledTutorWalletId);
+        (await Db.Wallets.AsNoTracking().AnyAsync(w => w.UserId == studentUser.Id)).Should().BeFalse();
+        return (tutorUser, tutor, controlledTutorWallet, studentUser, student, service, admin);
+    }
+
+    private async Task<Enrollment> SeedPaidActiveEnrollmentDirectlyAsync(
+        StudentProfile student,
+        TutorProfile tutor,
+        Service service,
+        Wallet tutorWallet,
+        decimal price)
+    {
+        var now = DateTime.UtcNow;
+        var booking = new Booking
+        {
+            Id = Guid.NewGuid(),
+            StudentProfileId = student.Id,
+            TutorProfileId = tutor.Id,
+            SubjectId = service.SubjectId,
+            ServiceId = service.Id,
+            TotalPrice = price,
+            TotalSessions = 1,
+            SessionDurationMinutes = 60,
+            HoldingExpiresAt = now.AddMinutes(15),
+            CreatedAt = now
+        };
+        booking.MarkPaid(now);
+
+        var enrollment = new Enrollment
+        {
+            Id = Guid.NewGuid(),
+            BookingId = booking.Id,
+            StudentProfileId = student.Id,
+            TutorProfileId = tutor.Id,
+            SubjectId = service.SubjectId,
+            ServiceId = service.Id,
+            TotalPrice = price,
+            TotalSessions = 1,
+            SessionDurationMinutes = 60,
+            PlatformFeeRate = 0.10m,
+            CreatedAt = now
+        };
+        enrollment.Activate();
+        enrollment.Sessions.Add(new Session
+        {
+            Id = Guid.NewGuid(),
+            EnrollmentId = enrollment.Id,
+            SessionNumber = 1,
+            SessionPrice = price
+        });
+
+        Db.Bookings.Add(booking);
+        Db.Enrollments.Add(enrollment);
+        if (price > 0m)
+        {
+            var trackedTutorWallet = await Db.Wallets.SingleAsync(w => w.Id == tutorWallet.Id);
+            var escrowCredit = trackedTutorWallet.CreditPending(
+                price,
+                now,
+                new WalletLedgerEntry(WalletTransactionType.EscrowHoldCredit, "SeedBooking", booking.Id, "Seed escrow hold"));
+            Db.WalletTransactions.Add(escrowCredit);
+        }
+        await Db.SaveChangesAsync();
+        Db.ChangeTracker.Clear();
+        return enrollment;
+    }
+
+    private async Task<EnrollmentDto> CancelEnrollmentWithPidAsync(
+        string connString,
+        Guid enrollmentId,
+        Guid studentUserId,
+        BackendPidCaptureInterceptor pidCapture)
+    {
+        await using var ctx = new TutorHub.Infrastructure.Persistence.AppDbContext(
+            new DbContextOptionsBuilder<TutorHub.Infrastructure.Persistence.AppDbContext>()
+                .UseNpgsql(connString)
+                .AddInterceptors(pidCapture)
+                .Options);
+        using var scope = Factory.Services.CreateScope();
+        var txLock = scope.ServiceProvider.GetRequiredService<ITransactionLock>();
+        var clock = scope.ServiceProvider.GetRequiredService<IClock>();
+        var currentUser = new TestCurrentUserService();
+        currentUser.Set(studentUserId, UserRole.Student);
+
+        var service = new EnrollmentCancellationService(
+            new RecordingEmailSender().CreateService(ctx),
+            ctx,
+            clock,
+            new AuditLogService(ctx, new HttpContextAccessor(), clock),
+            currentUser,
+            new StudentWalletService(ctx, txLock),
+            new SessionSchedulePolicy(scope.ServiceProvider.GetRequiredService<IOptions<SchedulingOptions>>(), clock),
+            txLock);
+
+        return await service.CancelAsync(
+            new EnrollmentCancellationRequest(enrollmentId, studentUserId, CancelledBy.Student, "Concurrent refund deadlock test"),
+            CancellationToken.None);
+    }
+
+    private async Task<PayBookingFromWalletResultDto> PayBookingWithPidAsync(
+        string connString,
+        Guid bookingId,
+        Guid studentUserId,
+        BackendPidCaptureInterceptor pidCapture)
+    {
+        await using var ctx = new TutorHub.Infrastructure.Persistence.AppDbContext(
+            new DbContextOptionsBuilder<TutorHub.Infrastructure.Persistence.AppDbContext>()
+                .UseNpgsql(connString)
+                .AddInterceptors(pidCapture)
+                .Options);
+        using var scope = Factory.Services.CreateScope();
+        var txLock = scope.ServiceProvider.GetRequiredService<ITransactionLock>();
+        var clock = scope.ServiceProvider.GetRequiredService<IClock>();
+        var currentUser = new TestCurrentUserService();
+        currentUser.Set(studentUserId, UserRole.Student);
+
+        var handler = new PayBookingFromWalletCommandHandler(
+            new RecordingEmailSender().CreateService(ctx),
+            ctx,
+            clock,
+            currentUser,
+            new EnrollmentActivationService(ctx, scope.ServiceProvider.GetRequiredService<IOptions<PlatformFeeOptions>>()),
+            NullLogger<PayBookingFromWalletCommandHandler>.Instance,
+            txLock);
+
+        return await handler.Handle(new PayBookingFromWalletCommand(bookingId), CancellationToken.None);
+    }
+
+    private async Task WaitForCompletedOrBlockedByAsync(
+        int blockerPid,
+        Task watchedTask,
+        Func<int> getWatchedPid,
+        TimeSpan timeout,
+        params Task[] mustNotFaultTasks)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            foreach (var t in mustNotFaultTasks)
+            {
+                if (t.IsFaulted)
+                {
+                    throw new InvalidOperationException("Sibling task faulted while setting up lock wait.", t.Exception!.GetBaseException());
+                }
+            }
+
+            if (watchedTask.IsFaulted)
+            {
+                throw new InvalidOperationException("Watched task faulted unexpectedly.", watchedTask.Exception!.GetBaseException());
+            }
+
+            if (watchedTask.IsCompletedSuccessfully)
+            {
+                return;
+            }
+
+            var pid = getWatchedPid();
+            if (pid > 0 && pid != blockerPid)
+            {
+                var blocked = await PostgresLockWaitHelper.GetBlockedPidsByBlockerAsync(Db, blockerPid);
+                if (blocked.Contains(pid))
+                {
+                    return;
+                }
+            }
+
+            await Task.Delay(15);
+        }
+
+        throw new TimeoutException($"Timed out waiting for watched task to either commit or block transitively on PID {blockerPid}.");
+    }
+
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
+    public async Task ConcurrentRefunds_WhenStudentWalletInitiallyMissingAndSLessThanT_NeverDeadlocks()
+    {
+        var (tutorUser, tutor, tutorWallet, studentUser, student, service, _) =
+            await SeedControlledHighTutorWalletPairWithoutStudentWalletAsync();
+
+        var enrollment1 = await SeedPaidActiveEnrollmentDirectlyAsync(student, tutor, service, tutorWallet, 900_000m);
+        var enrollment2 = await SeedPaidActiveEnrollmentDirectlyAsync(student, tutor, service, tutorWallet, 900_000m);
+
+        var connString = Db.Database.GetConnectionString()!;
+        var controlledStudentWalletId = CreateControlledUuid("00000001-0000-4000-8000-");
+        var pidA = new BackendPidCaptureInterceptor();
+        var pidCreator = new BackendPidCaptureInterceptor();
+        var pidB = new BackendPidCaptureInterceptor();
+
+        Task<EnrollmentDto> taskA;
+        Task creatorTask;
+        Task<EnrollmentDto> taskB;
+
+        await using (var lockCtxX = new TutorHub.Infrastructure.Persistence.AppDbContext(
+            new DbContextOptionsBuilder<TutorHub.Infrastructure.Persistence.AppDbContext>().UseNpgsql(connString).Options))
+        await using (var txX = await lockCtxX.Database.BeginTransactionAsync())
+        {
+            // Step 0: X locks tutor wallet T. Student wallet S does not exist yet.
+            await lockCtxX.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"Wallets\" WHERE \"Id\" = {tutorWallet.Id} FOR UPDATE");
+            var pidX = await PostgresLockWaitHelper.GetBackendPidAsync(lockCtxX);
+
+            // Step 1: A starts refunding E1 and waits on T.
+            taskA = Task.Run(() => CancelEnrollmentWithPidAsync(connString, enrollment1.Id, studentUser.Id, pidA));
+
+            try
+            {
+                await PostgresLockWaitHelper.WaitForWaitersBlockedByAsync(
+                    Db, pidX, () => [pidA.CurrentPid], expectedWaiterCount: 1, timeout: TimeSpan.FromSeconds(10), taskA);
+
+                // Step 2: Another connection attempts to insert S (controlled UUID S < T) and commit.
+                // Before fix: commits immediately. After fix: blocks on A's uncommitted ON CONFLICT INSERT (transitively on X).
+                creatorTask = Task.Run(async () =>
+                {
+                    await using var ctx = new TutorHub.Infrastructure.Persistence.AppDbContext(
+                        new DbContextOptionsBuilder<TutorHub.Infrastructure.Persistence.AppDbContext>()
+                            .UseNpgsql(connString)
+                            .AddInterceptors(pidCreator)
+                            .Options);
+                    var now = DateTime.UtcNow;
+                    await ctx.Database.ExecuteSqlInterpolatedAsync(
+                        $"""
+                        INSERT INTO "Wallets" ("Id", "UserId", "StudentProfileId", "AvailableBalance", "PendingBalance", "WithdrawingBalance", "CreatedAt", "UpdatedAt")
+                        VALUES ({controlledStudentWalletId}, {studentUser.Id}, {student.Id}, 0, 0, 0, {now}, {now})
+                        ON CONFLICT ("UserId") DO NOTHING
+                        """);
+                });
+
+                await WaitForCompletedOrBlockedByAsync(pidX, creatorTask, () => pidCreator.CurrentPid, TimeSpan.FromSeconds(10), taskA);
+
+                // Step 3: B starts refunding E2.
+                // Before fix: B locks S then blocks on T after A -> deadlock 40P01 once X releases.
+                // After fix: B blocks on A's uncommitted S (transitively on X) -> zero deadlock once X releases.
+                taskB = Task.Run(() => CancelEnrollmentWithPidAsync(connString, enrollment2.Id, studentUser.Id, pidB));
+                await PostgresLockWaitHelper.WaitForWaitersBlockedByAsync(
+                    Db, pidX, () => [pidB.CurrentPid], expectedWaiterCount: 1, timeout: TimeSpan.FromSeconds(10), taskA, taskB);
+            }
+            finally
+            {
+                await txX.CommitAsync();
+            }
+        }
+
+        await Task.WhenAll(taskA, creatorTask, taskB).WaitAsync(TimeSpan.FromSeconds(15));
+
+        await using var verifyCtx = new TutorHub.Infrastructure.Persistence.AppDbContext(
+            new DbContextOptionsBuilder<TutorHub.Infrastructure.Persistence.AppDbContext>().UseNpgsql(connString).Options);
+
+        var studentWallets = await verifyCtx.Wallets.AsNoTracking().Where(w => w.UserId == studentUser.Id).ToListAsync();
+        studentWallets.Should().ContainSingle();
+        studentWallets[0].StudentProfileId.Should().Be(student.Id);
+        studentWallets[0].AvailableBalance.Should().Be(1_800_000m);
+
+        var tutorWallets = await verifyCtx.Wallets.AsNoTracking().Where(w => w.UserId == tutorUser.Id).ToListAsync();
+        tutorWallets.Should().ContainSingle();
+        tutorWallets[0].PendingBalance.Should().Be(0m);
+
+        (await verifyCtx.WalletTransactions.AsNoTracking()
+            .CountAsync(wt => wt.WalletId == studentWallets[0].Id && wt.Type == WalletTransactionType.RefundCredit))
+            .Should().Be(2);
+        (await verifyCtx.WalletTransactions.AsNoTracking()
+            .CountAsync(wt => wt.WalletId == tutorWallets[0].Id && wt.Type == WalletTransactionType.EscrowReleaseDebit))
+            .Should().Be(2);
+    }
+
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
+    public async Task ConcurrentRefundAndWalletPayment_WhenStudentWalletInitiallyMissingAndSLessThanT_NeverDeadlocks()
+    {
+        var (tutorUser, tutor, tutorWallet, studentUser, student, service, _) =
+            await SeedControlledHighTutorWalletPairWithoutStudentWalletAsync();
+
+        var enrollment1 = await SeedPaidActiveEnrollmentDirectlyAsync(student, tutor, service, tutorWallet, 900_000m);
+        var booking2 = await SendAsAsync(studentUser.Id, UserRole.Student, new CreateBookingCommand(service.Id));
+
+        var connString = Db.Database.GetConnectionString()!;
+        var controlledStudentWalletId = CreateControlledUuid("00000001-0000-4000-8000-");
+        var pidA = new BackendPidCaptureInterceptor();
+        var pidCreator = new BackendPidCaptureInterceptor();
+        var pidB = new BackendPidCaptureInterceptor();
+
+        Task<EnrollmentDto> refundTaskA;
+        Task creatorFundTask;
+        Task<bool> payTaskB;
+
+        await using (var lockCtxX = new TutorHub.Infrastructure.Persistence.AppDbContext(
+            new DbContextOptionsBuilder<TutorHub.Infrastructure.Persistence.AppDbContext>().UseNpgsql(connString).Options))
+        await using (var txX = await lockCtxX.Database.BeginTransactionAsync())
+        {
+            await lockCtxX.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"Wallets\" WHERE \"Id\" = {tutorWallet.Id} FOR UPDATE");
+            var pidX = await PostgresLockWaitHelper.GetBackendPidAsync(lockCtxX);
+
+            refundTaskA = Task.Run(() => CancelEnrollmentWithPidAsync(connString, enrollment1.Id, studentUser.Id, pidA));
+
+            try
+            {
+                await PostgresLockWaitHelper.WaitForWaitersBlockedByAsync(
+                    Db, pidX, () => [pidA.CurrentPid], expectedWaiterCount: 1, timeout: TimeSpan.FromSeconds(10), refundTaskA);
+
+                // Concurrent wallet creation + top-up funding (controlled UUID S < T).
+                creatorFundTask = Task.Run(async () =>
+                {
+                    await using var ctx = new TutorHub.Infrastructure.Persistence.AppDbContext(
+                        new DbContextOptionsBuilder<TutorHub.Infrastructure.Persistence.AppDbContext>()
+                            .UseNpgsql(connString)
+                            .AddInterceptors(pidCreator)
+                            .Options);
+                    await using var tx = await ctx.Database.BeginTransactionAsync();
+                    var now = DateTime.UtcNow;
+                    await ctx.Database.ExecuteSqlInterpolatedAsync(
+                        $"""
+                        INSERT INTO "Wallets" ("Id", "UserId", "StudentProfileId", "AvailableBalance", "PendingBalance", "WithdrawingBalance", "CreatedAt", "UpdatedAt")
+                        VALUES ({controlledStudentWalletId}, {studentUser.Id}, {student.Id}, 0, 0, 0, {now}, {now})
+                        ON CONFLICT ("UserId") DO NOTHING
+                        """);
+                    var wallet = await ctx.Wallets
+                        .FromSqlInterpolated($"SELECT * FROM \"Wallets\" WHERE \"UserId\" = {studentUser.Id} FOR UPDATE")
+                        .SingleAsync();
+                    var credit = wallet.CreditAvailable(
+                        1_000_000m,
+                        now,
+                        new WalletLedgerEntry(WalletTransactionType.TopUpCredit, "ConcurrentTopUp", wallet.Id, "Top-up during refund"));
+                    ctx.WalletTransactions.Add(credit);
+                    await ctx.SaveChangesAsync();
+                    await tx.CommitAsync();
+                });
+
+                await WaitForCompletedOrBlockedByAsync(pidX, creatorFundTask, () => pidCreator.CurrentPid, TimeSpan.FromSeconds(10), refundTaskA);
+
+                payTaskB = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await PayBookingWithPidAsync(connString, booking2.Id, studentUser.Id, pidB);
+                        return true;
+                    }
+                    catch (BadRequestException)
+                    {
+                        // Valid business outcome when PayBookingFromWallet started before student wallet was committed (0 balance).
+                        return false;
+                    }
+                });
+
+                await PostgresLockWaitHelper.WaitForWaitersBlockedByAsync(
+                    Db, pidX, () => [pidB.CurrentPid], expectedWaiterCount: 1, timeout: TimeSpan.FromSeconds(10), refundTaskA, payTaskB);
+            }
+            finally
+            {
+                await txX.CommitAsync();
+            }
+        }
+
+        await Task.WhenAll(refundTaskA, creatorFundTask, payTaskB).WaitAsync(TimeSpan.FromSeconds(15));
+        var paid = await payTaskB;
+
+        await using var verifyCtx = new TutorHub.Infrastructure.Persistence.AppDbContext(
+            new DbContextOptionsBuilder<TutorHub.Infrastructure.Persistence.AppDbContext>().UseNpgsql(connString).Options);
+
+        var studentWallets = await verifyCtx.Wallets.AsNoTracking().Where(w => w.UserId == studentUser.Id).ToListAsync();
+        studentWallets.Should().ContainSingle();
+        var tutorWallets = await verifyCtx.Wallets.AsNoTracking().Where(w => w.UserId == tutorUser.Id).ToListAsync();
+        tutorWallets.Should().ContainSingle();
+
+        (await verifyCtx.Enrollments.AsNoTracking().SingleAsync(e => e.Id == enrollment1.Id)).Status.Should().Be(EnrollmentStatus.Cancelled);
+
+        if (paid)
+        {
+            // Funded 1,000k + refunded 900k - paid 900k = 1,000k; Tutor pending: 900k - 900k + 900k = 900k.
+            studentWallets[0].AvailableBalance.Should().Be(1_000_000m);
+            tutorWallets[0].PendingBalance.Should().Be(900_000m);
+            (await verifyCtx.Bookings.AsNoTracking().SingleAsync(b => b.Id == booking2.Id)).Status.Should().Be(BookingStatus.Paid);
+            (await verifyCtx.Enrollments.AsNoTracking().CountAsync(e => e.BookingId == booking2.Id)).Should().Be(1);
+            (await verifyCtx.WalletTransactions.AsNoTracking().CountAsync(wt => wt.WalletId == studentWallets[0].Id)).Should().Be(3);
+        }
+        else
+        {
+            // Funded 1,000k + refunded 900k = 1,900k; Tutor pending: 900k - 900k = 0; Booking2 untouched.
+            studentWallets[0].AvailableBalance.Should().Be(1_900_000m);
+            tutorWallets[0].PendingBalance.Should().Be(0m);
+            (await verifyCtx.Bookings.AsNoTracking().SingleAsync(b => b.Id == booking2.Id)).Status.Should().Be(BookingStatus.Holding);
+            (await verifyCtx.Enrollments.AsNoTracking().CountAsync(e => e.BookingId == booking2.Id)).Should().Be(0);
+            (await verifyCtx.WalletTransactions.AsNoTracking().CountAsync(wt => wt.WalletId == studentWallets[0].Id)).Should().Be(2);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
+    public async Task ConcurrentRefundAndWalletPayment_WhenBothWalletsAlreadyExistWithSLessThanT_BothSucceedWithoutDeadlock()
+    {
+        var (tutorUser, tutor, tutorWallet, studentUser, student, service, _) =
+            await SeedControlledHighTutorWalletPairWithoutStudentWalletAsync();
+
+        var studentWallet = new Wallet
+        {
+            Id = CreateControlledUuid("00000001-0000-4000-8000-"),
+            UserId = studentUser.Id,
+            StudentProfileId = student.Id,
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow
+        };
+        var seedTopUp = studentWallet.CreditAvailable(
+            1_000_000m,
+            DateTime.UtcNow,
+            new WalletLedgerEntry(WalletTransactionType.TopUpCredit, "Seed", studentWallet.Id, "Initial balance"));
+        Db.Wallets.Add(studentWallet);
+        Db.WalletTransactions.Add(seedTopUp);
+        await Db.SaveChangesAsync();
+        Db.ChangeTracker.Clear();
+
+        var enrollment1 = await SeedPaidActiveEnrollmentDirectlyAsync(student, tutor, service, tutorWallet, 900_000m);
+        var booking2 = await SendAsAsync(studentUser.Id, UserRole.Student, new CreateBookingCommand(service.Id));
+
+        var connString = Db.Database.GetConnectionString()!;
+        var pidA = new BackendPidCaptureInterceptor();
+        var pidB = new BackendPidCaptureInterceptor();
+
+        Task<EnrollmentDto> refundTask;
+        Task<PayBookingFromWalletResultDto> payTask;
+
+        await using (var lockCtxX = new TutorHub.Infrastructure.Persistence.AppDbContext(
+            new DbContextOptionsBuilder<TutorHub.Infrastructure.Persistence.AppDbContext>().UseNpgsql(connString).Options))
+        await using (var txX = await lockCtxX.Database.BeginTransactionAsync())
+        {
+            // Hold T; both A and B lock S first (S < T), so one holds S waiting on T and the other queues on S -> A -> X.
+            await lockCtxX.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"Wallets\" WHERE \"Id\" = {tutorWallet.Id} FOR UPDATE");
+            var pidX = await PostgresLockWaitHelper.GetBackendPidAsync(lockCtxX);
+
+            refundTask = Task.Run(() => CancelEnrollmentWithPidAsync(connString, enrollment1.Id, studentUser.Id, pidA));
+            payTask = Task.Run(() => PayBookingWithPidAsync(connString, booking2.Id, studentUser.Id, pidB));
+
+            try
+            {
+                await PostgresLockWaitHelper.WaitForWaitersBlockedByAsync(
+                    Db, pidX, () => [pidA.CurrentPid, pidB.CurrentPid], expectedWaiterCount: 2, timeout: TimeSpan.FromSeconds(10), refundTask, payTask);
+            }
+            finally
+            {
+                await txX.CommitAsync();
+            }
+        }
+
+        await Task.WhenAll(refundTask, payTask).WaitAsync(TimeSpan.FromSeconds(15));
+
+        await using var verifyCtx = new TutorHub.Infrastructure.Persistence.AppDbContext(
+            new DbContextOptionsBuilder<TutorHub.Infrastructure.Persistence.AppDbContext>().UseNpgsql(connString).Options);
+
+        var freshS = await verifyCtx.Wallets.AsNoTracking().SingleAsync(w => w.UserId == studentUser.Id);
+        var freshT = await verifyCtx.Wallets.AsNoTracking().SingleAsync(w => w.UserId == tutorUser.Id);
+        freshS.AvailableBalance.Should().Be(1_000_000m);
+        freshT.PendingBalance.Should().Be(900_000m);
+        (await verifyCtx.WalletTransactions.AsNoTracking().CountAsync(wt => wt.WalletId == freshS.Id)).Should().Be(3);
+        (await verifyCtx.Enrollments.AsNoTracking().SingleAsync(e => e.Id == enrollment1.Id)).Status.Should().Be(EnrollmentStatus.Cancelled);
+        (await verifyCtx.Enrollments.AsNoTracking().CountAsync(e => e.BookingId == booking2.Id)).Should().Be(1);
+    }
+
+    [Fact]
+    [Trait("Category", "CriticalFlow")]
+    public async Task ZeroRefundAndTutorWinsDispute_WhenStudentWalletMissing_DoNotCreateStudentWallet()
+    {
+        var (_, tutor, tutorWallet, studentUser, student, service, admin) =
+            await SeedControlledHighTutorWalletPairWithoutStudentWalletAsync();
+
+        // 1. AdminResolveDispute with TutorWinsReleaseEarning (StudentRefund = 0) must NOT create student wallet.
+        var enrollment1 = await SeedPaidActiveEnrollmentDirectlyAsync(student, tutor, service, tutorWallet, 900_000m);
+        var session1 = await Db.Sessions.SingleAsync(s => s.EnrollmentId == enrollment1.Id);
+        var now = DateTime.UtcNow;
+        session1.Schedule(now.AddHours(-3), now.AddHours(-2));
+        session1.TryStartGracePeriod(now, TimeSpan.FromHours(12));
+        await Db.SaveChangesAsync();
+        Db.ChangeTracker.Clear();
+
+        var dispute = await SendAsAsync(
+            studentUser.Id,
+            UserRole.Student,
+            new CreateDisputeCommand(session1.Id, DisputeReason.QualityIssue, "Tutor wins test case with valid evidence."));
+        await SendAsAsync(
+            studentUser.Id,
+            UserRole.Student,
+            new UploadDisputeEvidenceCommand(
+                dispute.Id,
+                "evidence.png",
+                new MemoryStream(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D }),
+                12));
+
+        await SendAsAsync(
+            admin.Id,
+            UserRole.Admin,
+            new AdminResolveDisputeCommand(dispute.Id, DisputeResolutionDecision.TutorWinsReleaseEarning, null, "Evidence favors tutor."));
+
+        (await Db.Wallets.AsNoTracking().AnyAsync(w => w.UserId == studentUser.Id)).Should().BeFalse(
+            "TutorWinsReleaseEarning has StudentRefund == 0 and must not create a student wallet");
+
+        // 2. CancelSession with SessionPrice == 0 must NOT create student wallet.
+        var enrollment2 = await SeedPaidActiveEnrollmentDirectlyAsync(student, tutor, service, tutorWallet, 0m);
+        var zeroSession = await Db.Sessions.AsNoTracking().SingleAsync(s => s.EnrollmentId == enrollment2.Id);
+        await SendAsAsync(studentUser.Id, UserRole.Student, new CancelSessionCommand(zeroSession.Id, "Zero-price session cancel"));
+
+        (await Db.Wallets.AsNoTracking().AnyAsync(w => w.UserId == studentUser.Id)).Should().BeFalse(
+            "Zero-refund session cancellation must not create a student wallet");
     }
 }

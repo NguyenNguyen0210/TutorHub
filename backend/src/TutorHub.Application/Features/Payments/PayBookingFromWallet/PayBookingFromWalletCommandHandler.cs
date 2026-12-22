@@ -83,21 +83,31 @@ public class PayBookingFromWalletCommandHandler : IRequestHandler<PayBookingFrom
             throw new BadRequestException("Booking holding time has expired. Please create a new booking.");
         }
 
-        // 4. Lock both Student and Tutor wallets in deterministic ORDER BY Id order
-        // so concurrent payment and enrollment/dispute refunds between the same pair cannot deadlock.
+        // 4. Lock both Student and Tutor wallets in a single deterministic ORDER BY Id pass
+        // without any secondary FOR UPDATE fallback that could lock wallets out of order.
         var lockedWallets = await WalletLockHelper.LockByUserIdsAsync(
             _context, _transactionLock, userId, booking.TutorProfile.UserId, cancellationToken);
-        var wallet = lockedWallets.FirstOrDefault(w => w.UserId == userId || w.StudentProfileId == booking.StudentProfileId)
-            ?? await _context.Wallets
-                .FromSqlInterpolated($"SELECT * FROM \"Wallets\" WHERE \"StudentProfileId\" = {booking.StudentProfileId} OR \"UserId\" = {userId} FOR UPDATE")
-                .FirstOrDefaultAsync(cancellationToken);
+        var wallet = lockedWallets.FirstOrDefault(w => w.UserId == userId);
         var lockedTutorWallet = lockedWallets.FirstOrDefault(w => w.UserId == booking.TutorProfile.UserId);
+
+        if (wallet != null &&
+            wallet.StudentProfileId.HasValue &&
+            wallet.StudentProfileId.Value != booking.StudentProfileId)
+        {
+            throw new InvalidOperationException(
+                $"Locked student wallet '{wallet.Id}' does not belong to StudentProfile '{booking.StudentProfileId}' (User '{userId}').");
+        }
 
         if (wallet == null || wallet.AvailableBalance < booking.TotalPrice)
         {
             var available = wallet?.AvailableBalance ?? 0m;
             var shortfall = booking.TotalPrice - available;
             throw new BadRequestException($"Số dư ví không đủ để thanh toán. Số dư hiện có: {available:N0} VND, Số tiền cần thanh toán: {booking.TotalPrice:N0} VND. Cần nạp thêm: {shortfall:N0} VND.");
+        }
+
+        if (wallet.StudentProfileId is null)
+        {
+            wallet.StudentProfileId = booking.StudentProfileId;
         }
 
         // 5-6. Debit wallet and record immutable student ledger entry

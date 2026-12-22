@@ -1,9 +1,12 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using TutorHub.Application.Abstractions.Authentication;
+using TutorHub.Application.Abstractions.Concurrency;
+using TutorHub.Application.Abstractions.Time;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Bookings.CreateBooking;
 using TutorHub.Application.Features.Enrollments.Common;
@@ -18,6 +21,7 @@ using TutorHub.Application.Features.Users.ReactivateUser;
 using TutorHub.Application.Features.Users.SuspendUser;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
+using TutorHub.Infrastructure.Auditing;
 using TutorHub.Infrastructure.Persistence;
 
 namespace TutorHub.Api.IntegrationTests;
@@ -360,6 +364,7 @@ public class AggregateConcurrencyTests : IntegrationTestBase
             {
                 await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
                     $"SELECT 1 FROM \"Users\" WHERE \"Id\" = {firstAdminId} FOR UPDATE");
+                var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(barrierCtx);
 
                 var banTask = Task.Run(async () =>
                 {
@@ -372,8 +377,14 @@ public class AggregateConcurrencyTests : IntegrationTestBase
                     catch (ConflictException) { return false; }
                 });
 
-                await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), banTask, suspendTask);
-                await barrierTx.CommitAsync();
+                try
+                {
+                    await PostgresLockWaitHelper.WaitForBlockedByAsync(Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), banTask, suspendTask);
+                }
+                finally
+                {
+                    await barrierTx.CommitAsync();
+                }
 
                 var outcomes = await Task.WhenAll(banTask, suspendTask).WaitAsync(TimeSpan.FromSeconds(15));
                 Assert.Equal(1, outcomes.Count(ok => ok));
@@ -432,6 +443,7 @@ public class AggregateConcurrencyTests : IntegrationTestBase
             {
                 await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
                     $"SELECT 1 FROM \"Users\" WHERE \"Id\" = {firstAdminId} FOR UPDATE");
+                var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(barrierCtx);
 
                 var resolveB = Task.Run(async () =>
                 {
@@ -444,8 +456,14 @@ public class AggregateConcurrencyTests : IntegrationTestBase
                     catch (ConflictException) { return false; }
                 });
 
-                await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), resolveB, resolveA);
-                await barrierTx.CommitAsync();
+                try
+                {
+                    await PostgresLockWaitHelper.WaitForBlockedByAsync(Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), resolveB, resolveA);
+                }
+                finally
+                {
+                    await barrierTx.CommitAsync();
+                }
 
                 var outcomes = await Task.WhenAll(resolveB, resolveA).WaitAsync(TimeSpan.FromSeconds(15));
                 Assert.Equal(1, outcomes.Count(ok => ok));
@@ -496,32 +514,43 @@ public class AggregateConcurrencyTests : IntegrationTestBase
         Db.ChangeTracker.Clear();
 
         var connString = Db.Database.GetConnectionString()!;
-        await using var barrierCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
-        await using var barrierTx = await barrierCtx.Database.BeginTransactionAsync();
-        await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
-            $"SELECT 1 FROM \"Users\" WHERE \"Id\" = {target.Id} FOR UPDATE");
-
-        var banTask = Task.Run(async () =>
+        Task<bool> banTask;
+        Task<bool> reactivateTask;
+        await using (var barrierCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        await using (var barrierTx = await barrierCtx.Database.BeginTransactionAsync())
         {
-            await SendAsAsync(admin.Id, UserRole.Admin, new BanUserCommand(target.Id, "Escalated to permanent ban"));
-            return true;
-        });
+            await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"Users\" WHERE \"Id\" = {target.Id} FOR UPDATE");
+            var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(barrierCtx);
 
-        var reactivateTask = Task.Run(async () =>
-        {
+            banTask = Task.Run(async () =>
+            {
+                await SendAsAsync(admin.Id, UserRole.Admin, new BanUserCommand(target.Id, "Escalated to permanent ban"));
+                return true;
+            });
+
+            reactivateTask = Task.Run(async () =>
+            {
+                try
+                {
+                    await SendAsAsync(admin.Id, UserRole.Admin, new ReactivateUserCommand(target.Id));
+                    return true;
+                }
+                catch (ConflictException)
+                {
+                    return false;
+                }
+            });
+
             try
             {
-                await SendAsAsync(admin.Id, UserRole.Admin, new ReactivateUserCommand(target.Id));
-                return true;
+                await PostgresLockWaitHelper.WaitForBlockedByAsync(Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), banTask, reactivateTask);
             }
-            catch (ConflictException)
+            finally
             {
-                return false;
+                await barrierTx.CommitAsync();
             }
-        });
-
-        await PostgresLockWaitHelper.WaitForLockWaitersAsync(Db, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), banTask, reactivateTask);
-        await barrierTx.CommitAsync();
+        }
 
         var banSucceeded = await banTask.WaitAsync(TimeSpan.FromSeconds(15));
         var reactivateSucceeded = await reactivateTask.WaitAsync(TimeSpan.FromSeconds(15));
@@ -587,5 +616,203 @@ public class AggregateConcurrencyTests : IntegrationTestBase
         Assert.Equal(AccountStatus.Suspended, results[1].Status);
 
         await adminLockTx.CommitAsync();
+    }
+
+    [Fact]
+    public async Task RegularUserBan_UsesMinimalUserQueries_WithoutRedundantSnapshotOrReload()
+    {
+        var (_, _, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
+        var student = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = $"sqlcount_{Guid.NewGuid():N}@test.com",
+            PasswordHash = "hash",
+            FullName = "Regular Student For SQL Count",
+            Role = UserRole.Student,
+            Status = AccountStatus.Active
+        };
+        Db.Users.Add(student);
+        await Db.SaveChangesAsync();
+        Db.ChangeTracker.Clear();
+
+        var connString = Db.Database.GetConnectionString()!;
+        var recorder = new SqlCommandRecorder();
+        await using var ctx = new AppDbContext(
+            new DbContextOptionsBuilder<AppDbContext>()
+                .UseNpgsql(connString)
+                .AddInterceptors(recorder)
+                .Options);
+        var clock = Scope.ServiceProvider.GetRequiredService<IClock>();
+        var txLock = Scope.ServiceProvider.GetRequiredService<ITransactionLock>();
+        var currentUser = new TestCurrentUserService();
+        currentUser.Set(admin.Id, UserRole.Admin);
+
+        var handler = new BanUserCommandHandler(
+            ctx,
+            clock,
+            new AuditLogService(ctx, new HttpContextAccessor(), clock),
+            currentUser,
+            txLock);
+
+        var result = await handler.Handle(new BanUserCommand(student.Id, "Policy violation"), CancellationToken.None);
+        Assert.Equal(AccountStatus.Banned, result.Status);
+
+        var allCommands = recorder.Commands.ToList();
+        var userSelectQueries = allCommands.Count(sql =>
+            sql.Contains("SELECT", StringComparison.OrdinalIgnoreCase) &&
+            sql.Contains("\"Users\"", StringComparison.Ordinal));
+
+        // Expected regular-user BanUser SQL against "Users" (dropped from 5 -> 3):
+        // 1) non-locking role peek, 2) target FOR NO KEY UPDATE lock, 3) post-lock tracked entity load.
+        // Total SQL commands for BanUser on a regular user drop from 7 -> 5 (3 Users SELECT + 1 RefreshTokens SELECT + 1 SaveChanges batch).
+        Assert.True(
+            userSelectQueries <= 3,
+            $"Expected at most 3 SELECT statements against \"Users\" for regular-user BanUser, but recorded {userSelectQueries} (total SQL={allCommands.Count}).");
+        Assert.True(
+            allCommands.Count <= 5,
+            $"Expected at most 5 total SQL commands for regular-user BanUser, but recorded {allCommands.Count} (Users SELECT={userSelectQueries}).");
+    }
+
+    [Fact]
+    public async Task ResolveReport_WithPreloadedReportedUser_RefreshesPostLockStatusAndRoleChanges()
+    {
+        var (_, _, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
+        var reporter = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = $"rep_preload_{Guid.NewGuid():N}@test.com",
+            PasswordHash = "hash",
+            FullName = "Reporter",
+            Role = UserRole.Student,
+            Status = AccountStatus.Active
+        };
+        var targetBanned = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = $"target_banned_{Guid.NewGuid():N}@test.com",
+            PasswordHash = "hash",
+            FullName = "Target Banned Concurrently",
+            Role = UserRole.Student,
+            Status = AccountStatus.Active
+        };
+        var targetPromoted = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = $"target_promoted_{Guid.NewGuid():N}@test.com",
+            PasswordHash = "hash",
+            FullName = "Target Promoted Concurrently",
+            Role = UserRole.Student,
+            Status = AccountStatus.Active
+        };
+        var report1 = new Report
+        {
+            Id = Guid.NewGuid(),
+            ReportType = TrustReportType.UserConduct,
+            ReporterUserId = reporter.Id,
+            ReportedUserId = targetBanned.Id,
+            Status = ReportStatus.Open,
+            Description = "Concurrent ban test report",
+            CreatedAt = DateTime.UtcNow
+        };
+        var report2 = new Report
+        {
+            Id = Guid.NewGuid(),
+            ReportType = TrustReportType.UserConduct,
+            ReporterUserId = reporter.Id,
+            ReportedUserId = targetPromoted.Id,
+            Status = ReportStatus.Open,
+            Description = "Concurrent role-change test report",
+            CreatedAt = DateTime.UtcNow
+        };
+        Db.Users.AddRange(reporter, targetBanned, targetPromoted);
+        Db.Reports.AddRange(report1, report2);
+        await Db.SaveChangesAsync();
+        Db.ChangeTracker.Clear();
+
+        var connString = Db.Database.GetConnectionString()!;
+
+        async Task RunResolveReportWithPidAsync(Guid reportId, BackendPidCaptureInterceptor pidCapture)
+        {
+            await using var ctx = new AppDbContext(
+                new DbContextOptionsBuilder<AppDbContext>()
+                    .UseNpgsql(connString)
+                    .AddInterceptors(pidCapture)
+                    .Options);
+            using var scope = Factory.Services.CreateScope();
+            var clock = scope.ServiceProvider.GetRequiredService<IClock>();
+            var txLock = scope.ServiceProvider.GetRequiredService<ITransactionLock>();
+            var currentUser = new TestCurrentUserService();
+            currentUser.Set(admin.Id, UserRole.Admin);
+
+            var handler = new ResolveReportCommandHandler(
+                new RecordingEmailSender().CreateService(ctx),
+                ctx,
+                clock,
+                new AuditLogService(ctx, new HttpContextAccessor(), clock),
+                currentUser,
+                txLock);
+
+            await handler.Handle(new ResolveReportCommand(reportId, ReportDecision.BanUser, "Violation confirmed"), CancellationToken.None);
+        }
+
+        // Case 1: ResolveReport loads Report.ReportedUser (Status=Active) into EF ChangeTracker, then blocks on
+        // Users FOR NO KEY UPDATE while another transaction bans the target -> must reload and throw Conflict.
+        await using (var lockCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        await using (var lockTx = await lockCtx.Database.BeginTransactionAsync())
+        {
+            var user = await lockCtx.Users
+                .FromSqlInterpolated($"SELECT * FROM \"Users\" WHERE \"Id\" = {targetBanned.Id} FOR UPDATE")
+                .SingleAsync();
+            var blockerPid = await PostgresLockWaitHelper.GetBackendPidAsync(lockCtx);
+            var resolvePid = new BackendPidCaptureInterceptor();
+
+            var resolveTask = Task.Run(() => RunResolveReportWithPidAsync(report1.Id, resolvePid));
+            try
+            {
+                await PostgresLockWaitHelper.WaitForWaitersBlockedByAsync(
+                    Db, blockerPid, () => [resolvePid.CurrentPid], expectedWaiterCount: 1, timeout: TimeSpan.FromSeconds(10), resolveTask);
+                user.Ban();
+                await lockCtx.SaveChangesAsync();
+            }
+            finally
+            {
+                await lockTx.CommitAsync();
+            }
+
+            await Assert.ThrowsAsync<ConflictException>(() => resolveTask.WaitAsync(TimeSpan.FromSeconds(15)));
+        }
+
+        // Case 2: ResolveReport loads Report.ReportedUser (Role=Student), then blocks on Users FOR NO KEY UPDATE
+        // while another transaction promotes target to Admin -> must reload, detect role change, and throw Conflict.
+        await using (var lockCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
+        await using (var lockTx = await lockCtx.Database.BeginTransactionAsync())
+        {
+            await lockCtx.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"Users\" WHERE \"Id\" = {targetPromoted.Id} FOR UPDATE");
+            var blockerPid = await PostgresLockWaitHelper.GetBackendPidAsync(lockCtx);
+            var resolvePid = new BackendPidCaptureInterceptor();
+
+            var resolveTask = Task.Run(() => RunResolveReportWithPidAsync(report2.Id, resolvePid));
+            try
+            {
+                await PostgresLockWaitHelper.WaitForWaitersBlockedByAsync(
+                    Db, blockerPid, () => [resolvePid.CurrentPid], expectedWaiterCount: 1, timeout: TimeSpan.FromSeconds(10), resolveTask);
+                await lockCtx.Users
+                    .Where(u => u.Id == targetPromoted.Id)
+                    .ExecuteUpdateAsync(s => s.SetProperty(u => u.Role, UserRole.Admin));
+            }
+            finally
+            {
+                await lockTx.CommitAsync();
+            }
+
+            var ex = await Assert.ThrowsAsync<ConflictException>(() => resolveTask.WaitAsync(TimeSpan.FromSeconds(15)));
+            Assert.Contains("role changed", ex.Message, StringComparison.OrdinalIgnoreCase);
+        }
+
+        await using var verifyCtx = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
+        Assert.Equal(ReportStatus.Open, (await verifyCtx.Reports.AsNoTracking().SingleAsync(r => r.Id == report1.Id)).Status);
+        Assert.Equal(ReportStatus.Open, (await verifyCtx.Reports.AsNoTracking().SingleAsync(r => r.Id == report2.Id)).Status);
+        Assert.Equal(AccountStatus.Active, (await verifyCtx.Users.AsNoTracking().SingleAsync(u => u.Id == targetPromoted.Id)).Status);
     }
 }

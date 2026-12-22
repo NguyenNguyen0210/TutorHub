@@ -71,6 +71,42 @@ public class ConsoleLoggingTests
         Assert.DoesNotContain("private", output);
     }
 
+    [Theory]
+    [InlineData("Text")]
+    [InlineData("Json")]
+    public void PaymentWebhookActivationFailurePreservesReconciliationIdentifiersWithoutSecrets(string format)
+    {
+        var sink = new CaptureSink();
+        using var logger = new LoggerConfiguration().WriteTo.Sink(sink).CreateLogger();
+        var bookingId = Guid.NewGuid();
+        var transactionId = Guid.NewGuid();
+        logger.ForContext("SourceContext", "TutorHub.Application.Features.Payments.HandlePaymentWebhook.HandlePaymentWebhookCommandHandler")
+            .ForContext("CorrelationId", "trace-ipn-999")
+            .Error(
+                new InvalidOperationException("sensitive-internal-detail"),
+                "Payment webhook {Outcome} | Activation failed after gateway capture; rolled back for reconciliation | ErrorCode={ErrorCode} BookingId={BookingId} TransactionId={TransactionId} MerchantReference={MerchantReference} ProviderTransactionId={ProviderTransactionId} {Signature} {Email}",
+                "ManualReviewRequired",
+                "TUTOR_WALLET_OWNERSHIP_MISMATCH",
+                bookingId,
+                transactionId,
+                "THB261222100000ABC123",
+                "550001",
+                "secret-hmac-signature",
+                "student@example.org");
+
+        var output = Format(sink.Event!, format);
+        Assert.Contains("ManualReviewRequired", output);
+        Assert.Contains("TUTOR_WALLET_OWNERSHIP_MISMATCH", output);
+        Assert.Contains(bookingId.ToString(), output);
+        Assert.Contains(transactionId.ToString(), output);
+        Assert.Contains("THB261222100000ABC123", output);
+        Assert.Contains("550001", output);
+        Assert.Contains("trace-ipn-999", output);
+        Assert.DoesNotContain("secret-hmac-signature", output);
+        Assert.DoesNotContain("student@example.org", output);
+        Assert.DoesNotContain("sensitive-internal-detail", output);
+    }
+
     [Fact]
     public void StartupValidationShowsKeysOnly()
     {
