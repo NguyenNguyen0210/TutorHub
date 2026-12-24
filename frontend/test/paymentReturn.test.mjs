@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getPaymentReturnMessage, watchPaymentReturn } from '../src/features/checkout/utils/paymentReturn.js';
+import { createUnverifiedPaymentResult, getPaymentReturnMessage, watchPaymentReturn } from '../src/features/checkout/utils/paymentReturn.js';
 
 const pending = { status: 'Pending', success: false };
 
@@ -115,4 +115,15 @@ test('RefundPending and Refunded Vietnamese server messages are preserved cleanl
   const refundedMsg = 'Khoản thanh toán phát sinh này đã được hệ thống hoàn tiền.';
   assert.equal(getPaymentReturnMessage({ success: false, status: 'RefundPending', message: pendingMsg }, false), pendingMsg);
   assert.equal(getPaymentReturnMessage({ success: false, status: 'Refunded', message: refundedMsg }, false), refundedMsg);
+});
+
+test('createUnverifiedPaymentResult never copies URL parameters as verified receipt data', () => {
+  const result = createUnverifiedPaymentResult(new Error('Network Error'));
+  assert.equal(result.success, false);
+  assert.equal(result.status, 'Unverified');
+  assert.equal(result.bookingId, null);
+  assert.equal(result.merchantReference, null);
+  assert.equal(result.transactionNo, null);
+  assert.equal(result.amount, null);
+  assert.equal(result.message, 'Network Error');
 });

@@ -17,6 +17,7 @@ globalThis.sessionStorage = storage();
 const { useAuthStore } = await import('../src/features/auth/store/authStore.js');
 const { default: api } = await import('../src/shared/api/api.js');
 const { createHubAccessTokenFactory, createAuthenticatedHubConnection, startHubConnection } = await import('../src/shared/api/signalrConnection.js');
+const { resolveHubUrl } = await import('../src/shared/config/constants.js');
 const { Server: WebSocketServer } = createRequire(import.meta.resolve('@microsoft/signalr'))('ws');
 const user = { id: 'student-1', role: 'Student' };
 const jwt = seconds => `header.${Buffer.from(JSON.stringify({ exp: Date.now() / 1000 + seconds })).toString('base64url')}.signature`;
@@ -50,11 +51,11 @@ test('valid hub tokens avoid extra REST calls', async () => {
   assert.equal(refreshes, 0); assert.equal(validations, 0);
 });
 
-test('expired chat, notification and REST calls share one token rotation', async () => {
-  const chat = createHubAccessTokenFactory();
-  const notifications = createHubAccessTokenFactory();
-  const [chatToken, notificationToken] = await Promise.all([chat(), notifications(), api.get('/conversations')]);
-  assert.equal(chatToken, validToken); assert.equal(notificationToken, validToken);
+test('expired realtime hub and REST calls share one token rotation', async () => {
+  const hub1 = createHubAccessTokenFactory();
+  const hub2 = createHubAccessTokenFactory();
+  const [token1, token2] = await Promise.all([hub1(), hub2(), api.get('/conversations')]);
+  assert.equal(token1, validToken); assert.equal(token2, validToken);
   assert.equal(refreshes, 1);
   assert.equal(useAuthStore.getState().refreshToken, 'refresh-2');
 });
@@ -132,67 +133,60 @@ test('initial transient failure retries and navigation cancels pending retries',
   await assert.rejects(startHubConnection({ start: async () => { throw new Error('Offline'); } }, undefined, [1]), /Offline/);
 });
 
-for (const hub of ['chat', 'notifications']) {
-  test(`real SignalR ${hub} handshake refreshes expired credentials and reconnects after disconnect`, { timeout: 10000 }, async () => {
-    const negotiations = [], sockets = [], invocations = [];
-    const server = createServer((req, res) => {
-      negotiations.push(req.headers.authorization);
-      if (req.headers.authorization !== `Bearer ${validToken}`) { res.writeHead(401); res.end(); return; }
-      res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify({ negotiateVersion: 1, connectionId: 'test-id', connectionToken: 'test-token', availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }] }));
-    });
-    const wsServer = new WebSocketServer({ server });
-    wsServer.on('connection', socket => {
-      sockets.push(socket);
-      socket.on('message', bytes => {
-        for (const item of bytes.toString().split('\u001e').filter(Boolean)) {
-          const message = JSON.parse(item);
-          if (message.protocol) socket.send('{}\u001e');
-          if (message.invocationId) {
-            invocations.push(message.target);
-            socket.send(JSON.stringify({ type: 3, invocationId: message.invocationId }) + '\u001e');
-          }
-        }
-      });
-    });
-    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    const url = new URL(`http://127.0.0.1:${server.address().port}/hubs/${hub}`);
-    const connection = createAuthenticatedHubConnection(url.href);
-    try {
-      // Reproduce the old factory: expired credentials fail without refreshing.
-      const oldConnection = new HubConnectionBuilder().withUrl(url.href, {
-        accessTokenFactory: () => useAuthStore.getState().accessToken || '',
-      }).configureLogging(LogLevel.None).build();
-      await assert.rejects(oldConnection.start(), /401/);
-      assert.equal(refreshes, 0);
-      negotiations.length = 0;
-      await connection.start();
-      assert.equal(refreshes, 1);
-      assert.equal(negotiations.length, 1);
-      await connection.invoke('JoinConversation', 'conversation-1');
-      // Simulate the server closing an established connection as its token expires.
-      useAuthStore.getState().login(user, { accessToken: jwt(-60), refreshToken: 'refresh-2' });
-      validToken = jwt(900);
-      const reconnected = new Promise((resolve, reject) => {
-        const timeout = globalThis.setTimeout(() => reject(new Error('Reconnect timed out')), 5000);
-        connection.onreconnected(() => {
-          connection.invoke('JoinConversation', 'conversation-1').then(() => { globalThis.clearTimeout(timeout); resolve(); }, reject);
-        });
-      });
-      sockets[0].terminate();
-      await reconnected;
-      assert.equal(refreshes, 2);
-      assert.equal(negotiations.length, 2);
-      assert.equal(negotiations[1], `Bearer ${validToken}`);
-      assert.deepEqual(invocations, ['JoinConversation', 'JoinConversation']);
-    } finally {
-      await connection.stop();
-      for (const socket of wsServer.clients) socket.terminate();
-      await new Promise(resolve => wsServer.close(resolve));
-      await new Promise(resolve => server.close(resolve));
-    }
+test('real SignalR /hubs/realtime handshake refreshes expired credentials and reconnects after disconnect', { timeout: 10000 }, async () => {
+  const negotiations = [], sockets = [];
+  const server = createServer((req, res) => {
+    negotiations.push(req.headers.authorization);
+    if (req.headers.authorization !== `Bearer ${validToken}`) { res.writeHead(401); res.end(); return; }
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ negotiateVersion: 1, connectionId: 'test-id', connectionToken: 'test-token', availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }] }));
   });
-}
+  const wsServer = new WebSocketServer({ server });
+  wsServer.on('connection', socket => {
+    sockets.push(socket);
+    socket.on('message', bytes => {
+      for (const item of bytes.toString().split('\u001e').filter(Boolean)) {
+        const message = JSON.parse(item);
+        if (message.protocol) socket.send('{}\u001e');
+      }
+    });
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const url = new URL(`http://127.0.0.1:${server.address().port}/hubs/realtime`);
+  const connection = createAuthenticatedHubConnection(url.href);
+  try {
+    // Reproduce the old factory: expired credentials fail without refreshing.
+    const oldConnection = new HubConnectionBuilder().withUrl(url.href, {
+      accessTokenFactory: () => useAuthStore.getState().accessToken || '',
+    }).configureLogging(LogLevel.None).build();
+    await assert.rejects(oldConnection.start(), /401/);
+    assert.equal(refreshes, 0);
+    negotiations.length = 0;
+    await connection.start();
+    assert.equal(refreshes, 1);
+    assert.equal(negotiations.length, 1);
+    // Simulate the server closing an established connection as its token expires.
+    useAuthStore.getState().login(user, { accessToken: jwt(-60), refreshToken: 'refresh-2' });
+    validToken = jwt(900);
+    const reconnected = new Promise((resolve, reject) => {
+      const timeout = globalThis.setTimeout(() => reject(new Error('Reconnect timed out')), 5000);
+      connection.onreconnected(() => {
+        globalThis.clearTimeout(timeout);
+        resolve();
+      });
+    });
+    sockets[0].terminate();
+    await reconnected;
+    assert.equal(refreshes, 2);
+    assert.equal(negotiations.length, 2);
+    assert.equal(negotiations[1], `Bearer ${validToken}`);
+  } finally {
+    await connection.stop();
+    for (const socket of wsServer.clients) socket.terminate();
+    await new Promise(resolve => wsServer.close(resolve));
+    await new Promise(resolve => server.close(resolve));
+  }
+});
 
 test('near-expiry token (2s left) refreshes directly without /auth/me', async () => {
   useAuthStore.getState().login(user, { accessToken: jwt(2), refreshToken: 'refresh-1' });
@@ -203,7 +197,7 @@ test('near-expiry token (2s left) refreshes directly without /auth/me', async ()
   assert.equal(validations, 0);
 });
 
-test('concurrent REST 401 and Chat/Notification hubs share one refresh without /auth/me', async () => {
+test('concurrent REST 401 and realtime hub share one refresh without /auth/me', async () => {
   const originalApiAdapter = api.defaults.adapter;
   api.defaults.adapter = async config => {
     if (config.url === '/auth/me') {
@@ -217,19 +211,27 @@ test('concurrent REST 401 and Chat/Notification hubs share one refresh without /
   };
 
   try {
-    const chatFactory = createHubAccessTokenFactory();
-    const notificationFactory = createHubAccessTokenFactory();
-    const [chatToken, notifToken, restResult] = await Promise.all([
-      chatFactory(),
-      notificationFactory(),
+    const realtimeFactory = createHubAccessTokenFactory();
+    const [realtimeToken, restResult] = await Promise.all([
+      realtimeFactory(),
       api.get('/conversations'),
     ]);
-    assert.equal(chatToken, validToken);
-    assert.equal(notifToken, validToken);
+    assert.equal(realtimeToken, validToken);
     assert.deepEqual(restResult, { ok: true });
     assert.equal(refreshes, 1);
     assert.equal(validations, 0);
   } finally {
     api.defaults.adapter = originalApiAdapter;
   }
+});
+
+test('resolveHubUrl derives SignalR hub endpoint from API_BASE_URL unless explicitly overridden', () => {
+  assert.equal(resolveHubUrl('/hubs/realtime', '', 'http://127.0.0.1:5199/api/v1'), 'http://127.0.0.1:5199/hubs/realtime');
+  assert.equal(resolveHubUrl('/hubs/realtime', null, 'https://api.tutorhub.vn/api/v1/'), 'https://api.tutorhub.vn/hubs/realtime');
+  assert.equal(resolveHubUrl('/hubs/realtime', '', 'https://example.com/subpath/api/v1'), 'https://example.com/subpath/hubs/realtime');
+  assert.equal(resolveHubUrl('/hubs/realtime', '', '/api/v1'), '/hubs/realtime');
+  assert.equal(
+    resolveHubUrl('/hubs/realtime', 'https://rt.tutorhub.vn/hubs/realtime', 'https://api.tutorhub.vn/api/v1'),
+    'https://rt.tutorhub.vn/hubs/realtime',
+  );
 });

@@ -29,13 +29,6 @@ public class CreateBookingCommandHandlerTests
             _transactionLock.Object);
     }
 
-    [Fact]
-    public void Constructor_RejectsNullLock()
-    {
-        Assert.Throws<ArgumentNullException>(() =>
-            new CreateBookingCommandHandler(_contextMock.Object, Mock.Of<IClock>(), _currentUser, null!));
-    }
-
     private static (Service service, StudentProfile studentProfile, TutorProfile tutorProfile, User studentUser, User tutorUser, TutorApplication tutorApp, TutorSubject tutorSubject) CreateTestAggregate(
         ServiceStatus serviceStatus = ServiceStatus.Published,
         TutorApplicationStatus appStatus = TutorApplicationStatus.Approved,

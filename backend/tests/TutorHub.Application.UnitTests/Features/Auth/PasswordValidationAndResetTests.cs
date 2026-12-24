@@ -13,7 +13,6 @@ using TutorHub.Application.Features.Auth.VerifyResetOtp;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Domain.UnitTests.Common.Builders;
-using RefreshTokenEntity = TutorHub.Domain.Entities.RefreshToken;
 
 namespace TutorHub.Application.UnitTests.Features.Auth;
 
@@ -183,7 +182,7 @@ public class PasswordValidationAndResetTests
         user.AccessFailedCount = 4;
         user.LockoutEndAt = now.AddMinutes(10);
 
-        var activeToken = new RefreshTokenEntity
+        var activeToken = new Domain.Entities.RefreshToken
         {
             Id = Guid.NewGuid(),
             UserId = user.Id,
@@ -195,7 +194,7 @@ public class PasswordValidationAndResetTests
 
         var db = new Mock<IAppDbContext>();
         db.SetupGet(d => d.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { user }).Object);
-        db.SetupGet(d => d.RefreshTokens).Returns(MockDbSetHelper.CreateMockDbSet(new List<RefreshTokenEntity> { activeToken }).Object);
+        db.SetupGet(d => d.RefreshTokens).Returns(MockDbSetHelper.CreateMockDbSet(new List<Domain.Entities.RefreshToken> { activeToken }).Object);
         db.SetupGet(d => d.Notifications).Returns(MockDbSetHelper.CreateMockDbSet(notifications).Object);
         db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
 

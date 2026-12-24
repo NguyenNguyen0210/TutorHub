@@ -101,7 +101,6 @@ public class IntegrationWebApplicationFactory : WebApplicationFactory<Program>
                 ["ConnectionStrings:DefaultConnection"] = IntegrationConnectionString,
                 ["ConnectionStrings:Redis"] = Environment.GetEnvironmentVariable("ConnectionStrings__Redis") ?? "localhost:6379",
                 ["Cors:AllowedOrigins"] = "http://localhost:5173",
-                ["RateLimiting:CreateReport:PermitLimit"] = "100",
                 ["PlatformFee:Rate"] = "0.10",
                 ["Jwt:Secret"] = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),
                 ["RefreshToken:Pepper"] = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),

@@ -7,14 +7,14 @@ using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Common.Security;
 using TutorHub.Application.Features.Auth.Login;
-using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Domain.UnitTests.Common.Builders;
 using Xunit;
-using RefreshTokenEntity = TutorHub.Domain.Entities.RefreshToken;
 using TutorHub.Application.Options;
 
 namespace TutorHub.Application.UnitTests.Features.Auth.Login;
+
+using TutorHub.Domain.Entities;
 
 public class LoginCommandHandlerTests
 {
@@ -47,7 +47,7 @@ public class LoginCommandHandlerTests
             .Build();
 
         var usersList = new List<User> { user };
-        var refreshTokensList = new List<RefreshTokenEntity>();
+        var refreshTokensList = new List<RefreshToken>();
 
         _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(usersList).Object);
         _contextMock.Setup(c => c.RefreshTokens).Returns(MockDbSetHelper.CreateMockDbSet(refreshTokensList).Object);
@@ -238,7 +238,7 @@ public class LoginCommandHandlerTests
         user.LockoutEndAt = StubClock.Instance.UtcNow.AddMinutes(-1);
         user.AccessFailedCount = 2;
 
-        var refreshTokensList = new List<RefreshTokenEntity>();
+        var refreshTokensList = new List<RefreshToken>();
 
         _contextMock.Setup(c => c.Users)
             .Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { user }).Object);

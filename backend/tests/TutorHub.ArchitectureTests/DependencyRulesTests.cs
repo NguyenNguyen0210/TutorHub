@@ -63,7 +63,7 @@ public class DependencyRulesTests
 
         controllerTypes.Should().NotBeEmpty();
 
-        foreach (var controller in controllerTypes.Where(c => c.Name != "DevPaymentSimulatorController"))
+        foreach (var controller in controllerTypes)
         {
             var ctorParameters = controller.GetConstructors()
                 .SelectMany(c => c.GetParameters())
