@@ -1,8 +1,8 @@
-using System.Text;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using TutorHub.Application.Abstractions.Auditing;
+using TutorHub.Application.Common.Models;
 using TutorHub.Application.Features.Conversations.DTOs;
 using TutorHub.Domain.Enums;
 
@@ -55,64 +55,107 @@ public class AdminGetConversationsQueryHandler : IRequestHandler<AdminGetConvers
             request.OperationalReason.Trim(),
             _clock.UtcNow);
 
-        var query = _dbContext.Conversations.AsNoTracking().Where(scope.Match)
-            .Where(c => _dbContext.Messages.Any(m => m.ConversationId == c.Id && m.CreatedAt >= scope.From && m.CreatedAt < scope.To));
-
-        if (!string.IsNullOrWhiteSpace(request.Cursor))
-        {
-            if (TryParseCursor(request.Cursor, out var cursorLastMessageAt, out var cursorId))
+        // Derive latest message strictly within [scope.From, scope.To) using scalar subqueries on IX_Messages_ConversationFeed.
+        var query = _dbContext.Conversations
+            .AsNoTracking()
+            .Where(scope.Match)
+            .Select(c => new
             {
-                if (cursorLastMessageAt.HasValue)
-                {
-                    query = query.Where(c => 
-                        c.LastMessageAt == null ||
-                        c.LastMessageAt < cursorLastMessageAt.Value ||
-                        (c.LastMessageAt == cursorLastMessageAt.Value && c.Id.CompareTo(cursorId) < 0));
-                }
-                else
-                {
-                    query = query.Where(c => c.LastMessageAt == null && c.Id.CompareTo(cursorId) < 0);
-                }
-            }
-        }
+                c.Id,
+                c.StudentProfileId,
+                StudentUserId = c.StudentProfile.UserId,
+                StudentName = c.StudentProfile.User != null ? c.StudentProfile.User.FullName : string.Empty,
+                StudentAvatarUrl = c.StudentProfile.User != null ? c.StudentProfile.User.AvatarUrl : null,
+                c.TutorProfileId,
+                TutorUserId = c.TutorProfile.UserId,
+                TutorName = c.TutorProfile.User != null ? c.TutorProfile.User.FullName : string.Empty,
+                TutorAvatarUrl = c.TutorProfile.User != null ? c.TutorProfile.User.AvatarUrl : null,
+                c.CreatedAt,
+                LastMessageAt = _dbContext.Messages
+                    .Where(m => m.ConversationId == c.Id && m.CreatedAt >= scope.From && m.CreatedAt < scope.To)
+                    .Max(m => (DateTime?)m.CreatedAt),
+                LastMessageId = _dbContext.Messages
+                    .Where(m => m.ConversationId == c.Id && m.CreatedAt >= scope.From && m.CreatedAt < scope.To)
+                    .OrderByDescending(m => m.CreatedAt)
+                    .ThenByDescending(m => m.Id)
+                    .Select(m => (Guid?)m.Id)
+                    .FirstOrDefault()
+            })
+            .Where(x => x.LastMessageAt.HasValue);
 
-        var pageSize = Math.Clamp(request.PageSize, 1, 50);
-
-        var conversations = await query
-            .OrderByDescending(c => c.LastMessageAt.HasValue)
-            .ThenByDescending(c => c.LastMessageAt)
-            .ThenByDescending(c => c.Id)
-            .Take(pageSize + 1)
-            .Include(c => c.StudentProfile).ThenInclude(sp => sp.User)
-            .Include(c => c.TutorProfile).ThenInclude(tp => tp.User)
-            .ToListAsync(cancellationToken);
-
-        var hasMore = conversations.Count > pageSize;
-        var items = conversations.Take(pageSize).ToList();
-
-        var dtos = items.Select(c => new ConversationDto
-        {
-            Id = c.Id,
-            StudentProfileId = c.StudentProfileId,
-            StudentUserId = c.StudentProfile.UserId,
-            StudentName = c.StudentProfile.User?.FullName ?? string.Empty,
-            StudentAvatarUrl = c.StudentProfile.User?.AvatarUrl,
-            TutorProfileId = c.TutorProfileId,
-            TutorUserId = c.TutorProfile.UserId,
-            TutorName = c.TutorProfile.User?.FullName ?? string.Empty,
-            TutorAvatarUrl = c.TutorProfile.User?.AvatarUrl,
-            CreatedAt = c.CreatedAt,
-            LastMessageId = c.LastMessageAt >= scope.From && c.LastMessageAt < scope.To ? c.LastMessageId : null,
-            LastMessageAt = c.LastMessageAt >= scope.From && c.LastMessageAt < scope.To ? c.LastMessageAt : null,
-            LastMessagePreview = c.LastMessageAt >= scope.From && c.LastMessageAt < scope.To ? c.LastMessagePreview : null,
-            UnreadCount = 0
-        }).ToList();
-
+        var hasCursor = TimeGuidCursor.TryDecode(request.Cursor, out var cursorLastMessageAt, out var cursorId);
+        var dtos = new List<ConversationDto>();
         string? nextCursor = null;
-        if (hasMore && items.Count > 0)
+        var hasMore = false;
+
+        if (!hasCursor || cursorLastMessageAt.HasValue)
         {
-            var lastItem = items[^1];
-            nextCursor = CreateCursor(lastItem.LastMessageAt, lastItem.Id);
+            if (hasCursor && cursorLastMessageAt.HasValue)
+            {
+                var cursorAt = cursorLastMessageAt.Value;
+                query = query.Where(x =>
+                    x.LastMessageAt < cursorAt ||
+                    (x.LastMessageAt == cursorAt && x.Id.CompareTo(cursorId) < 0));
+            }
+
+            var pageSize = Math.Clamp(request.PageSize, 1, 50);
+
+            var rows = await query
+                .OrderByDescending(x => x.LastMessageAt)
+                .ThenByDescending(x => x.Id)
+                .Take(pageSize + 1)
+                .ToListAsync(cancellationToken);
+
+            hasMore = rows.Count > pageSize;
+            var pageRows = hasMore ? rows.Take(pageSize).ToList() : rows;
+
+            var lastMessageIds = pageRows
+                .Where(r => r.LastMessageId.HasValue)
+                .Select(r => r.LastMessageId!.Value)
+                .ToList();
+
+            var latestMessages = lastMessageIds.Count == 0
+                ? new Dictionary<Guid, LatestMessageSummary>()
+                : await _dbContext.Messages
+                    .AsNoTracking()
+                    .Where(m => lastMessageIds.Contains(m.Id))
+                    .Select(m => new LatestMessageSummary(
+                        m.Id,
+                        m.CreatedAt,
+                        m.Content.Length > 100 ? m.Content.Substring(0, 100) : m.Content))
+                    .ToDictionaryAsync(m => m.Id, cancellationToken);
+
+            dtos = pageRows.Select(row =>
+            {
+                var latest = row.LastMessageId.HasValue && latestMessages.TryGetValue(row.LastMessageId.Value, out var msg)
+                    ? msg
+                    : null;
+                return new ConversationDto
+                {
+                    Id = row.Id,
+                    StudentProfileId = row.StudentProfileId,
+                    StudentUserId = row.StudentUserId,
+                    StudentName = row.StudentName,
+                    StudentAvatarUrl = row.StudentAvatarUrl,
+                    TutorProfileId = row.TutorProfileId,
+                    TutorUserId = row.TutorUserId,
+                    TutorName = row.TutorName,
+                    TutorAvatarUrl = row.TutorAvatarUrl,
+                    CreatedAt = row.CreatedAt,
+                    LastMessageId = latest?.Id ?? row.LastMessageId,
+                    LastMessageAt = latest?.CreatedAt ?? row.LastMessageAt,
+                    LastMessagePreview = latest != null
+                        ? ConversationDto.FormatPreview(latest.Content)
+                        : null,
+                    UnreadCount = 0
+                };
+            }).ToList();
+
+            if (hasMore && dtos.Count > 0)
+            {
+                var lastItem = dtos[^1];
+                nextCursor = TimeGuidCursor.Encode(lastItem.LastMessageAt, lastItem.Id);
+            }
         }
 
         await _audit.LogAsync(action: "ADMIN_CONVERSATION_INSPECTED", entityName: "Conversation",
@@ -124,32 +167,5 @@ public class AdminGetConversationsQueryHandler : IRequestHandler<AdminGetConvers
         return CursorPagedResult<ConversationDto>.Create(dtos, nextCursor, hasMore);
     }
 
-    private static string CreateCursor(DateTime? lastMessageAt, Guid id)
-    {
-        var raw = $"{lastMessageAt?.Ticks.ToString() ?? "null"}_{id}";
-        return Convert.ToBase64String(Encoding.UTF8.GetBytes(raw));
-    }
-
-    private static bool TryParseCursor(string cursor, out DateTime? lastMessageAt, out Guid id)
-    {
-        lastMessageAt = null;
-        id = Guid.Empty;
-        try
-        {
-            var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(cursor));
-            var parts = decoded.Split('_');
-            if (parts.Length != 2) return false;
-
-            if (parts[0] != "null" && long.TryParse(parts[0], out var ticks))
-            {
-                lastMessageAt = new DateTime(ticks, DateTimeKind.Utc);
-            }
-
-            return Guid.TryParse(parts[1], out id);
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    private sealed record LatestMessageSummary(Guid Id, DateTime CreatedAt, string Content);
 }

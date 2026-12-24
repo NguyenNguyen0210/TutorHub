@@ -1,9 +1,9 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using TutorHub.Api.Idempotency;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Common.Models;
-using TutorHub.Application.Features.Conversations.DownloadConversationAttachment;
 using TutorHub.Application.Features.Conversations.DTOs;
 using TutorHub.Application.Features.Conversations.GetConversationMessages;
 using TutorHub.Application.Features.Conversations.GetMyConversations;
@@ -11,7 +11,6 @@ using TutorHub.Application.Features.Conversations.GetOrCreateConversation;
 using TutorHub.Application.Features.Conversations.GetUnreadConversationCount;
 using TutorHub.Application.Features.Conversations.MarkConversationAsRead;
 using TutorHub.Application.Features.Conversations.SendMessage;
-using TutorHub.Application.Features.Conversations.UploadConversationAttachment;
 
 namespace TutorHub.Api.Controllers;
 
@@ -43,17 +42,20 @@ public class ConversationsController : ControllerBase
     }
 
     /// <summary>
-    /// Get my conversations list with keyset cursor pagination.
+    /// Get my conversations list with keyset cursor pagination and optional search / unread filter.
     /// </summary>
     [HttpGet]
     [ProducesResponseType(typeof(ApiResponse<CursorPagedResult<ConversationDto>>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> GetMyConversations(
         [FromQuery] string? cursor,
         [FromQuery] int pageSize = 20,
+        [FromQuery] string? search = null,
+        [FromQuery] bool unreadOnly = false,
         CancellationToken cancellationToken = default)
     {
-        var result = await _sender.Send(new GetMyConversationsQuery(cursor, pageSize), cancellationToken);
+        var result = await _sender.Send(new GetMyConversationsQuery(cursor, pageSize, Search: search, UnreadOnly: unreadOnly), cancellationToken);
         return Ok(ApiResponse<CursorPagedResult<ConversationDto>>.SuccessResult(result));
     }
 
@@ -101,79 +103,23 @@ public class ConversationsController : ControllerBase
     }
 
     /// <summary>
-    /// Send a message in a conversation.
+    /// Send a text message in a conversation.
     /// </summary>
     [HttpPost("{id:guid}/messages")]
+    [Idempotent]
     [ProducesResponseType(typeof(ApiResponse<MessageDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status422UnprocessableEntity)]
     public async Task<IActionResult> SendMessage(
         [FromRoute] Guid id,
         [FromBody] SendMessageRequest request,
         CancellationToken cancellationToken)
     {
-        var command = new SendMessageCommand(
-            id,
-            request.Content,
-            request.AttachmentKey);
-
-        var result = await _sender.Send(command, cancellationToken);
+        var result = await _sender.Send(new SendMessageCommand(id, request.Content), cancellationToken);
         return Ok(ApiResponse<MessageDto>.SuccessResult(result, "Message sent successfully."));
-    }
-
-    /// <summary>
-    /// Upload an attachment file for a conversation message.
-    /// </summary>
-    [HttpPost("{id:guid}/messages/attachment")]
-    [ProducesResponseType(typeof(ApiResponse<AttachmentUploadResult>), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> UploadAttachment(
-        [FromRoute] Guid id,
-        IFormFile? file,
-        CancellationToken cancellationToken)
-    {
-        await using var stream = file?.OpenReadStream();
-        var dto = await _sender.Send(
-            new UploadConversationAttachmentCommand(
-                id,
-                file?.FileName ?? string.Empty,
-                file?.Length ?? 0,
-                stream),
-            cancellationToken);
-
-        var result = new AttachmentUploadResult
-        {
-            StorageKey = dto.StorageKey,
-            FileName = dto.FileName,
-            ContentType = dto.ContentType,
-            Size = dto.Size
-        };
-
-        return Ok(ApiResponse<AttachmentUploadResult>.SuccessResult(result, "File uploaded successfully."));
-    }
-
-    /// <summary>
-    /// Download/access an attachment file for a conversation message.
-    /// </summary>
-    [HttpGet("{id:guid}/messages/attachments/{storageKey}")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> DownloadAttachment(
-        [FromRoute] Guid id,
-        [FromRoute] string storageKey,
-        CancellationToken cancellationToken)
-    {
-        var result = await _sender.Send(
-            new DownloadConversationAttachmentQuery(id, storageKey),
-            cancellationToken);
-
-        Response.Headers.CacheControl = "private, no-store";
-        Response.Headers["X-Content-Type-Options"] = "nosniff";
-        return File(result.Stream, "application/octet-stream", result.DownloadFileName);
     }
 
     /// <summary>
@@ -186,9 +132,12 @@ public class ConversationsController : ControllerBase
     public async Task<IActionResult> MarkAsRead(
         [FromRoute] Guid id,
         [FromQuery] Guid? lastReadMessageId = null,
+        [FromQuery] Guid? firstReadMessageId = null,
         CancellationToken cancellationToken = default)
     {
-        var result = await _sender.Send(new MarkConversationAsReadCommand(id, lastReadMessageId), cancellationToken);
+        var result = await _sender.Send(
+            new MarkConversationAsReadCommand(id, lastReadMessageId, firstReadMessageId),
+            cancellationToken);
         return Ok(ApiResponse<int>.SuccessResult(result, $"{result} messages marked as read."));
     }
 }
@@ -196,13 +145,4 @@ public class ConversationsController : ControllerBase
 public class SendMessageRequest
 {
     public string Content { get; set; } = string.Empty;
-    public string? AttachmentKey { get; set; }
-}
-
-public class AttachmentUploadResult
-{
-    public string StorageKey { get; set; } = string.Empty;
-    public string FileName { get; set; } = string.Empty;
-    public string ContentType { get; set; } = string.Empty;
-    public long Size { get; set; }
 }

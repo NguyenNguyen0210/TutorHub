@@ -17,15 +17,12 @@ public class ConversationConfiguration : IEntityTypeConfiguration<Conversation>
             .IsUnique()
             .HasDatabaseName("IX_Conversations_Participants");
 
-        // Fast retrieval & cursor pagination by role
-        builder.HasIndex(c => new { c.StudentProfileId, c.LastMessageAt, c.Id })
+        // Fast lookup of conversations owned by a student or tutor
+        builder.HasIndex(c => new { c.StudentProfileId, c.Id })
             .HasDatabaseName("IX_Conversations_Student");
 
-        builder.HasIndex(c => new { c.TutorProfileId, c.LastMessageAt, c.Id })
+        builder.HasIndex(c => new { c.TutorProfileId, c.Id })
             .HasDatabaseName("IX_Conversations_Tutor");
-
-        builder.Property(c => c.LastMessagePreview)
-            .HasMaxLength(256);
 
         builder.HasOne(c => c.StudentProfile)
             .WithMany()

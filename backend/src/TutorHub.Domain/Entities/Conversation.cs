@@ -14,25 +14,6 @@ public class Conversation
     // Timestamps
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
-    // Summary of newest message (race-safe conditional update via UpdateLastMessage)
-    public Guid? LastMessageId { get; private set; }
-    public DateTime? LastMessageAt { get; private set; }
-    public string? LastMessagePreview { get; private set; }
-
     // Navigation
     public ICollection<Message> Messages { get; set; } = new List<Message>();
-
-    public void UpdateLastMessage(Guid messageId, string contentPreview, DateTime messageCreatedAt)
-    {
-        // Update only if this message is newer or tie-breaks with a greater ID
-        if (!LastMessageAt.HasValue || messageCreatedAt > LastMessageAt.Value ||
-            (messageCreatedAt == LastMessageAt.Value && messageId.CompareTo(LastMessageId ?? Guid.Empty) > 0))
-        {
-            LastMessageId = messageId;
-            LastMessageAt = messageCreatedAt;
-            LastMessagePreview = contentPreview.Length > 100 
-                ? contentPreview[..100] 
-                : contentPreview;
-        }
-    }
 }

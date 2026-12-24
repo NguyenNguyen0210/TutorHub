@@ -15,19 +15,6 @@ public static class UploadLimits
     /// </summary>
     public const int HeaderInspectionBytes = 4096;
 
-    // Chat attachments (IFileStorage): 10 MB.
-    public const long ChatAttachmentMaxBytes = 10 * BytesPerMb;
-
-    public static readonly string[] ChatAttachmentMimeTypes =
-    {
-        "image/jpeg",
-        "image/png",
-        "image/webp",
-        "image/gif",
-        "application/pdf",
-        "text/plain"
-    };
-
     // Dispute evidence: 10 MB, max 5 files per user per dispute.
     public const long EvidenceMaxBytes = 10 * BytesPerMb;
     public const int MaxEvidenceFilesPerUserPerDispute = 5;

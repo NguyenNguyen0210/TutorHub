@@ -19,4 +19,10 @@ public class ConversationDto
     public DateTime? LastMessageAt { get; set; }
     public string? LastMessagePreview { get; set; }
     public int UnreadCount { get; set; }
+
+    public static string FormatPreview(string? content)
+    {
+        var trimmed = content?.Trim() ?? string.Empty;
+        return trimmed.Length > 100 ? trimmed[..100] : trimmed;
+    }
 }

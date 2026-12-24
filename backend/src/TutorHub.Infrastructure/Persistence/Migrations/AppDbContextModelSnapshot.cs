@@ -197,16 +197,6 @@ namespace TutorHub.Infrastructure.Persistence.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<DateTime?>("LastMessageAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<Guid?>("LastMessageId")
-                        .HasColumnType("uuid");
-
-                    b.Property<string>("LastMessagePreview")
-                        .HasMaxLength(256)
-                        .HasColumnType("character varying(256)");
-
                     b.Property<Guid>("StudentProfileId")
                         .HasColumnType("uuid");
 
@@ -219,50 +209,13 @@ namespace TutorHub.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("IX_Conversations_Participants");
 
-                    b.HasIndex("StudentProfileId", "LastMessageAt", "Id")
+                    b.HasIndex("StudentProfileId", "Id")
                         .HasDatabaseName("IX_Conversations_Student");
 
-                    b.HasIndex("TutorProfileId", "LastMessageAt", "Id")
+                    b.HasIndex("TutorProfileId", "Id")
                         .HasDatabaseName("IX_Conversations_Tutor");
 
                     b.ToTable("Conversations", (string)null);
-                });
-
-            modelBuilder.Entity("TutorHub.Domain.Entities.ConversationAttachment", b =>
-                {
-                    b.Property<string>("StorageKey")
-                        .HasMaxLength(256)
-                        .HasColumnType("character varying(256)");
-
-                    b.Property<string>("ContentType")
-                        .IsRequired()
-                        .HasMaxLength(128)
-                        .HasColumnType("character varying(128)");
-
-                    b.Property<Guid>("ConversationId")
-                        .HasColumnType("uuid");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<string>("FileName")
-                        .IsRequired()
-                        .HasMaxLength(256)
-                        .HasColumnType("character varying(256)");
-
-                    b.Property<long>("Size")
-                        .HasColumnType("bigint");
-
-                    b.Property<Guid>("UploadedByUserId")
-                        .HasColumnType("uuid");
-
-                    b.HasKey("StorageKey");
-
-                    b.HasIndex("UploadedByUserId");
-
-                    b.HasIndex("ConversationId", "UploadedByUserId");
-
-                    b.ToTable("ConversationAttachments", (string)null);
                 });
 
             modelBuilder.Entity("TutorHub.Domain.Entities.Dispute", b =>
@@ -604,7 +557,11 @@ namespace TutorHub.Infrastructure.Persistence.Migrations
                     b.Property<int?>("ResponseStatusCode")
                         .HasColumnType("integer");
 
+                    b.Property<Guid?>("ResultId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("Status")
+                        .IsConcurrencyToken()
                         .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)");
@@ -723,21 +680,6 @@ namespace TutorHub.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
-                    b.Property<string>("AttachmentContentType")
-                        .HasMaxLength(128)
-                        .HasColumnType("character varying(128)");
-
-                    b.Property<string>("AttachmentKey")
-                        .HasMaxLength(256)
-                        .HasColumnType("character varying(256)");
-
-                    b.Property<string>("AttachmentName")
-                        .HasMaxLength(256)
-                        .HasColumnType("character varying(256)");
-
-                    b.Property<long?>("AttachmentSize")
-                        .HasColumnType("bigint");
-
                     b.Property<string>("Content")
                         .IsRequired()
                         .HasMaxLength(4000)
@@ -761,6 +703,10 @@ namespace TutorHub.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("SenderUserId");
+
+                    b.HasIndex("ConversationId", "SenderUserId")
+                        .HasDatabaseName("IX_Messages_Unread")
+                        .HasFilter("\"IsRead\" = false");
 
                     b.HasIndex("ConversationId", "CreatedAt", "Id")
                         .HasDatabaseName("IX_Messages_ConversationFeed");
@@ -2135,21 +2081,6 @@ namespace TutorHub.Infrastructure.Persistence.Migrations
                     b.Navigation("StudentProfile");
 
                     b.Navigation("TutorProfile");
-                });
-
-            modelBuilder.Entity("TutorHub.Domain.Entities.ConversationAttachment", b =>
-                {
-                    b.HasOne("TutorHub.Domain.Entities.Conversation", null)
-                        .WithMany()
-                        .HasForeignKey("ConversationId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.HasOne("TutorHub.Domain.Entities.User", null)
-                        .WithMany()
-                        .HasForeignKey("UploadedByUserId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
                 });
 
             modelBuilder.Entity("TutorHub.Domain.Entities.Dispute", b =>

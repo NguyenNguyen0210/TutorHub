@@ -8,10 +8,6 @@ public class MessageDto
     public string SenderName { get; set; } = string.Empty;
     public string? SenderAvatarUrl { get; set; }
     public string Content { get; set; } = string.Empty;
-    public string? AttachmentKey { get; set; }
-    public string? AttachmentName { get; set; }
-    public string? AttachmentContentType { get; set; }
-    public long? AttachmentSize { get; set; }
     public bool IsRead { get; set; }
     public DateTime? ReadAt { get; set; }
     public DateTime CreatedAt { get; set; }

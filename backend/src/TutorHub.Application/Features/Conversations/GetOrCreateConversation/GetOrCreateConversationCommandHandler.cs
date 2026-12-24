@@ -35,73 +35,86 @@ public class GetOrCreateConversationCommandHandler : IRequestHandler<GetOrCreate
         }
 
         var currentUser = await _dbContext.Users
-            .Include(u => u.StudentProfile)
-            .Include(u => u.TutorProfile)
-            .FirstOrDefaultAsync(u => u.Id == currentUserId, cancellationToken);
-
-        if (currentUser == null)
-        {
-            throw new UnauthorizedException("User record not found.");
-        }
+            .AsNoTracking()
+            .Where(u => u.Id == currentUserId)
+            .Select(u => new
+            {
+                u.Id,
+                u.Role,
+                u.Status,
+                u.FullName,
+                u.AvatarUrl,
+                StudentProfileId = u.StudentProfile != null ? (Guid?)u.StudentProfile.Id : null,
+                TutorProfileId = u.TutorProfile != null ? (Guid?)u.TutorProfile.Id : null
+            })
+            .FirstOrDefaultAsync(cancellationToken)
+            ?? throw new UnauthorizedException("User record not found.");
 
         var targetUser = await _dbContext.Users
-            .Include(u => u.StudentProfile)
-            .Include(u => u.TutorProfile)
-            .FirstOrDefaultAsync(u => u.Id == request.TargetUserId, cancellationToken);
+            .AsNoTracking()
+            .Where(u => u.Id == request.TargetUserId)
+            .Select(u => new
+            {
+                u.Id,
+                u.Role,
+                u.Status,
+                u.FullName,
+                u.AvatarUrl,
+                StudentProfileId = u.StudentProfile != null ? (Guid?)u.StudentProfile.Id : null,
+                TutorProfileId = u.TutorProfile != null ? (Guid?)u.TutorProfile.Id : null
+            })
+            .FirstOrDefaultAsync(cancellationToken)
+            ?? throw new NotFoundException($"Target user with ID '{request.TargetUserId}' not found.");
 
-        if (targetUser == null)
-        {
-            throw new NotFoundException($"Target user with ID '{request.TargetUserId}' not found.");
-        }
-
-        // Canonicalize roles: exactly 1 student profile and 1 tutor profile
+        // Canonicalize roles: exactly 1 student profile and 1 tutor profile.
         Guid studentProfileId;
         Guid tutorProfileId;
+        bool currentIsStudent;
 
         if (currentUser.Role == UserRole.Student && targetUser.Role == UserRole.Tutor)
         {
-            if (currentUser.StudentProfile == null)
+            if (!currentUser.StudentProfileId.HasValue)
                 throw new BadRequestException("Current user student profile is missing.");
-            if (targetUser.TutorProfile == null)
+            if (!targetUser.TutorProfileId.HasValue)
                 throw new BadRequestException("Target tutor profile is missing.");
 
-            studentProfileId = currentUser.StudentProfile.Id;
-            tutorProfileId = targetUser.TutorProfile.Id;
+            studentProfileId = currentUser.StudentProfileId.Value;
+            tutorProfileId = targetUser.TutorProfileId.Value;
+            currentIsStudent = true;
         }
         else if (currentUser.Role == UserRole.Tutor && targetUser.Role == UserRole.Student)
         {
-            if (currentUser.TutorProfile == null)
+            if (!currentUser.TutorProfileId.HasValue)
                 throw new BadRequestException("Current user tutor profile is missing.");
-            if (targetUser.StudentProfile == null)
+            if (!targetUser.StudentProfileId.HasValue)
                 throw new BadRequestException("Target student profile is missing.");
 
-            studentProfileId = targetUser.StudentProfile.Id;
-            tutorProfileId = currentUser.TutorProfile.Id;
+            studentProfileId = targetUser.StudentProfileId.Value;
+            tutorProfileId = currentUser.TutorProfileId.Value;
+            currentIsStudent = false;
         }
-        else if (currentUser.StudentProfile != null && targetUser.TutorProfile != null)
+        else if (currentUser.StudentProfileId.HasValue && targetUser.TutorProfileId.HasValue)
         {
-            studentProfileId = currentUser.StudentProfile.Id;
-            tutorProfileId = targetUser.TutorProfile.Id;
+            studentProfileId = currentUser.StudentProfileId.Value;
+            tutorProfileId = targetUser.TutorProfileId.Value;
+            currentIsStudent = true;
         }
-        else if (currentUser.TutorProfile != null && targetUser.StudentProfile != null)
+        else if (currentUser.TutorProfileId.HasValue && targetUser.StudentProfileId.HasValue)
         {
-            studentProfileId = targetUser.StudentProfile.Id;
-            tutorProfileId = currentUser.TutorProfile.Id;
+            studentProfileId = targetUser.StudentProfileId.Value;
+            tutorProfileId = currentUser.TutorProfileId.Value;
+            currentIsStudent = false;
         }
         else
         {
             throw new BadRequestException("A conversation can only be created between a student and a tutor.");
         }
 
-        // Check if existing conversation exists
-        var conversation = await _dbContext.Conversations
-            .Include(c => c.StudentProfile).ThenInclude(sp => sp.User)
-            .Include(c => c.TutorProfile).ThenInclude(tp => tp.User)
-            .FirstOrDefaultAsync(c => c.StudentProfileId == studentProfileId && c.TutorProfileId == tutorProfileId, cancellationToken);
-
-        if (conversation != null)
+        // Return existing conversation with latest message & unread count derived from Messages.
+        var existing = await LoadExistingConversationAsync(studentProfileId, tutorProfileId, currentUserId, cancellationToken);
+        if (existing != null)
         {
-            return MapToDto(conversation, currentUserId);
+            return existing;
         }
 
         if (currentUser.Status != AccountStatus.Active)
@@ -114,17 +127,11 @@ public class GetOrCreateConversationCommandHandler : IRequestHandler<GetOrCreate
             throw new BadRequestException("Cannot start a new conversation with an inactive user.");
         }
 
-        var studentProfile = currentUser.StudentProfile?.Id == studentProfileId ? currentUser.StudentProfile : targetUser.StudentProfile;
-        var tutorProfile = currentUser.TutorProfile?.Id == tutorProfileId ? currentUser.TutorProfile : targetUser.TutorProfile;
-
-        // Try creating new conversation with concurrency retry (catch unique violation)
         var newConversation = new Conversation
         {
             Id = Guid.NewGuid(),
             StudentProfileId = studentProfileId,
-            StudentProfile = studentProfile!,
             TutorProfileId = tutorProfileId,
-            TutorProfile = tutorProfile!,
             CreatedAt = _clock.UtcNow
         };
 
@@ -136,37 +143,96 @@ public class GetOrCreateConversationCommandHandler : IRequestHandler<GetOrCreate
         }
         catch (DbUpdateException ex) when (ex.IsUniqueViolation(DbUpdateExceptionExtensions.ConversationsParticipantsIndex))
         {
-            // Race condition: another request created the same participant pair concurrently
+            // Race condition: another request created the same participant pair concurrently.
             _dbContext.Conversations.Entry(newConversation).State = EntityState.Detached;
-            newConversation = await _dbContext.Conversations
-                .Include(c => c.StudentProfile).ThenInclude(sp => sp.User)
-                .Include(c => c.TutorProfile).ThenInclude(tp => tp.User)
-                .FirstAsync(c => c.StudentProfileId == studentProfileId && c.TutorProfileId == tutorProfileId, cancellationToken);
-
-            return MapToDto(newConversation, currentUserId);
+            return await LoadExistingConversationAsync(studentProfileId, tutorProfileId, currentUserId, cancellationToken)
+                ?? throw new NotFoundException("Conversation", studentProfileId);
         }
 
-        return MapToDto(newConversation, currentUserId);
-    }
+        var studentUser = currentIsStudent ? currentUser : targetUser;
+        var tutorUser = currentIsStudent ? targetUser : currentUser;
 
-    private static ConversationDto MapToDto(Conversation conversation, Guid currentUserId)
-    {
         return new ConversationDto
         {
-            Id = conversation.Id,
-            StudentProfileId = conversation.StudentProfileId,
-            StudentUserId = conversation.StudentProfile?.UserId ?? Guid.Empty,
-            StudentName = conversation.StudentProfile?.User?.FullName ?? string.Empty,
-            StudentAvatarUrl = conversation.StudentProfile?.User?.AvatarUrl,
-            TutorProfileId = conversation.TutorProfileId,
-            TutorUserId = conversation.TutorProfile?.UserId ?? Guid.Empty,
-            TutorName = conversation.TutorProfile?.User?.FullName ?? string.Empty,
-            TutorAvatarUrl = conversation.TutorProfile?.User?.AvatarUrl,
-            CreatedAt = conversation.CreatedAt,
-            LastMessageId = conversation.LastMessageId,
-            LastMessageAt = conversation.LastMessageAt,
-            LastMessagePreview = conversation.LastMessagePreview,
+            Id = newConversation.Id,
+            StudentProfileId = studentProfileId,
+            StudentUserId = studentUser.Id,
+            StudentName = studentUser.FullName ?? string.Empty,
+            StudentAvatarUrl = studentUser.AvatarUrl,
+            TutorProfileId = tutorProfileId,
+            TutorUserId = tutorUser.Id,
+            TutorName = tutorUser.FullName ?? string.Empty,
+            TutorAvatarUrl = tutorUser.AvatarUrl,
+            CreatedAt = newConversation.CreatedAt,
+            LastMessageId = null,
+            LastMessageAt = null,
+            LastMessagePreview = null,
             UnreadCount = 0
+        };
+    }
+
+    private async Task<ConversationDto?> LoadExistingConversationAsync(
+        Guid studentProfileId,
+        Guid tutorProfileId,
+        Guid currentUserId,
+        CancellationToken cancellationToken)
+    {
+        var row = await _dbContext.Conversations
+            .AsNoTracking()
+            .Where(c => c.StudentProfileId == studentProfileId && c.TutorProfileId == tutorProfileId)
+            .Select(c => new
+            {
+                c.Id,
+                c.StudentProfileId,
+                StudentUserId = c.StudentProfile != null ? c.StudentProfile.UserId : Guid.Empty,
+                StudentName = c.StudentProfile != null && c.StudentProfile.User != null ? c.StudentProfile.User.FullName : string.Empty,
+                StudentAvatarUrl = c.StudentProfile != null && c.StudentProfile.User != null ? c.StudentProfile.User.AvatarUrl : null,
+                c.TutorProfileId,
+                TutorUserId = c.TutorProfile != null ? c.TutorProfile.UserId : Guid.Empty,
+                TutorName = c.TutorProfile != null && c.TutorProfile.User != null ? c.TutorProfile.User.FullName : string.Empty,
+                TutorAvatarUrl = c.TutorProfile != null && c.TutorProfile.User != null ? c.TutorProfile.User.AvatarUrl : null,
+                c.CreatedAt,
+                UnreadCount = _dbContext.Messages.Count(m =>
+                    m.ConversationId == c.Id && m.SenderUserId != currentUserId && !m.IsRead)
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (row == null)
+        {
+            return null;
+        }
+
+        var lastMessage = await _dbContext.Messages
+            .AsNoTracking()
+            .Where(m => m.ConversationId == row.Id)
+            .OrderByDescending(m => m.CreatedAt)
+            .ThenByDescending(m => m.Id)
+            .Select(m => new
+            {
+                m.Id,
+                m.CreatedAt,
+                Content = m.Content.Length > 100 ? m.Content.Substring(0, 100) : m.Content
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return new ConversationDto
+        {
+            Id = row.Id,
+            StudentProfileId = row.StudentProfileId,
+            StudentUserId = row.StudentUserId,
+            StudentName = row.StudentName,
+            StudentAvatarUrl = row.StudentAvatarUrl,
+            TutorProfileId = row.TutorProfileId,
+            TutorUserId = row.TutorUserId,
+            TutorName = row.TutorName,
+            TutorAvatarUrl = row.TutorAvatarUrl,
+            CreatedAt = row.CreatedAt,
+            LastMessageId = lastMessage?.Id,
+            LastMessageAt = lastMessage?.CreatedAt,
+            LastMessagePreview = lastMessage != null
+                ? ConversationDto.FormatPreview(lastMessage.Content)
+                : null,
+            UnreadCount = row.UnreadCount
         };
     }
 }

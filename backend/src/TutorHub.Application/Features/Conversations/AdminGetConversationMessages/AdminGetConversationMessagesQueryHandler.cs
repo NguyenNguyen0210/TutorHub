@@ -1,8 +1,8 @@
-using System.Text;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using TutorHub.Application.Abstractions.Auditing;
+using TutorHub.Application.Common.Models;
 using TutorHub.Application.Features.Conversations.DTOs;
 using TutorHub.Domain.Enums;
 
@@ -48,11 +48,12 @@ public class AdminGetConversationMessagesQueryHandler : IRequestHandler<AdminGet
         var scope = await ConversationInvestigationScope.CreateAsync(_dbContext, request.DisputeId, request.ReportId, request.FromDate, request.ToDate, cancellationToken);
         var adminUserId = _currentUserService.UserId.Value;
 
-        var conversation = await _dbContext.Conversations
+        var existsInScope = await _dbContext.Conversations
             .AsNoTracking()
-            .Where(scope.Match).FirstOrDefaultAsync(c => c.Id == request.ConversationId, cancellationToken);
+            .Where(scope.Match)
+            .AnyAsync(c => c.Id == request.ConversationId, cancellationToken);
 
-        if (conversation == null)
+        if (!existsInScope)
         {
             throw new NotFoundException($"Conversation with ID '{request.ConversationId}' not found.");
         }
@@ -69,50 +70,41 @@ public class AdminGetConversationMessagesQueryHandler : IRequestHandler<AdminGet
             .AsNoTracking()
             .Where(m => m.ConversationId == request.ConversationId && m.CreatedAt >= scope.From && m.CreatedAt < scope.To);
 
-        if (!string.IsNullOrWhiteSpace(request.Cursor))
+        if (TimeGuidCursor.TryDecode(request.Cursor, out var time, out var cursorId) && time is DateTime cursorCreatedAt)
         {
-            if (TryParseCursor(request.Cursor, out var cursorCreatedAt, out var cursorId))
-            {
-                query = query.Where(m => 
-                    m.CreatedAt < cursorCreatedAt ||
-                    (m.CreatedAt == cursorCreatedAt && m.Id.CompareTo(cursorId) < 0));
-            }
+            query = query.Where(m =>
+                m.CreatedAt < cursorCreatedAt ||
+                (m.CreatedAt == cursorCreatedAt && m.Id.CompareTo(cursorId) < 0));
         }
 
         var pageSize = Math.Clamp(request.PageSize, 1, 100);
 
-        var messages = await query
+        var projected = await query
             .OrderByDescending(m => m.CreatedAt)
             .ThenByDescending(m => m.Id)
             .Take(pageSize + 1)
-            .Include(m => m.SenderUser)
+            .Select(m => new MessageDto
+            {
+                Id = m.Id,
+                ConversationId = m.ConversationId,
+                SenderUserId = m.SenderUserId,
+                SenderName = m.SenderUser != null ? m.SenderUser.FullName : string.Empty,
+                SenderAvatarUrl = m.SenderUser != null ? m.SenderUser.AvatarUrl : null,
+                Content = m.Content,
+                IsRead = m.IsRead,
+                ReadAt = m.ReadAt,
+                CreatedAt = m.CreatedAt
+            })
             .ToListAsync(cancellationToken);
 
-        var hasMore = messages.Count > pageSize;
-        var items = messages.Take(pageSize).ToList();
-
-        var dtos = items.Select(m => new MessageDto
-        {
-            Id = m.Id,
-            ConversationId = m.ConversationId,
-            SenderUserId = m.SenderUserId,
-            SenderName = m.SenderUser?.FullName ?? string.Empty,
-            SenderAvatarUrl = m.SenderUser?.AvatarUrl,
-            Content = m.Content,
-            AttachmentKey = m.AttachmentKey,
-            AttachmentName = m.AttachmentName,
-            AttachmentContentType = m.AttachmentContentType,
-            AttachmentSize = m.AttachmentSize,
-            IsRead = m.IsRead,
-            ReadAt = m.ReadAt,
-            CreatedAt = m.CreatedAt
-        }).ToList();
+        var hasMore = projected.Count > pageSize;
+        var dtos = hasMore ? projected.Take(pageSize).ToList() : projected;
 
         string? nextCursor = null;
-        if (hasMore && items.Count > 0)
+        if (hasMore && dtos.Count > 0)
         {
-            var lastItem = items[^1];
-            nextCursor = CreateCursor(lastItem.CreatedAt, lastItem.Id);
+            var lastItem = dtos[^1];
+            nextCursor = TimeGuidCursor.Encode(lastItem.CreatedAt, lastItem.Id);
         }
 
         await _audit.LogAsync(action: "ADMIN_CONVERSATION_INSPECTED", entityName: "Conversation",
@@ -122,35 +114,5 @@ public class AdminGetConversationMessagesQueryHandler : IRequestHandler<AdminGet
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         return CursorPagedResult<MessageDto>.Create(dtos, nextCursor, hasMore);
-    }
-
-    private static string CreateCursor(DateTime createdAt, Guid id)
-    {
-        var raw = $"{createdAt.Ticks}_{id}";
-        return Convert.ToBase64String(Encoding.UTF8.GetBytes(raw));
-    }
-
-    private static bool TryParseCursor(string cursor, out DateTime createdAt, out Guid id)
-    {
-        createdAt = DateTime.MinValue;
-        id = Guid.Empty;
-        try
-        {
-            var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(cursor));
-            var parts = decoded.Split('_');
-            if (parts.Length != 2) return false;
-
-            if (long.TryParse(parts[0], out var ticks))
-            {
-                createdAt = new DateTime(ticks, DateTimeKind.Utc);
-                return Guid.TryParse(parts[1], out id);
-            }
-
-            return false;
-        }
-        catch
-        {
-            return false;
-        }
     }
 }

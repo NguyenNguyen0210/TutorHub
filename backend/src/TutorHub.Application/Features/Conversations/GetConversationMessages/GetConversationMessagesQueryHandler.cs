@@ -27,22 +27,23 @@ public class GetConversationMessagesQueryHandler : IRequestHandler<GetConversati
 
         var currentUserId = _currentUserService.UserId.Value;
 
-        var conversation = await _dbContext.Conversations
-            .Include(c => c.StudentProfile)
-            .Include(c => c.TutorProfile)
+        var participants = await _dbContext.Conversations
             .AsNoTracking()
-            .FirstOrDefaultAsync(c => c.Id == request.ConversationId, cancellationToken);
+            .Where(c => c.Id == request.ConversationId)
+            .Select(c => new
+            {
+                StudentUserId = c.StudentProfile != null ? c.StudentProfile.UserId : Guid.Empty,
+                TutorUserId = c.TutorProfile != null ? c.TutorProfile.UserId : Guid.Empty
+            })
+            .FirstOrDefaultAsync(cancellationToken);
 
-        if (conversation == null)
+        if (participants == null)
         {
             throw new NotFoundException($"Conversation with ID '{request.ConversationId}' not found.");
         }
 
-        // Participant Authorization check
-        var isStudent = conversation.StudentProfile != null && conversation.StudentProfile.UserId == currentUserId;
-        var isTutor = conversation.TutorProfile != null && conversation.TutorProfile.UserId == currentUserId;
-
-        if (!isStudent && !isTutor)
+        // Participant authorization check
+        if (participants.StudentUserId != currentUserId && participants.TutorUserId != currentUserId)
         {
             throw new ForbiddenException("You are not authorized to view messages in this conversation.");
         }
@@ -60,37 +61,31 @@ public class GetConversationMessagesQueryHandler : IRequestHandler<GetConversati
 
         var pageSize = Math.Clamp(request.PageSize, 1, 100);
 
-        var messages = await query
+        var projected = await query
             .OrderByDescending(m => m.CreatedAt)
             .ThenByDescending(m => m.Id)
             .Take(pageSize + 1)
-            .Include(m => m.SenderUser)
+            .Select(m => new MessageDto
+            {
+                Id = m.Id,
+                ConversationId = m.ConversationId,
+                SenderUserId = m.SenderUserId,
+                SenderName = m.SenderUser != null ? m.SenderUser.FullName : string.Empty,
+                SenderAvatarUrl = m.SenderUser != null ? m.SenderUser.AvatarUrl : null,
+                Content = m.Content,
+                IsRead = m.IsRead,
+                ReadAt = m.ReadAt,
+                CreatedAt = m.CreatedAt
+            })
             .ToListAsync(cancellationToken);
 
-        var hasMore = messages.Count > pageSize;
-        var items = messages.Take(pageSize).ToList();
-
-        var dtos = items.Select(m => new MessageDto
-        {
-            Id = m.Id,
-            ConversationId = m.ConversationId,
-            SenderUserId = m.SenderUserId,
-            SenderName = m.SenderUser?.FullName ?? string.Empty,
-            SenderAvatarUrl = m.SenderUser?.AvatarUrl,
-            Content = m.Content,
-            AttachmentKey = m.AttachmentKey,
-            AttachmentName = m.AttachmentName,
-            AttachmentContentType = m.AttachmentContentType,
-            AttachmentSize = m.AttachmentSize,
-            IsRead = m.IsRead,
-            ReadAt = m.ReadAt,
-            CreatedAt = m.CreatedAt
-        }).ToList();
+        var hasMore = projected.Count > pageSize;
+        var dtos = hasMore ? projected.Take(pageSize).ToList() : projected;
 
         string? nextCursor = null;
-        if (hasMore && items.Count > 0)
+        if (hasMore && dtos.Count > 0)
         {
-            var lastItem = items[^1];
+            var lastItem = dtos[^1];
             nextCursor = TimeGuidCursor.Encode(lastItem.CreatedAt, lastItem.Id);
         }
 
