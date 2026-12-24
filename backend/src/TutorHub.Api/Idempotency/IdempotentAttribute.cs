@@ -29,23 +29,16 @@ public class IdempotentAttribute : Attribute, IAsyncActionFilter, IAsyncResource
     /// Retention time in hours for the cached response (defaults to 24 hours).
     /// </summary>
     public int ExpirationHours { get; set; } = 24;
-    public bool RequireKey { get; set; }
 
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
         var httpContext = context.HttpContext;
 
-        // Check for idempotency key in headers (optional opt-in)
         if (!httpContext.Request.Headers.TryGetValue(IdempotencyKeyHeader, out var keyVal) &&
             !httpContext.Request.Headers.TryGetValue(AltIdempotencyKeyHeader, out keyVal))
         {
-            if (RequireKey)
-            {
-                context.Result = new BadRequestObjectResult(ApiResponse<object>.FailureResult(
-                    "Idempotency-Key header is required for this operation."));
-                return;
-            }
-            await next();
+            context.Result = new BadRequestObjectResult(ApiResponse<object>.FailureResult(
+                "Idempotency-Key header is required for this operation."));
             return;
         }
 
@@ -58,7 +51,7 @@ public class IdempotentAttribute : Attribute, IAsyncActionFilter, IAsyncResource
         }
 
         Guid? userId = null;
-        var sub = httpContext.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        var sub = httpContext.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? httpContext.User.FindFirst("sub")?.Value;
         if (Guid.TryParse(sub, out var parsedUserId))
         {
             userId = parsedUserId;

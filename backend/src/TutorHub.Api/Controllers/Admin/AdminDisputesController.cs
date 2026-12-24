@@ -85,7 +85,7 @@ public class AdminDisputesController : ControllerBase
         Ok(ApiResponse<AdminDisputeSummaryDto>.SuccessResult(await _sender.Send(new AdminDisputeSummaryQuery(), cancellationToken)));
 
     [HttpPost("{id:guid}/resolve")]
-    [TutorHub.Api.Idempotency.Idempotent(RequireKey = true)]
+    [TutorHub.Api.Idempotency.Idempotent]
     [ProducesResponseType(typeof(ApiResponse<DisputeDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> ResolveDispute(
         [FromRoute] Guid id,

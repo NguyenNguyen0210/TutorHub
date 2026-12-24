@@ -217,7 +217,7 @@ public class AdminController : ControllerBase
     /// Complete a processing withdrawal request and finalize payout (Admin only).
     /// </summary>
     [HttpPost("withdrawals/{id:guid}/complete")]
-    [TutorHub.Api.Idempotency.Idempotent(RequireKey = true)]
+    [TutorHub.Api.Idempotency.Idempotent]
     [ProducesResponseType(typeof(ApiResponse<WithdrawalDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]

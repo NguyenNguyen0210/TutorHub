@@ -93,7 +93,7 @@ public class InitiatePaymentCommandHandler : IRequestHandler<InitiatePaymentComm
             expireAt = booking.HoldingExpiresAt.Value;
 
             // Keep every gateway attempt so a delayed callback can always be found.
-            _context.Transactions.Add(new Transaction
+            var attempt = new Transaction
             {
                 Id = Guid.NewGuid(),
                 BookingId = bookingId,
@@ -104,8 +104,10 @@ public class InitiatePaymentCommandHandler : IRequestHandler<InitiatePaymentComm
                 PayoutAmount = totalPrice,
                 PaymentGatewayRef = merchantRef,
                 CreatedAt = createdAt
-            });
+            };
+            _context.Transactions.Add(attempt);
 
+            if (_context.CurrentRequest is { } intent) intent.ResultId = attempt.Id;
             await _context.SaveChangesAsync(cancellationToken);
 
             if (transaction != null)

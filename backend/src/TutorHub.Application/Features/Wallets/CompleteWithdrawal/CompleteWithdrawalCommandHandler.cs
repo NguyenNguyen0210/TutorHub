@@ -149,6 +149,7 @@ public class CompleteWithdrawalCommandHandler : IRequestHandler<CompleteWithdraw
                     new MoneyDto(withdrawal.Amount)), cancellationToken);
             }
 
+            if (_context.CurrentRequest is { } intent) intent.ResultId = withdrawal.Id;
             await _context.SaveChangesAsync(cancellationToken);
             if (tx is not null) await tx.CommitAsync(cancellationToken);
             await _notifications.SendAsync(messages, cancellationToken);

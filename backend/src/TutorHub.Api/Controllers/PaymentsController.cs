@@ -27,7 +27,7 @@ public class PaymentsController : ControllerBase
     /// </summary>
     [Authorize(Roles = "Student")]
     [HttpPost("vnpay/create-url")]
-    [Idempotent(RequireKey = true, ExpirationHours = 1)]
+    [Idempotent(ExpirationHours = 1)]
     [ProducesResponseType(typeof(ApiResponse<PaymentRedirectDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
@@ -54,7 +54,7 @@ public class PaymentsController : ControllerBase
     /// </summary>
     [Authorize(Roles = "Student")]
     [HttpPost("{bookingId:guid}/wallet")]
-    [Idempotent(RequireKey = true)]
+    [Idempotent]
     [ProducesResponseType(typeof(ApiResponse<PayBookingFromWalletResultDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]

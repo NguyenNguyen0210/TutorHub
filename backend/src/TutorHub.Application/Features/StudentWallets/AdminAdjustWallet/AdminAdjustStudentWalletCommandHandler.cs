@@ -87,6 +87,7 @@ public class AdminAdjustStudentWalletCommandHandler : IRequestHandler<AdminAdjus
                 NewValuesJson = JsonSerializer.Serialize(new { AvailableBalance = balanceAfter, request.Amount, request.Direction, request.Reason, request.ReferenceId, LedgerId = ledger.Id })
             });
 
+            if (_context.CurrentRequest is { } intent) intent.ResultId = ledger.Id;
             await _context.SaveChangesAsync(cancellationToken);
             if (tx is not null) await tx.CommitAsync(cancellationToken);
 
