@@ -1,5 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useAuthStore } from '@/features/auth/store/authStore';
 import walletService from '@/features/tutor-wallets/api/wallet.service';
+import { tutorWalletKeys, useTutorPayoutAccount } from '@/features/tutor-wallets/hooks/useTutorWallet';
 import { DEFAULT_BANK_CODE, findBank, VIETNAM_BANKS } from '@/shared/config/vietnamBanks';
 import {
   isPayoutAccountComplete,
@@ -41,50 +44,70 @@ export default function PayoutAccountForm({
   description = 'TutorHub chuyển thu nhập về tài khoản này khi bạn yêu cầu rút tiền.',
 }) {
   const toast = useToast();
-  const [account, setAccount] = useState(initialAccount ?? null);
-  const [loading, setLoading] = useState(initialAccount === undefined);
-  const [loadError, setLoadError] = useState(null);
-  const [editing, setEditing] = useState(false);
+  const queryClient = useQueryClient();
+  const userId = useAuthStore((s) => s.user?.id ?? s.user?.userId ?? null);
+  const shouldFetch = initialAccount === undefined;
+  const accountQuery = useTutorPayoutAccount(userId, { enabled: shouldFetch, retry: false });
+
+  const [savedAccount, setSavedAccount] = useState(undefined);
+  const resolvedAccount = savedAccount !== undefined
+    ? savedAccount
+    : shouldFetch
+      ? (accountQuery.data ?? null)
+      : initialAccount;
+  const loading = shouldFetch && savedAccount === undefined && accountQuery.isPending;
+  const loadError = shouldFetch && savedAccount === undefined && accountQuery.isError ? accountQuery.error : null;
+
+  const [editing, setEditing] = useState(() => !shouldFetch && !isPayoutAccountComplete(initialAccount));
   const [draft, setDraft] = useState(() => draftFromAccount(initialAccount));
   const [touched, setTouched] = useState({});
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
+  const dirtyRef = useRef(false);
+  const initializedRef = useRef(!shouldFetch);
 
   useEffect(() => {
-    if (initialAccount !== undefined) {
-      setAccount(initialAccount);
-      setEditing(!isPayoutAccountComplete(initialAccount));
-      setDraft(draftFromAccount(initialAccount));
-      setLoading(false);
-      return undefined;
+    setSavedAccount(undefined);
+    dirtyRef.current = false;
+    initializedRef.current = !shouldFetch;
+  }, [userId, shouldFetch]);
+
+  useEffect(() => {
+    if (!shouldFetch) {
+      setSavedAccount(undefined);
     }
+  }, [shouldFetch, initialAccount]);
 
-    let cancelled = false;
-    setLoading(true);
-    walletService.getPayoutAccount()
-      .then(data => {
-        if (cancelled) return;
-        setAccount(data);
-        setDraft(draftFromAccount(data));
-        setEditing(!isPayoutAccountComplete(data));
-        setLoadError(null);
-      })
-      .catch(err => { if (!cancelled) setLoadError(err); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [initialAccount]);
+  useEffect(() => {
+    if (loading || loadError) return;
+    // Preserve in-progress edits across background query refetches.
+    if (dirtyRef.current) return;
+    if (!initializedRef.current) {
+      initializedRef.current = true;
+      setDraft(draftFromAccount(resolvedAccount));
+      setEditing(!isPayoutAccountComplete(resolvedAccount));
+      return;
+    }
+    if (!editing) {
+      setDraft(draftFromAccount(resolvedAccount));
+      setEditing(!isPayoutAccountComplete(resolvedAccount));
+    }
+  }, [loading, loadError, resolvedAccount, editing]);
 
+  const account = resolvedAccount;
   const complete = isPayoutAccountComplete(account);
   const payload = payoutAccountPayload(draft);
   const errors = validatePayoutAccount(payload);
   const fieldError = key => (touched[key] ? errors[key] : undefined);
   const change = (key, value) => {
+    dirtyRef.current = true;
     setDraft(previous => ({ ...previous, [key]: value }));
     setSaveError('');
   };
   const blur = key => setTouched(previous => ({ ...previous, [key]: true }));
 
   const startEditing = () => {
+    dirtyRef.current = false;
     setDraft(draftFromAccount(account));
     setTouched({});
     setSaveError('');
@@ -92,6 +115,7 @@ export default function PayoutAccountForm({
   };
 
   const cancelEditing = () => {
+    dirtyRef.current = false;
     setDraft(draftFromAccount(account));
     setTouched({});
     setSaveError('');
@@ -103,12 +127,19 @@ export default function PayoutAccountForm({
     setTouched({ bankName: true, accountNumber: true, accountHolderName: true });
     if (Object.keys(errors).length) return;
 
+    const ownerId = userId;
     setSaving(true);
     setSaveError('');
     try {
       const updated = await walletService.updatePayoutAccount(payload);
       const next = updated ?? payload;
-      setAccount(next);
+      const currentOwner = useAuthStore.getState().user?.id ?? useAuthStore.getState().user?.userId ?? null;
+      if (ownerId && currentOwner === ownerId) {
+        queryClient.setQueryData(tutorWalletKeys.payoutAccount(ownerId), next);
+      }
+      dirtyRef.current = false;
+      setSavedAccount(next);
+      setDraft(draftFromAccount(next));
       setEditing(false);
       setTouched({});
       onSaved?.(next);
@@ -133,8 +164,9 @@ export default function PayoutAccountForm({
   }
 
   if (loadError) {
-    return <Callout variant="danger" icon={<Icon name="report_problem" size="sm" />}>
-      Chưa tải được tài khoản nhận tiền. Vui lòng tải lại trang hoặc thử lại sau.
+    return <Callout variant="danger" icon={<Icon name="report_problem" size="sm" />}
+      action={<Button type="button" variant="outline" size="sm" onClick={() => accountQuery.refetch()}>Thử lại</Button>}>
+      Chưa tải được tài khoản nhận tiền. Vui lòng thử lại.
     </Callout>;
   }
 

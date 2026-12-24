@@ -5,8 +5,8 @@ import chatService from '@/features/conversations/api/chat.service';
 import { useToast } from '@/shared/components/ui/Toast';
 import { summarizeTuition } from '@/features/bookings/utils/studentDashboard';
 import dayjs from 'dayjs';
-import enrollmentService from '@/features/enrollments/api/enrollment.service';
-import sessionService from '@/features/sessions/api/session.service';
+import { useMyEnrollments } from '@/features/enrollments/hooks/useMyEnrollments';
+import { useMySessions } from '@/features/sessions/hooks/useMySessions';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import { formatDateTime } from '@/shared/utils/formatters';
 import Money from '@/shared/components/ui/Money';
@@ -24,47 +24,30 @@ import StretchedCardLink from '@/shared/components/ui/StretchedCardLink';
 /** Bàn học của học viên — lớp học, lịch sắp tới và tiến độ học tập. */
 export default function StudentDashboard() {
   const { user } = useAuthStore();
+  const userId = user?.id ?? user?.userId ?? null;
   const navigate = useNavigate();
   const toast = useToast();
   const [openingTutorId, setOpeningTutorId] = useState(null);
 
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [enrollments, setEnrollments] = useState([]);
-  const [sessions, setSessions] = useState([]);
+  const enrollmentsQuery = useMyEnrollments(userId, { retry: false });
+  const sessionsQuery = useMySessions(userId, { retry: false });
 
-  useEffect(() => {
-    let isMounted = true;
-    async function loadData() {
-      try {
-        setLoading(true);
-        const [enrollmentRes, sessionList] = await Promise.all([
-          enrollmentService.getAllMyEnrollments(),
-          sessionService.getMySessions(),
-        ]);
-        if (!isMounted) return;
-
-        const calendar = Array.isArray(sessionList) ? sessionList : [];
-        setEnrollments(enrollmentRes?.items || []);
-        setError(null);
-
-        // `SessionCalendarDto` đã mang `gracePeriodEndsAt` / `hasIssueReport`,
-        // nên không cần gọi `getSessionById` cho từng buổi AwaitingPayout nữa.
-        setSessions(calendar);
-      } catch (err) {
-        if (isMounted) {
-          setError(err);
-        }
-      } finally {
-        if (isMounted) setLoading(false);
-      }
-    }
-
-    loadData();
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+  const enrollments = useMemo(
+    () => enrollmentsQuery.data?.items || [],
+    [enrollmentsQuery.data],
+  );
+  // `SessionCalendarDto` đã mang `gracePeriodEndsAt` / `hasIssueReport`,
+  // nên không cần gọi `getSessionById` cho từng buổi AwaitingPayout nữa.
+  const sessions = useMemo(
+    () => (Array.isArray(sessionsQuery.data) ? sessionsQuery.data : []),
+    [sessionsQuery.data],
+  );
+  const loading = Boolean(userId) && (enrollmentsQuery.isPending || sessionsQuery.isPending);
+  const error = (!enrollmentsQuery.data && enrollmentsQuery.error) || (!sessionsQuery.data && sessionsQuery.error);
+  const retryFailed = () => {
+    if (enrollmentsQuery.isError || !enrollmentsQuery.data) void enrollmentsQuery.refetch();
+    if (sessionsQuery.isError || !sessionsQuery.data) void sessionsQuery.refetch();
+  };
 
   const [clock, setClock] = useState(() => Date.now());
   useEffect(() => {
@@ -178,7 +161,7 @@ export default function StudentDashboard() {
     );
   }
   if (error) {
-    return <div className="py-12"><ErrorState error={error} title="Không thể tải Bàn học của bạn" onRetry={() => window.location.reload()} /></div>;
+    return <div className="py-12"><ErrorState error={error} title="Không thể tải Bàn học của bạn" onRetry={retryFailed} /></div>;
   }
 
   return (

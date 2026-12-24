@@ -6,7 +6,7 @@ import StatePanel from './StatePanel';
 import { userFacingError } from '@/shared/utils/userFacingError';
 import { getErrorPresentation } from '@/shared/utils/errorPresentation';
 
-export default function ErrorState({ error, title, message, onRetry, backPath, backLabel = 'Quay lại', className, showTechnicalDetails = false }) {
+export default function ErrorState({ error, title, message, onRetry, retryDisabled = false, backPath, backLabel = 'Quay lại', className, showTechnicalDetails = false }) {
   const state = getErrorPresentation(error);
   const destination = backPath || (state.kind === 'unauthorized' ? '/auth/login' : !state.canRetry || !onRetry ? '/' : null);
   const destinationLabel = backPath ? backLabel : state.kind === 'unauthorized' ? 'Đăng nhập' : 'Về trang tìm gia sư';
@@ -14,7 +14,7 @@ export default function ErrorState({ error, title, message, onRetry, backPath, b
   return (
     <StatePanel title={title || state.title} description={userFacingError(message || error, state.message)} icon={state.icon} alert className={className}
       actions={<>
-        {onRetry && state.canRetry && <Button onClick={onRetry} icon={<Icon name="refresh" size="sm" />}>Thử lại</Button>}
+        {onRetry && state.canRetry && <Button onClick={onRetry} disabled={retryDisabled} icon={<Icon name="refresh" size="sm" />}>Thử lại</Button>}
         {destination && <Button as={Link} to={destination} variant={onRetry && state.canRetry ? 'outline' : 'primary'}>{destinationLabel}</Button>}
       </>}
     >

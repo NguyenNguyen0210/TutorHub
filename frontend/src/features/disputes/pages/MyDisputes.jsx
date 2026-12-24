@@ -14,12 +14,13 @@ import { DISPUTE_FILTERS, filterDisputes } from '@/features/disputes/utils/dispu
 
 export default function MyDisputes() {
   const { user } = useAuthStore();
+  const userId = user?.id ?? user?.userId ?? null;
   const isTutor = user?.role === 'Tutor';
   const dashboardPath = isTutor ? '/tutor/dashboard' : '/student/dashboard';
   const [params, setParams] = useSearchParams();
   const filter = ['Open', 'review', 'closed', 'active'].includes(params.get('status')) ? params.get('status') : 'all';
   const search = params.get('q') || '';
-  const query = useQuery({ queryKey: ['my-disputes', user?.id || user?.userId], queryFn: disputeService.getMyDisputes, staleTime: 0 });
+  const query = useQuery({ queryKey: ['my-disputes', userId], queryFn: disputeService.getMyDisputes, enabled: Boolean(userId), staleTime: 0 });
   const allItems = query.data || [];
   const items = filterDisputes(allItems, filter, search);
   const change = (key, value) => setParams(previous => {

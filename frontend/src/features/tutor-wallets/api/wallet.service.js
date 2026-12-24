@@ -48,14 +48,14 @@ function normalizePaged(raw, normalizeItem) {
 
 export const walletService = {
   /** GET /wallets/me → WalletDto */
-  async getMyWallet() {
-    const res = await api.get('/wallets/me');
+  async getMyWallet({ signal } = {}) {
+    const res = await api.get('/wallets/me', signal ? { signal } : undefined);
     return normalizeWallet(res);
   },
 
   /** GET /wallets/me/payout-account → TutorPayoutAccountDto */
-  async getPayoutAccount() {
-    const res = await api.get('/wallets/me/payout-account');
+  async getPayoutAccount({ signal } = {}) {
+    const res = await api.get('/wallets/me/payout-account', signal ? { signal } : undefined);
     return res ?? null;
   },
 
@@ -70,11 +70,12 @@ export const walletService = {
   /**
    * GET /wallets/me/withdrawals → PagedResult<WithdrawalDto>
    */
-  async getWithdrawals({ status = null, pageNumber = 1, pageSize = 10, forRecovery = false } = {}) {
+  async getWithdrawals({ status = null, pageNumber = 1, pageSize = 10, recordId = null, signal } = {}) {
     const params = { pageNumber, pageSize };
     if (status) params.status = status;
-    const res = await api.get('/wallets/me/withdrawals', { params });
-    return forRecovery ? res : normalizePaged(res, (item) => item);
+    if (recordId) params.recordId = recordId;
+    const res = await api.get('/wallets/me/withdrawals', signal ? { params, signal } : { params });
+    return normalizePaged(res, (item) => item);
   },
 
   /**
@@ -88,13 +89,14 @@ export const walletService = {
 
   /**
    * GET /wallets/me/statement → PagedResult<WalletTransactionDto>
-   * Params: { fromDate, toDate, pageNumber, pageSize }
+   * Params: { fromDate, toDate, pageNumber, pageSize, recordId }
    */
-  async getWalletStatement({ fromDate = null, toDate = null, pageNumber = 1, pageSize = 20 } = {}) {
+  async getWalletStatement({ fromDate = null, toDate = null, pageNumber = 1, pageSize = 20, recordId = null, signal } = {}) {
     const params = { pageNumber, pageSize };
     if (fromDate) params.fromDate = fromDate;
     if (toDate) params.toDate = toDate;
-    const res = await api.get('/wallets/me/statement', { params });
+    if (recordId) params.recordId = recordId;
+    const res = await api.get('/wallets/me/statement', signal ? { params, signal } : { params });
     return res;
   },
 };

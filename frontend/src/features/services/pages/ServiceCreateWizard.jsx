@@ -2,9 +2,13 @@ import { userFacingError } from '@/shared/utils/userFacingError';
 import { resolveServiceCover } from '@/features/services/utils/serviceCover';
 import { resolveServiceDemoVideo } from '@/features/services/utils/serviceVideoUpload';
 import { CoverPreview } from '@/features/services/components/tutor/ServiceCoverPicker';
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
+import { useAuthStore } from '@/features/auth/store/authStore';
 import tutorService from '@/features/tutors/api/tutor.service';
+import { discoveryKeys } from '@/features/discovery/utils/marketplaceQueries';
+import { tutorKeys } from '@/features/tutors/utils/tutorQueries';
 import Money from '@/shared/components/ui/Money';
 import Button from '@/shared/components/ui/Button';
 import Icon from '@/shared/components/ui/Icon';
@@ -187,40 +191,40 @@ function WizardPreview({ formData, subjects }) {
 export default function ServiceCreateWizard() {
   const toast = useToast();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const userId = useAuthStore((s) => s.user?.id ?? s.user?.userId ?? null);
 
   const [step, setStep] = useState(1);
   const coverUpload = useRef(null);
   const videoUpload = useRef(null);
   const submitLock = useRef(false);
   const [formData, setFormData] = useState(() => createInitialFormState());
-  const [subjects, setSubjects] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [videoPercent, setVideoPercent] = useState(null);
   const [reached, setReached] = useState(1);
+
+  const subjectsQuery = useQuery({
+    queryKey: discoveryKeys.subjects({}),
+    queryFn: ({ signal }) => tutorService.getSubjects({}, { signal }),
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+
+  const subjects = useMemo(
+    () => (Array.isArray(subjectsQuery.data) ? subjectsQuery.data : []),
+    [subjectsQuery.data],
+  );
+  const loading = subjectsQuery.isPending;
+  const loadError = !subjectsQuery.data ? subjectsQuery.error : null;
 
   useEffect(() => {
     document.title = "Tạo gói học mới";
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const list = await tutorService.getSubjects();
-        if (cancelled) return;
-        const arr = Array.isArray(list) ? list : [];
-        setSubjects(arr);
-        setFormData((prev) => (prev.subjectId ? prev : { ...prev, subjectId: arr[0]?.id || '' }));
-      } catch (err) {
-        if (!cancelled) setLoadError(err);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, []);
+    if (!subjects.length) return;
+    setFormData((prev) => (prev.subjectId ? prev : { ...prev, subjectId: subjects[0]?.id || '' }));
+  }, [subjects]);
 
   const handleFieldChange = useCallback((field, value) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
@@ -257,12 +261,17 @@ export default function ServiceCreateWizard() {
       const coverImageUrl = await resolveServiceCover(formData, coverUpload);
       const trialVideoUrl = await resolveServiceDemoVideo(formData, videoUpload, setVideoPercent);
       const payload = buildServicePayload({ ...formData, coverImageUrl, trialVideoUrl }, { mode: 'create' });
+      const ownerId = userId;
       const created = await tutorService.createService(payload);
       if (publishAfterCreate && created?.id) {
         await tutorService.publishService(created.id);
         toast.success("Đã đăng gói học. Học viên có thể xem và đăng ký.");
       } else {
         toast.success("Đã lưu bản nháp gói học. Bạn có thể kiểm tra nội dung trước khi đăng.");
+      }
+      const currentUserId = useAuthStore.getState().user?.id ?? useAuthStore.getState().user?.userId ?? null;
+      if (ownerId && currentUserId === ownerId) {
+        await queryClient.invalidateQueries({ queryKey: tutorKeys.myServices(ownerId) });
       }
       navigate('/tutor/services');
     } catch (e) {
@@ -288,7 +297,7 @@ export default function ServiceCreateWizard() {
         <ErrorState
           error={loadError}
           title="Không thể tải dữ liệu tạo gói học"
-          onRetry={() => window.location.reload()}
+          onRetry={() => subjectsQuery.refetch()}
         />
       </div>
     );

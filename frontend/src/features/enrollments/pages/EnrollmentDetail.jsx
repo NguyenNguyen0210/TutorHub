@@ -1,8 +1,9 @@
 import { payoutPresentation } from '@/features/sessions/utils/payoutPresentation';
 import { sessionReportAction } from '@/features/sessions/utils/sessionReportAction';
 import { userFacingError } from '@/shared/utils/userFacingError';
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import chatService from '@/features/conversations/api/chat.service';
 import tutorService from '@/features/tutors/api/tutor.service';
 import { summarizeTuition } from '@/features/bookings/utils/studentDashboard';
@@ -10,6 +11,8 @@ import dayjs from 'dayjs';
 import { cn } from '@/shared/lib/cn';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import enrollmentService from '@/features/enrollments/api/enrollment.service';
+import { enrollmentKeys } from '@/features/enrollments/hooks/useMyEnrollments';
+import { invalidateAfterEnrollmentCancelled } from '@/features/bookings/utils/bookingQueries';
 import sessionService from '@/features/sessions/api/session.service';
 import { formatDateTime } from '@/shared/utils/formatters';
 import Money from '@/shared/components/ui/Money';
@@ -27,7 +30,6 @@ import { useToast } from '@/shared/components/ui/Toast';
 import StateBadge, { getStateMeta } from '@/shared/components/common/StateBadge';
 import StretchedCardLink from '@/shared/components/ui/StretchedCardLink';
 import { useConfirm } from '@/shared/components/ui/Dialog';
-import { useQueryClient } from '@tanstack/react-query';
 import disputeService from '@/features/disputes/api/dispute.service';
 import { MINIMUM_NOTICE_HOURS, TEACHING_ZONE, scheduleReturn } from '@/features/sessions/utils/tutorSchedule';
 import ReviewReplyForm from '@/features/reviews/components/ReviewReplyForm';
@@ -92,6 +94,7 @@ function EnrollmentDetailPage({ id }) {
   }, [copied]);
 
   const { role } = useAuthStore();
+  const userId = useAuthStore((s) => s.user?.id ?? s.user?.userId ?? null);
   const isTutor = role === 'Tutor';
   const location = useLocation();
   const scheduleContext = isTutor ? scheduleReturn(location.state) : null;
@@ -99,7 +102,30 @@ function EnrollmentDetailPage({ id }) {
   const backPath = scheduleContext || (isTutor ? '/tutor/schedule' : '/student/dashboard');
   const backLabel = isTutor ? 'Quay lại lịch dạy' : 'Quay lại bàn học';
 
-  const [enrollment, setEnrollment] = useState(null);
+  const enrollmentQuery = useQuery({
+    queryKey: enrollmentKeys.detail(userId, id),
+    queryFn: ({ signal }) => enrollmentService.getEnrollmentForDisplay(id, { signal }),
+    enabled: Boolean(userId && id),
+    retry: false,
+  });
+
+  const enrollment = enrollmentQuery.data ?? null;
+  const loading = Boolean(id) && enrollmentQuery.isPending;
+  const error = enrollmentQuery.error;
+
+  const reviewQuery = useQuery({
+    queryKey: enrollmentKeys.review(userId, id),
+    queryFn: async ({ signal }) => {
+      const existing = await enrollmentService.getReview(id, { signal }).catch(() => null);
+      return existing?.id ? existing : null;
+    },
+    enabled: Boolean(userId && id && enrollment?.status === 'Completed'),
+    retry: false,
+  });
+
+  const review = reviewQuery.data ?? null;
+  const reviewLoading = enrollment?.status === 'Completed' && reviewQuery.isPending;
+
   const [reportNow, setReportNow] = useState(Date.now);
   useEffect(() => {
     if (!Array.isArray(enrollment?.sessions)) return;
@@ -116,8 +142,6 @@ function EnrollmentDetailPage({ id }) {
       document.removeEventListener('visibilitychange', refresh);
     };
   }, [enrollment, reportNow]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
 
   // Scheduling states (for Tutor)
   const [schedulingSessionId, setSchedulingSessionId] = useState(null);
@@ -129,40 +153,19 @@ function EnrollmentDetailPage({ id }) {
   }, []);
 
   // Review states
-  const [review, setReview] = useState(null);
-  const [reviewLoading, setReviewLoading] = useState(false);
   const [rating, setRating] = useState(5);
   const [hoverRating, setHoverRating] = useState(0);
   const [comment, setComment] = useState('');
   const [submittingReview, setSubmittingReview] = useState(false);
 
-  const loadVersion = useRef(0);
-  const loadEnrollment = useCallback(async () => {
-    const request = ++loadVersion.current;
-    setLoading(true);
-    try {
-      const data = await enrollmentService.getEnrollmentForDisplay(id);
-      if (request !== loadVersion.current) return;
-      setEnrollment(data);
-      setError(null);
-      setReview(null);
-      if (data?.status === 'Completed') {
-        setReviewLoading(true);
-        const existing = await enrollmentService.getReview(id).catch(() => null);
-        if (request === loadVersion.current && existing?.id) setReview(existing);
-      }
-    } catch (err) {
-      if (request === loadVersion.current) setError(err);
-    } finally {
-      if (request === loadVersion.current) {
-        setReviewLoading(false);
-        setLoading(false);
-      }
-    }
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
   }, [id]);
 
   const cancelCourse = async () => {
     if (cancellingRef.current) return;
+    const ownerId = userId;
     cancellingRef.current = true;
     setCancelling(true);
     try {
@@ -173,7 +176,7 @@ function EnrollmentDetailPage({ id }) {
       if (!active.current) return;
       if (current.status !== 'Active') {
         toast.info('Lớp học không còn ở trạng thái có thể dừng.');
-        await loadEnrollment();
+        await enrollmentQuery.refetch();
         return;
       }
       if (disputes.some(item => item.enrollmentId === id && !['Resolved', 'Dismissed'].includes(item.status))) {
@@ -209,24 +212,19 @@ function EnrollmentDetailPage({ id }) {
       if (!accepted || !active.current) return;
       if (isTutor) await enrollmentService.tutorCannotContinue(id, reason);
       else await enrollmentService.cancelEnrollment(id, reason);
+      const currentUserId = useAuthStore.getState().user?.id ?? useAuthStore.getState().user?.userId ?? null;
+      const stillActive = active.current;
       // The mutation DTO omits settlement totals. Only the detail GET can refresh them.
-      if (active.current) await loadEnrollment();
-      await Promise.all([
-        client.invalidateQueries({ queryKey: ['student-schedule'] }),
-        client.invalidateQueries({ queryKey: ['booking-enrollments'] }),
-      ]);
+      if (stillActive) await enrollmentQuery.refetch();
+      if (ownerId && currentUserId === ownerId) {
+        await invalidateAfterEnrollmentCancelled(client, ownerId, id, { isTutor, skipDetail: stillActive });
+      }
       if (active.current) toast.success(isTutor ? 'Đã ngừng giảng dạy hợp đồng. Học phí còn lại được xử lý về Ví học viên.' : 'Đã dừng khóa học. Bạn có thể xem khoản hoàn tiền trong Ví học viên.');
     } catch (err) {
       if (!active.current) return;
       toast.error(err?.status === 409 ? 'Trạng thái lớp học vừa thay đổi. Vui lòng tải lại lộ trình trước khi dừng.' : userFacingError(err, 'Chưa thể dừng khóa học. Vui lòng thử lại.'));
     } finally { setCancelling(false); cancellingRef.current = false; }
   };
-
-  useEffect(() => {
-    active.current = true;
-    if (id) loadEnrollment();
-    return () => { active.current = false; loadVersion.current += 1; };
-  }, [id, loadEnrollment]);
 
   const handleScheduleInline = async (e, session) => {
     e.preventDefault();
@@ -244,6 +242,7 @@ function EnrollmentDetailPage({ id }) {
 
     const durationMinutes = enrollment?.sessionDurationMinutes || 60;
     const endAtDate = startAtDate.add(durationMinutes, 'minute');
+    const ownerId = userId;
 
     try {
       setSubmittingSchedule(true);
@@ -253,11 +252,15 @@ function EnrollmentDetailPage({ id }) {
         endAtDate.toDate().toISOString()
       );
 
+      const currentUserId = useAuthStore.getState().user?.id ?? useAuthStore.getState().user?.userId ?? null;
+      if (ownerId && currentUserId === ownerId) {
+        void client.invalidateQueries({ queryKey: enrollmentKeys.list(ownerId) });
+      }
       if (!active.current) return;
       toast.success(`Đã xếp lịch buổi học #${session.sessionNumber} thành công.`);
       setSchedulingSessionId(null);
       setScheduleDatetime('');
-      await loadEnrollment();
+      await enrollmentQuery.refetch();
     } catch (err) {
       if (!active.current) return;
       toast.error(userFacingError(err, 'Chưa xếp được lịch. Vui lòng kiểm tra ngày giờ và thử lại.'));
@@ -273,11 +276,15 @@ function EnrollmentDetailPage({ id }) {
       return;
     }
 
+    const ownerId = userId;
     try {
       setSubmittingReview(true);
       const res = await enrollmentService.createReview(id, rating, comment.trim());
+      const currentUserId = useAuthStore.getState().user?.id ?? useAuthStore.getState().user?.userId ?? null;
+      if (ownerId && currentUserId === ownerId) {
+        client.setQueryData(enrollmentKeys.review(ownerId, id), res);
+      }
       if (!active.current) return;
-      setReview(res);
       toast.success('Đã gửi đánh giá khóa học thành công! Cảm ơn bạn đã phản hồi.');
     } catch (err) {
       if (!active.current) return;
@@ -324,7 +331,7 @@ function EnrollmentDetailPage({ id }) {
         <ErrorState
           error={error}
           title={error ? 'Chưa tải được hợp đồng học tập' : 'Không tìm thấy hợp đồng học tập'}
-          onRetry={loadEnrollment}
+          onRetry={() => enrollmentQuery.refetch()}
           backPath={backPath}
           backLabel={backLabel}
         />
@@ -695,7 +702,7 @@ function EnrollmentDetailPage({ id }) {
                 </p>
 
                 {/* Tutor Reply if available */}
-                {isTutor && <ReviewReplyForm key={review.id} review={review} onSaved={setReview} />}
+                {isTutor && <ReviewReplyForm key={review.id} review={review} onSaved={next => { if (userId) client.setQueryData(enrollmentKeys.review(userId, id), next); }} />}
                 {review.tutorReply && (
                   <div className="mt-3 p-3 rounded-brand-md bg-brand-primary-50/60 border border-brand-primary-200 text-caption space-y-1">
                     <div className="flex items-center gap-1.5 text-brand-primary-800 font-bold text-xs">

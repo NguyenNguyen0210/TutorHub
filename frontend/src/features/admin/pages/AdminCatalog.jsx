@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import adminService from '@/features/admin/api/admin.service';
+import { discoveryKeys } from '@/features/discovery/utils/marketplaceQueries';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import { useConfirm } from '@/shared/components/ui/Dialog';
 import Button from '@/shared/components/ui/Button';
@@ -36,7 +37,14 @@ export default function AdminCatalog() {
   const open = item => { setError(''); const draft = { name: '', description: '', categoryId, isActive: true, ...item }; draft.description = draft.description || ''; original.current = values(draft); setEditing(draft); };
   const close = async () => { if (busy.current) return; busy.current = true; try { if (!dirty || await confirm({ title: 'Bỏ thay đổi chưa lưu?', content: 'Thông tin đang chỉnh sửa sẽ không được lưu.', confirmText: 'Bỏ thay đổi', cancelText: 'Tiếp tục chỉnh sửa' })) setEditing(null); } finally { busy.current = false; } };
   useEffect(() => { if (!dirty) return undefined; const stop = event => { event.preventDefault(); event.returnValue = ''; }; window.addEventListener('beforeunload', stop); return () => window.removeEventListener('beforeunload', stop); }, [dirty]);
-  const refresh = async () => { await client.invalidateQueries({ queryKey: ['admin-catalog'] }); await client.invalidateQueries({ queryKey: ['admin-catalog-options'] }); };
+  const refresh = async () => {
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ['admin-catalog'] }),
+      client.invalidateQueries({ queryKey: ['admin-catalog-options'] }),
+      client.invalidateQueries({ queryKey: discoveryKeys.categories() }),
+      client.invalidateQueries({ queryKey: ['discovery', 'subjects'] }),
+    ]);
+  };
   const save = async event => {
     event.preventDefault();
     if (busy.current || !editing?.name.trim() || !dirty || (subject && !editing.categoryId)) return;

@@ -1,14 +1,21 @@
-import React, { useState, useEffect } from 'react';
+import React, { useMemo } from 'react';
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import ReportAction from '@/features/reports/components/ReportAction';
 import ModerationAction from '@/features/admin/components/ModerationAction';
 import PropTypes from 'prop-types';
 import Card from '@/shared/components/ui/Card';
 import Avatar from '@/shared/components/ui/Avatar';
 import Button from '@/shared/components/ui/Button';
+import Callout from '@/shared/components/ui/Callout';
 import Icon from '@/shared/components/ui/Icon';
 import { formatDateTime } from '@/shared/utils/formatters';
 import { SectionShell } from './SectionShell';
 import tutorService from '@/features/tutors/api/tutor.service';
+import {
+  TUTOR_REVIEWS_PAGE_SIZE,
+  invalidateTutorReviewModeration,
+  tutorKeys,
+} from '@/features/tutors/utils/tutorQueries';
 
 function Stars({ rating = 0, className = '' }) {
   const rounded = Math.round(Number(rating) || 0);
@@ -34,51 +41,76 @@ Stars.propTypes = { rating: PropTypes.number, className: PropTypes.string };
  * Đã đồng bộ số lượng đánh giá trên từng thanh sao, bổ sung nút Xem thêm,
  * chuyển icon phản hồi sang Reply và chuẩn hóa nội dung mẫu về Tiếng Anh.
  */
-export default function ReviewsSection({ tutor, reviews = [], onModerated = () => {} }) {
-  const [items, setItems] = useState(() => (Array.isArray(reviews) ? reviews : []));
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [hasMore, setHasMore] = useState(true);
+export default function ReviewsSection({ tutor, onModerated }) {
+  const queryClient = useQueryClient();
+  const tutorId = tutor?.id ?? null;
 
-  useEffect(() => {
-    setItems(Array.isArray(reviews) ? reviews : []);
-  }, [reviews]);
+  const reviewsQuery = useInfiniteQuery({
+    queryKey: tutorKeys.reviews(tutorId, TUTOR_REVIEWS_PAGE_SIZE),
+    queryFn: ({ pageParam, signal }) =>
+      tutorService.getTutorReviews(tutorId, pageParam, TUTOR_REVIEWS_PAGE_SIZE, { signal }),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) =>
+      lastPage?.hasNextPage ? (Number(lastPage.pageNumber) || 1) + 1 : undefined,
+    enabled: Boolean(tutorId),
+    retry: false,
+  });
 
-  const totalReviews = Number(tutor.totalReviews) || 0;
+  const items = useMemo(() => {
+    const pages = reviewsQuery.data?.pages ?? [];
+    const seen = new Set();
+    const list = [];
+    for (const page of pages) {
+      for (const review of page?.items ?? []) {
+        if (!review?.id || seen.has(review.id)) continue;
+        seen.add(review.id);
+        list.push(review);
+      }
+    }
+    return list;
+  }, [reviewsQuery.data]);
+
+  const totalFromPages = reviewsQuery.data?.pages?.[0]?.totalCount;
+  const totalReviews = Number(tutor.totalReviews) || Number(totalFromPages) || 0;
   const ratingValue = Number(tutor.ratingAvg) || 0;
   const distribution = tutor.ratingDistribution || [0, 0, 0, 0, 0];
   const loaded = items.length;
+  const initialLoading = Boolean(tutorId) && reviewsQuery.isPending;
+  const initialError = reviewsQuery.isError && loaded === 0;
+  const loadMoreError = reviewsQuery.isFetchNextPageError || (reviewsQuery.isError && loaded > 0);
+  const canLoadMore = Boolean(reviewsQuery.hasNextPage && !reviewsQuery.isFetchingNextPage);
 
-  // Xử lý nạp thêm đánh giá khi bấm nút "Xem thêm đánh giá"
-  const handleLoadMore = async () => {
-    setLoadingMore(true);
-    try {
-      let newItems = [];
+  const handleLoadMore = () => {
+    if (!canLoadMore) return;
+    void reviewsQuery.fetchNextPage();
+  };
 
-      // 1. Thử gọi API backend phân trang
-      if (tutor?.id) {
-        const nextPage = Math.floor(items.length / 10) + 1;
-        const res = await tutorService.getTutorReviews(tutor.id, nextPage, 10);
-        if (res?.items?.length > 0) {
-          newItems = res.items.filter((item) => !items.some((ex) => ex.id === item.id));
-        }
-      }
-
-      if (newItems.length > 0) {
-        setItems((prev) => [...prev, ...newItems]);
-      } else {
-        setHasMore(false);
-      }
-    } catch {
-      // Leave the existing reviews intact; the user may retry loading.
-    } finally {
-      setLoadingMore(false);
-    }
+  const handleModerated = async () => {
+    await invalidateTutorReviewModeration(queryClient, tutorId);
+    onModerated?.();
   };
 
   return (
     <SectionShell id="danh-gia" title="Đánh giá từ học viên" icon="star" className="mt-8">
       <Card padding="lg" className="space-y-6 rounded-2xl border border-border shadow-sm">
-        {items.length === 0 && totalReviews === 0 ? (
+        {initialLoading ? (
+          <div role="status" aria-label="Đang tải đánh giá" className="space-y-3 py-4">
+            <div className="h-20 rounded-xl bg-neutral-100 motion-safe:animate-pulse" />
+            <div className="h-24 rounded-xl bg-neutral-100 motion-safe:animate-pulse" />
+          </div>
+        ) : initialError ? (
+          <Callout
+            variant="warning"
+            title="Không tải được danh sách đánh giá"
+            action={
+              <Button variant="outline" size="sm" onClick={() => reviewsQuery.refetch()} loading={reviewsQuery.isFetching}>
+                Thử lại
+              </Button>
+            }
+          >
+            Không tải được danh sách đánh giá. Các thông tin khác vẫn hiển thị đầy đủ.
+          </Callout>
+        ) : items.length === 0 && totalReviews === 0 ? (
           <div className="py-8 text-center">
             <Icon name="chat" size="md" className="mx-auto text-neutral-300 mb-2" />
             <p className="text-caption text-fg-muted m-0">
@@ -185,7 +217,7 @@ export default function ReviewsSection({ tutor, reviews = [], onModerated = () =
 
                     {/* Phản hồi từ gia sư với icon reply */}
                     <ReportAction type="review" targetId={review.id} />
-                    <ModerationAction type="review" targetId={review.id} onSaved={onModerated} />
+                    <ModerationAction type="review" targetId={review.id} onSaved={handleModerated} />
                     {reply && (
                       <div className="p-3.5 rounded-xl bg-surface border border-blue-100/90 text-caption text-fg-secondary ml-3 sm:ml-4 space-y-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
                         <p className="flex items-center gap-1.5 text-blue-800 font-semibold text-[12px] m-0">
@@ -201,21 +233,27 @@ export default function ReviewsSection({ tutor, reviews = [], onModerated = () =
             </ul>
 
             {/* Dòng trạng thái + Nút Xem thêm đánh giá */}
-            {totalReviews > loaded && (
+            {(reviewsQuery.hasNextPage || loadMoreError) && (
               <div className="pt-2 text-center space-y-2.5 border-t border-border/60">
                 <p className="text-caption text-fg-muted m-0">
-                  Đang hiển thị {loaded} trong {totalReviews} đánh giá.
+                  Đang hiển thị {loaded} trong {Math.max(totalReviews, loaded)} đánh giá.
                 </p>
-                {hasMore && (
+                {loadMoreError && (
+                  <p role="alert" className="text-caption text-danger-strong m-0">
+                    Chưa tải thêm được đánh giá. Các đánh giá đã hiển thị vẫn được giữ nguyên.
+                  </p>
+                )}
+                {reviewsQuery.hasNextPage && (
                   <Button
                     variant="outline"
                     size="sm"
                     onClick={handleLoadMore}
-                    loading={loadingMore}
-                    icon={!loadingMore && <Icon name="expand_more" size="xs" />}
+                    loading={reviewsQuery.isFetchingNextPage}
+                    disabled={!canLoadMore}
+                    icon={!reviewsQuery.isFetchingNextPage && <Icon name="expand_more" size="xs" />}
                     className="font-medium text-[13px] px-4 shadow-xs"
                   >
-                    Xem thêm đánh giá
+                    {loadMoreError ? 'Thử tải thêm đánh giá' : 'Xem thêm đánh giá'}
                   </Button>
                 )}
               </div>
@@ -236,15 +274,4 @@ ReviewsSection.propTypes = {
     totalReviews: PropTypes.number,
     ratingDistribution: PropTypes.arrayOf(PropTypes.number),
   }).isRequired,
-  reviews: PropTypes.arrayOf(
-    PropTypes.shape({
-      id: PropTypes.string.isRequired,
-      studentName: PropTypes.string,
-      studentAvatarUrl: PropTypes.string,
-      rating: PropTypes.number,
-      comment: PropTypes.string,
-      tutorReply: PropTypes.string,
-      createdAt: PropTypes.string,
-    })
-  ),
 };

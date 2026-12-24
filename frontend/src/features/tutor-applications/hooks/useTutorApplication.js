@@ -7,7 +7,7 @@ export const tutorApplicationKey = userId => ['tutor-application', userId];
 export function useTutorApplication(userId, enabled) {
   return useQuery({
     queryKey: tutorApplicationKey(userId),
-    queryFn: () => tutorService.getMyTutorApplication(),
+    queryFn: ({ signal }) => tutorService.getMyTutorApplication({ signal }),
     enabled: Boolean(userId && enabled),
     staleTime: 60000,
     retry: false,

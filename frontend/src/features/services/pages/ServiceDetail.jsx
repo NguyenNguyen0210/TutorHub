@@ -1,7 +1,8 @@
 import ApprovedProfileBadge from '@/features/discovery/components/ApprovedProfileBadge';
 import { reviewSummary } from '@/features/tutors/utils/reviewSummary';
 import { userFacingError } from '@/shared/utils/userFacingError';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import { discoveryReturn } from '@/features/discovery/utils/discoveryReturn';
 import tutorService from '@/features/tutors/api/tutor.service';
@@ -19,8 +20,8 @@ import Icon from '@/shared/components/ui/Icon';
 import Money from '@/shared/components/ui/Money';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import { useToast } from '@/shared/components/ui/Toast';
-import bookingService from '@/features/bookings/api/booking.service';
-import { useIdempotencyKey } from '@/shared/hooks/useIdempotencyKey';
+import { bookingKeys } from '@/features/bookings/utils/bookingQueries';
+import { useCreateBooking } from '@/features/bookings/hooks/useCreateBooking';
 import { useWishlist } from '@/features/wishlist/hooks/useWishlist';
 
 export default function ServiceDetail() {
@@ -31,15 +32,20 @@ export default function ServiceDetail() {
   const toast = useToast();
   const { isAuthenticated, role } = useAuthStore();
   const { isFavorited, toggle, isItemPending } = useWishlist();
-  const bookingInFlight = useRef(false);
-  const bookingIdempotency = useIdempotencyKey();
+  const { createBooking, isPending: bookingLoading } = useCreateBooking();
 
-  const [service, setService] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
   const [activeTab, setActiveTab] = useState('overview');
-  const [bookingLoading, setBookingLoading] = useState(false);
-  const [reloadToken, setReloadToken] = useState(0);
+
+  const serviceQuery = useQuery({
+    queryKey: bookingKeys.service(id),
+    queryFn: ({ signal }) => tutorService.getServiceById(id, { signal }),
+    enabled: Boolean(id),
+    retry: false,
+  });
+
+  const service = serviceQuery.data ?? null;
+  const loading = Boolean(id) && serviceQuery.isPending;
+  const error = serviceQuery.error;
 
   const serviceId = service?.id || id;
   const favoritePending = isItemPending('Service', serviceId);
@@ -51,7 +57,7 @@ export default function ServiceDetail() {
   };
 
   const handleBookNow = async () => {
-    if (!service || bookingInFlight.current) return;
+    if (!service || bookingLoading) return;
     if (!isAuthenticated) {
       toast.info('Vui lòng đăng nhập với tài khoản học viên để tiến hành đăng ký.');
       navigate(`/auth/login?redirect=${encodeURIComponent(location.pathname + location.search + location.hash)}`);
@@ -61,57 +67,22 @@ export default function ServiceDetail() {
       toast.warning('Bạn đang đăng nhập bằng tài khoản Gia sư. Vui lòng dùng tài khoản Học viên để đặt lịch.');
       return;
     }
-    bookingInFlight.current = true;
     try {
-      setBookingLoading(true);
-      const booking = await bookingService.createBooking(service.id, bookingIdempotency.getKey(service.id));
+      const booking = await createBooking(service.id);
       if (booking?.id) {
-        bookingIdempotency.reset();
-        toast.success('Đã khóa giữ chỗ trong 15 phút. Vui lòng hoàn tất thanh toán bên dưới.');
+        if (!booking.recovered) toast.success('Đã khóa giữ chỗ trong 15 phút. Vui lòng hoàn tất thanh toán bên dưới.');
         navigate(`/student/bookings/${booking.id}/checkout`);
       }
     } catch (err) {
       toast.error(userFacingError(err, 'Không tạo được đơn giữ chỗ. Vui lòng thử lại.'));
-    } finally {
-      bookingInFlight.current = false;
-      setBookingLoading(false);
     }
   };
 
   useEffect(() => {
-    let cancelled = false;
-
-    async function loadService() {
-      try {
-        setLoading(true);
-        setError(null);
-        const data = await tutorService.getServiceById(id);
-        if (!cancelled) {
-          setService(data);
-          if (data?.title) {
-            document.title = data.title;
-          }
-        }
-      } catch (err) {
-        if (!cancelled) {
-          console.error('[ServiceDetail] Error loading service:', err);
-          setError(err);
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      }
+    if (service?.title) {
+      document.title = service.title;
     }
-
-    if (id) {
-      loadService();
-    }
-
-    return () => {
-      cancelled = true;
-    };
-  }, [id, reloadToken]);
+  }, [service?.title]);
 
   const scrollToSection = (sectionId, tabKey) => {
     setActiveTab(tabKey);
@@ -173,13 +144,13 @@ export default function ServiceDetail() {
     );
   }
 
-  if (error) {
+  if (error && !service) {
     return (
       <div className="min-h-[70vh] flex items-center justify-center p-6">
         <ErrorState
           error={error}
           title={error.status === 404 ? 'Không tìm thấy gói học' : undefined}
-          onRetry={() => setReloadToken(token => token + 1)}
+          onRetry={() => serviceQuery.refetch()}
           backPath="/services"
           backLabel="Xem các gói học"
         />
@@ -220,7 +191,7 @@ export default function ServiceDetail() {
       {listingContext && <div className="page-shell pt-4"><Link to={listingContext.listingReturn} state={{ restoreScrollKey: listingContext.listingKey }} className="inline-flex min-h-11 items-center gap-2 rounded-lg text-sm font-semibold text-brand-primary-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Icon name="arrow_back" size="sm" />Quay lại danh sách trước đó</Link></div>}
       {/* 1. Top Hero Section */}
       <ServiceDetailHero service={service} />
-      {service.status === 'Published' && <div className="page-shell py-4"><ModerationAction type="service" targetId={service.id} onSaved={() => setReloadToken(value => value + 1)} /></div>}
+      {service.status === 'Published' && <div className="page-shell py-4"><ModerationAction type="service" targetId={service.id} onSaved={() => serviceQuery.refetch()} /></div>}
 
       {/* 2. Sticky Tab Navigation Bar */}
       <div className="sticky top-[64px] z-30 bg-surface/95 backdrop-blur-sm border-b border-border shadow-xs">
@@ -387,7 +358,7 @@ export default function ServiceDetail() {
               totalSessions={service.totalSessions}
               sessionDurationMinutes={service.sessionDurationMinutes}
               serviceTitle={service.title}
-              onModerated={() => setReloadToken(value => value + 1)}
+              onModerated={() => serviceQuery.refetch()}
               subjectName={service.subject?.name}
             />
 

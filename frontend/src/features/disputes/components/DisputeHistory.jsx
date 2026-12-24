@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { formatDateTime } from '@/shared/utils/formatters';
 import disputeService from '@/features/disputes/api/dispute.service';
-import { saveDownloadedFile } from '@/features/conversations/utils/chatAttachment';
+import { saveDownloadedFile } from '@/shared/utils/downloadFile';
 import Icon from '@/shared/components/ui/Icon';
 import Avatar from '@/shared/components/ui/Avatar';
 

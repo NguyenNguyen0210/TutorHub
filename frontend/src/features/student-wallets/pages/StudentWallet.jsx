@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import studentWalletService from '@/features/student-wallets/api/studentWallet.service';
+import { studentWalletKeys, useStudentWallet } from '@/features/student-wallets/hooks/useStudentWallet';
+import { useMyEnrollments } from '@/features/enrollments/hooks/useMyEnrollments';
 import { formatDateTime } from '@/shared/utils/formatters';
 import Money from '@/shared/components/ui/Money';
 import { TableSkeleton } from '@/shared/components/common/Skeleton';
@@ -16,7 +18,6 @@ import DataTable from '@/shared/components/common/DataTable';
 import SignedAmount from '@/shared/components/common/SignedAmount';
 import StateBadge from '@/shared/components/common/StateBadge';
 import paymentService from '@/features/payments/api/payment.service';
-import enrollmentService from '@/features/enrollments/api/enrollment.service';
 import CoursePaymentHistoryRow from '@/features/checkout/components/CoursePaymentHistoryRow';
 import { statementIssues } from '@/features/tutor-wallets/utils/walletStatement';
 import {
@@ -86,21 +87,11 @@ export default function StudentWallet() {
     }
   }, [requestedTab, recordId, bookingId]);
 
-  const walletQuery = useQuery({
-    queryKey: ['student-wallet', userId],
-    queryFn: ({ signal }) => studentWalletService.getMyWallet({ signal }),
-    enabled: Boolean(userId),
-    refetchOnWindowFocus: 'always',
-  });
-
-  const enrollmentsQuery = useQuery({
-    queryKey: ['student-enrollments', userId],
-    queryFn: () => enrollmentService.getAllMyEnrollments(),
-    enabled: Boolean(userId && activeTab === 'payments'),
-  });
+  const walletQuery = useStudentWallet(userId);
+  const enrollmentsQuery = useMyEnrollments(userId, activeTab === 'payments');
 
   const historyQuery = useQuery({
-    queryKey: ['student-wallet', 'history', userId, activeTab, page, recordId, bookingId],
+    queryKey: studentWalletKeys.history(userId, activeTab, page, recordId, bookingId),
     enabled: Boolean(userId),
     queryFn: async ({ signal }) => {
       if (activeTab === 'payments') {
@@ -118,6 +109,7 @@ export default function StudentWallet() {
 
   const wallet = walletQuery.data ?? null;
   const loadingWallet = walletQuery.isPending;
+  const refreshingWallet = walletQuery.isFetching && !walletQuery.isPending;
   const error = walletQuery.error;
 
   const history = useMemo(() => {
@@ -215,9 +207,14 @@ export default function StudentWallet() {
 
       <section aria-label="Số dư ví" className="grid gap-4 lg:grid-cols-2">
         <Card padding="lg" variant="outlined" className="rounded-2xl bg-brand-primary-50/60">
-          <div className="flex items-center gap-2 text-primary">
-            <Icon name="account_balance_wallet" size="sm" />
-            <h2 className="text-caption font-semibold">Số dư khả dụng</h2>
+          <div className="flex items-center justify-between gap-2 text-primary">
+            <div className="flex items-center gap-2">
+              <Icon name="account_balance_wallet" size="sm" />
+              <h2 className="text-caption font-semibold">Số dư khả dụng</h2>
+            </div>
+            {refreshingWallet && (
+              <span role="status" className="text-[11px] font-medium text-fg-secondary">Đang cập nhật…</span>
+            )}
           </div>
           <p className="mt-3 text-[32px] font-bold leading-tight text-fg"><Money value={wallet.availableBalance} /></p>
           <p className="mt-2 text-caption text-fg-secondary">Có thể sử dụng để thanh toán hoặc rút về ngân hàng.</p>

@@ -15,25 +15,35 @@ export default function DisputeDetail() {
   const { id } = useParams();
   const location = useLocation();
   const { user } = useAuthStore();
+  const userId = user?.id ?? user?.userId ?? null;
   const client = useQueryClient();
   const backPath = user?.role === 'Tutor' ? '/tutor/disputes' : '/student/disputes';
-  const query = useQuery({ queryKey: ['my-dispute', user?.id, id], staleTime: 0, queryFn: async () => {
-    const items = await disputeService.getMyDisputes();
-    const item = items.find(value => value.id === id);
-    if (!item) throw new Error('Không tìm thấy tranh chấp hoặc bạn không có quyền truy cập.');
-    return item;
-  } });
+  const query = useQuery({
+    queryKey: ['my-disputes', userId],
+    queryFn: disputeService.getMyDisputes,
+    enabled: Boolean(userId && id),
+    staleTime: 0,
+    retry: false,
+    select: items => (Array.isArray(items) ? items.find(value => value.id === id) ?? null : null),
+  });
   if (query.isPending) return <div role="status" aria-label="Đang tải tranh chấp" className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px]"><div className="h-96 rounded-2xl bg-neutral-100 motion-safe:animate-pulse" /><div className="h-72 rounded-2xl bg-neutral-100 motion-safe:animate-pulse" /></div>;
-  const refresh = () => Promise.all([
-    client.invalidateQueries({ queryKey: ['my-dispute', user?.id, id] }),
-    client.invalidateQueries({ queryKey: ['my-disputes', user?.id] }),
-  ]);
-  if (query.isError && !query.data) return <ErrorState title="Không thể mở khiếu nại" error={query.error} onRetry={query.refetch} backPath={backPath} backLabel="Quay lại" />;
+  const refresh = () => client.invalidateQueries({ queryKey: ['my-disputes', userId] });
+  if (query.isError && !query.data) return <ErrorState title="Không thể mở khiếu nại" error={query.error} onRetry={() => query.refetch()} backPath={backPath} backLabel="Quay lại" />;
   const item = query.data;
+  if (!item) {
+    return (
+      <ErrorState
+        title="Không tìm thấy khiếu nại"
+        error={Object.assign(new Error('Không tìm thấy tranh chấp hoặc bạn không có quyền truy cập.'), { status: 404 })}
+        backPath={backPath}
+        backLabel="Quay lại"
+      />
+    );
+  }
   const workspace = user?.role === 'Tutor' ? 'tutor' : 'student';
   const closed = ['Resolved', 'Dismissed'].includes(item.status);
-  const reportTitle = user?.id === item.initiatorUserId ? 'Báo cáo của bạn' : user?.role === 'Tutor' ? 'Báo cáo của học viên' : 'Báo cáo của gia sư';
-  const hasResponded = (item.responses || []).some(response => response.authorUserId === user?.id);
+  const reportTitle = userId === item.initiatorUserId ? 'Báo cáo của bạn' : user?.role === 'Tutor' ? 'Báo cáo của học viên' : 'Báo cáo của gia sư';
+  const hasResponded = (item.responses || []).some(response => response.authorUserId === userId);
   const focusResponse = () => {
     document.getElementById('dispute-explanation')?.focus({ preventScroll: true });
     document.getElementById('dispute-response')?.scrollIntoView({ behavior: 'auto', block: 'start' });
@@ -48,7 +58,7 @@ export default function DisputeDetail() {
     <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
       <div className="order-2 min-w-0 lg:order-1">
         {!closed && <section aria-label="Hành động tiếp theo" className="mb-5 flex flex-wrap items-center justify-between gap-4 border-l-2 border-brand-primary-400 py-1 pl-4">
-          <div className="min-w-0 flex-1"><h2 className="text-sm font-semibold text-fg">{hasResponded ? 'Phản hồi của bạn đã được ghi nhận' : user?.id === item.respondentUserId ? 'Bạn có thể gửi giải trình về vụ việc' : 'Bạn có thể bổ sung thông tin cho báo cáo'}</h2><p className="mt-1 text-sm leading-relaxed text-fg-secondary">TutorHub lưu nội dung và bằng chứng của các bên để phục vụ quá trình xem xét.</p></div>
+          <div className="min-w-0 flex-1"><h2 className="text-sm font-semibold text-fg">{hasResponded ? 'Phản hồi của bạn đã được ghi nhận' : userId === item.respondentUserId ? 'Bạn có thể gửi giải trình về vụ việc' : 'Bạn có thể bổ sung thông tin cho báo cáo'}</h2><p className="mt-1 text-sm leading-relaxed text-fg-secondary">TutorHub lưu nội dung và bằng chứng của các bên để phục vụ quá trình xem xét.</p></div>
           <Button onClick={focusResponse} size="sm">{hasResponded ? 'Bổ sung phản hồi' : 'Gửi phản hồi'}</Button>
         </section>}
         <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">

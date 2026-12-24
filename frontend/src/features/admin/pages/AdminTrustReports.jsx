@@ -3,6 +3,7 @@ import React, { useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import adminService from '@/features/admin/api/admin.service';
+import { invalidateAdminStats } from '@/features/admin/utils/adminQueries';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import { useConfirm } from '@/shared/components/ui/Dialog';
 import Button from '@/shared/components/ui/Button';
@@ -15,6 +16,7 @@ import { reportTypes, reportDecisions } from '@/features/reports/utils/trustRepo
 export default function AdminTrustReports() {
   const { id } = useParams();
   const { user } = useAuthStore();
+  const userId = user?.id ?? user?.userId ?? null;
   const [params, setParams] = useSearchParams();
   const page = Math.max(1, Math.floor(Number(params.get('page')) || 1));
   const status = ['Open', 'Resolved'].includes(params.get('status')) ? params.get('status') : '';
@@ -25,21 +27,27 @@ export default function AdminTrustReports() {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const busy = useRef(false);
-  const query = useQuery({ queryKey: ['admin-trust-reports', user?.id, id || { page, status }],
-    enabled: Boolean(id), queryFn: () => id ? adminService.getTrustReport(id) : adminService.getTrustReports({ status, pageNumber: page }), retry: false });
+  const query = useQuery({ queryKey: ['admin-trust-reports', userId, id || { page, status }],
+    enabled: Boolean(userId && id), queryFn: () => id ? adminService.getTrustReport(id) : adminService.getTrustReports({ status, pageNumber: page }), retry: false });
   const item = id ? query.data : null;
   const resolve = async event => {
     event.preventDefault();
     if (!decision || busy.current || resolution.trim().length < 5 || item?.status !== 'Open') return;
+    const ownerId = userId;
     busy.current = true; setError('');
     try {
       const ok = await confirm({ title: 'Xác nhận xử lý báo cáo', content: `${reportDecisions[decision]}. Kết luận sẽ được lưu và gửi cho người báo cáo.`, confirmText: 'Xác nhận xử lý', danger: ['BanUser', 'SuspendUser', 'RemoveContent'].includes(decision) });
       if (!ok) return;
       setSaving(true);
       const updated = await adminService.resolveTrustReport(id, { decision, resolution: resolution.trim() });
-      queryClient.setQueryData(['admin-trust-reports', user?.id, id], updated);
-      await queryClient.invalidateQueries({ queryKey: ['admin-trust-reports'] });
-      await queryClient.invalidateQueries({ queryKey: ['admin-stats'] });
+      const currentUserId = useAuthStore.getState().user?.id ?? useAuthStore.getState().user?.userId ?? null;
+      if (ownerId && currentUserId === ownerId) {
+        queryClient.setQueryData(['admin-trust-reports', ownerId, id], updated);
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['admin-trust-reports', ownerId] }),
+          invalidateAdminStats(queryClient, ownerId),
+        ]);
+      }
       setResolution('');
     } catch (err) {
       setError(err?.status === 409 ? 'Báo cáo hoặc đối tượng đã thay đổi trạng thái. Vui lòng kiểm tra lại thông tin trước khi xử lý.' : 'Chưa thể xử lý báo cáo. Vui lòng thử lại.');

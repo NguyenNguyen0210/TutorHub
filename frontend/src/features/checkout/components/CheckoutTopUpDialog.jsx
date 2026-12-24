@@ -1,5 +1,5 @@
 import { useFinancialRequest } from '@/shared/hooks/useIdempotencyKey';
-import { historyAllowsRetry, requirePaymentRedirect, VNPAY_RETENTION_HOURS } from '@/shared/api/financialRecovery';
+import { requirePaymentRedirect } from '@/shared/api/financialRecovery';
 import { userFacingError } from '@/shared/utils/userFacingError';
 import React, { useEffect, useRef, useState } from 'react';
 import { Drawer } from '@/shared/components/ui/Avatar';
@@ -43,7 +43,7 @@ export default function CheckoutTopUpDialog({ open, onClose, shortfall, suggeste
     try {
       const result = await runFinancial('student-top-up', value,
         key => studentWalletService.createVnPayTopUp({ amount: value }, key).then(requirePaymentRedirect),
-        async start => historyAllowsRetry(await studentWalletService.getMyTopUpRequests({ forRecovery: true }), value, start), VNPAY_RETENTION_HOURS);
+        '/wallets/me/top-up/vnpay');
       setPaymentUrl(result.paymentUrl);
       if (paymentTab) paymentTab.location.href = result.paymentUrl;
     } catch (err) {

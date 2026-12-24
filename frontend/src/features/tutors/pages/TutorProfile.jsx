@@ -1,13 +1,14 @@
 import { userFacingError } from '@/shared/utils/userFacingError';
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import ReportAction from '@/features/reports/components/ReportAction';
 import { discoveryReturn } from '@/features/discovery/utils/discoveryReturn';
 import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
-import Callout from '@/shared/components/ui/Callout';
 import Icon from '@/shared/components/ui/Icon';
 import { useToast } from '@/shared/components/ui/Toast';
 import tutorService from '@/features/tutors/api/tutor.service';
-import bookingService from '@/features/bookings/api/booking.service';
+import { invalidateTutorReviewModeration, tutorKeys } from '@/features/tutors/utils/tutorQueries';
+import { useCreateBooking } from '@/features/bookings/hooks/useCreateBooking';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import { ProfileSkeleton } from '@/shared/components/common/Skeleton';
 import ErrorState from '@/shared/components/common/ErrorState';
@@ -46,67 +47,33 @@ export default function TutorProfile() {
   const listingContext = discoveryReturn(location);
   const navigate = useNavigate();
   const toast = useToast();
+  const queryClient = useQueryClient();
   const { isAuthenticated, role } = useAuthStore();
+  const { createBooking, pendingServiceId: bookingId } = useCreateBooking();
 
-  const [tutor, setTutor] = useState(null);
-  const [reviews, setReviews] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const tutorQuery = useQuery({
+    queryKey: tutorKeys.profile(id),
+    queryFn: ({ signal }) => tutorService.getTutorById(id, { signal }),
+    enabled: Boolean(id),
+    retry: false,
+  });
+
+  const tutor = tutorQuery.data ?? null;
+  const loading = Boolean(id) && tutorQuery.isPending;
+  const error = tutorQuery.error;
+
   useEffect(() => {
     if (!loading && hash === '#danh-gia') {
       const frame = requestAnimationFrame(() => document.getElementById('danh-gia')?.scrollIntoView({ block: 'start', behavior: 'auto' }));
       return () => cancelAnimationFrame(frame);
     }
   }, [hash, loading]);
-  const [error, setError] = useState(null);
-  const [secondaryWarning, setSecondaryWarning] = useState(null);
-  const [bookingId, setBookingId] = useState(null);
-  const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
-    let cancelled = false;
-    async function loadProfile() {
-      try {
-        setLoading(true);
-        setError(null);
-        setSecondaryWarning(null);
-
-        const [tutorRes, reviewsRes] = await Promise.allSettled([
-          tutorService.getTutorById(id),
-          tutorService.getTutorReviews(id),
-        ]);
-
-        if (cancelled) return;
-
-        if (tutorRes.status === 'rejected') {
-          setError(tutorRes.reason);
-          setLoading(false);
-          return;
-        }
-
-        setTutor(tutorRes.value);
-        if (tutorRes.value?.name || tutorRes.value?.fullName) {
-          document.title = `Gia sư ${tutorRes.value.fullName || tutorRes.value.name}`;
-        }
-
-        if (reviewsRes.status === 'fulfilled') {
-          setReviews(reviewsRes.value?.items || []);
-        } else {
-          setSecondaryWarning(
-            'Không tải được danh sách đánh giá. Các thông tin khác vẫn hiển thị đầy đủ.'
-          );
-        }
-      } catch (err) {
-        if (!cancelled) setError(err);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
+    if (tutor?.fullName || tutor?.name) {
+      document.title = `Gia sư ${tutor.fullName || tutor.name}`;
     }
-
-    loadProfile();
-    return () => {
-      cancelled = true;
-    };
-  }, [id, reloadToken]);
+  }, [tutor?.fullName, tutor?.name]);
 
   const handleBooking = async (service) => {
     if (!isAuthenticated) {
@@ -123,18 +90,18 @@ export default function TutorProfile() {
     }
 
     try {
-      setBookingId(service.id);
-      const booking = await bookingService.createBooking(service.id);
+      const booking = await createBooking(service.id);
       const newBookingId = booking?.id;
       if (!newBookingId) {
+        if (booking === null) return;
         throw new Error('Không thể tạo đơn giữ chỗ. Vui lòng thử lại.');
       }
-      toast.success('Đã khóa giữ chỗ trong 15 phút. Vui lòng hoàn tất thanh toán bên dưới.');
+      if (!booking.recovered) {
+        toast.success('Đã khóa giữ chỗ trong 15 phút. Vui lòng hoàn tất thanh toán bên dưới.');
+      }
       navigate(`/student/bookings/${newBookingId}/checkout`);
     } catch (err) {
       toast.error(userFacingError(err, 'Không tạo được đơn giữ chỗ. Vui lòng thử lại.'));
-    } finally {
-      setBookingId(null);
     }
   };
 
@@ -160,7 +127,7 @@ export default function TutorProfile() {
         <ErrorState
           error={error}
           title={error.status === 404 ? 'Không tìm thấy hồ sơ gia sư' : undefined}
-          onRetry={() => setReloadToken((token) => token + 1)}
+          onRetry={() => tutorQuery.refetch()}
           backPath="/tutors"
           backLabel="Quay lại danh sách gia sư"
         />
@@ -212,14 +179,6 @@ export default function TutorProfile() {
         </nav>
       </div>
 
-      {secondaryWarning && (
-        <div className="page-shell pt-4">
-          <Callout variant="warning" title="Một phần dữ liệu chưa tải được">
-            {secondaryWarning}
-          </Callout>
-        </div>
-      )}
-
       {/* Profile Hero Card & Video giới thiệu (nếu có) */}
       <div className="page-shell pt-6 space-y-6">
         <ProfileHeadline tutor={tutor} />
@@ -245,7 +204,10 @@ export default function TutorProfile() {
               bookingId={bookingId}
               onBook={handleBooking}
             />
-            <ReviewsSection tutor={tutor} reviews={reviews} onModerated={() => setReloadToken(value => value + 1)} />
+            <ReviewsSection
+              tutor={tutor}
+              onModerated={() => invalidateTutorReviewModeration(queryClient, tutor.id)}
+            />
             {tutor.experiences?.length > 0 && <section className="mt-8 space-y-4">
               <h2 className="text-xl font-bold">Kinh nghiệm làm việc</h2>
               <p className="text-sm text-fg-secondary">Thông tin do gia sư tự khai.</p>

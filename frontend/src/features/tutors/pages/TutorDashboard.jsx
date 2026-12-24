@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import sessionService from '@/features/sessions/api/session.service';
-import walletService from '@/features/tutor-wallets/api/wallet.service';
-import tutorService from '@/features/tutors/api/tutor.service';
-import enrollmentService from '@/features/enrollments/api/enrollment.service';
+import { useMySessions } from '@/features/sessions/hooks/useMySessions';
+import { useTutorWallet } from '@/features/tutor-wallets/hooks/useTutorWallet';
+import { useTutorApplication } from '@/features/tutor-applications/hooks/useTutorApplication';
+import { useMyEnrollments } from '@/features/enrollments/hooks/useMyEnrollments';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import { formatDateTime } from '@/shared/utils/formatters';
 import { buildTeachingSummary } from '@/features/tutors/utils/tutorDashboard';
@@ -23,45 +23,54 @@ import TeachingClassCard from '@/features/tutors/components/TeachingClassCard';
 /** Teaching overview uses contract identities, real progress and the tutor's own calendar. */
 export default function TutorDashboard() {
   const { user } = useAuthStore();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [wallet, setWallet] = useState(null);
-  const [sessions, setSessions] = useState([]);
-  const [enrollments, setEnrollments] = useState([]);
-  const [application, setApplication] = useState(null);
-  const [applicationUnavailable, setApplicationUnavailable] = useState(false);
-  const [retry, setRetry] = useState(0);
+  const userId = user?.id ?? user?.userId ?? null;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60000);
     return () => window.clearInterval(timer);
   }, []);
-  useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      setLoading(true); setError(null);
-      try {
-        const [funds, calendar, contracts, review] = await Promise.all([
-          walletService.getMyWallet(), sessionService.getMySessions(), enrollmentService.getAllMyEnrollments(),
-          tutorService.getMyTutorApplication().then(data => ({ data })).catch(err => err.status === 404 ? { data: null } : { unavailable: true }),
-        ]);
-        if (!cancelled) {
-          setWallet(funds); setSessions(Array.isArray(calendar) ? calendar : []);
-          setEnrollments(contracts.items); setApplication(review.data || null); setApplicationUnavailable(Boolean(review.unavailable));
-          setNow(Date.now());
-        }
-      } catch (err) { if (!cancelled) setError(err); }
-      finally { if (!cancelled) setLoading(false); }
-    };
-    load();
-    return () => { cancelled = true; };
-  }, [retry]);
+
+  const walletQuery = useTutorWallet(userId, { retry: false });
+  const sessionsQuery = useMySessions(userId, { retry: false });
+  const enrollmentsQuery = useMyEnrollments(userId, { retry: false });
+  const applicationQuery = useTutorApplication(userId, Boolean(userId));
+
+  const wallet = walletQuery.data ?? null;
+  const sessions = useMemo(
+    () => (Array.isArray(sessionsQuery.data) ? sessionsQuery.data : []),
+    [sessionsQuery.data],
+  );
+  const enrollments = useMemo(
+    () => enrollmentsQuery.data?.items || [],
+    [enrollmentsQuery.data],
+  );
+  const application = applicationQuery.data ?? null;
+  const applicationNotFound = applicationQuery.isError && applicationQuery.error?.status === 404;
+  const applicationUnavailable = applicationQuery.isError && !applicationNotFound;
+
+  const loading = Boolean(userId) && (
+    walletQuery.isPending
+    || sessionsQuery.isPending
+    || enrollmentsQuery.isPending
+    || applicationQuery.isPending
+  );
+  const error = (!wallet && walletQuery.error)
+    || (!sessionsQuery.data && sessionsQuery.error)
+    || (!enrollmentsQuery.data && enrollmentsQuery.error);
+
+  const retryFailed = () => {
+    if (walletQuery.isError || !wallet) void walletQuery.refetch();
+    if (sessionsQuery.isError || !sessionsQuery.data) void sessionsQuery.refetch();
+    if (enrollmentsQuery.isError || !enrollmentsQuery.data) void enrollmentsQuery.refetch();
+    if (applicationUnavailable) void applicationQuery.refetch();
+  };
+
   const summary = useMemo(() => buildTeachingSummary(enrollments, sessions, now), [enrollments, sessions, now]);
   const next = summary.upcoming[0];
   const greetingName = (user?.fullName || user?.name || '').trim().split(/\s+/).slice(-2).join(' ') || 'bạn';
 
   if (loading) return <div role="status" aria-label="Đang tải tổng quan giảng dạy" className="space-y-6"><div className="h-16 rounded-xl bg-neutral-100 motion-safe:animate-pulse" /><StatsSkeleton count={3} /><div className="h-64 rounded-2xl bg-neutral-100 motion-safe:animate-pulse" /></div>;
-  if (error) return <ErrorState error={error} title="Chưa tải được tổng quan giảng dạy" onRetry={() => setRetry(value => value + 1)} />;
+  if (error || !wallet) return <ErrorState error={error} title="Chưa tải được tổng quan giảng dạy" onRetry={retryFailed} />;
 
   const classCards = items => items.map(enrollment => <TeachingClassCard key={enrollment.id} enrollment={enrollment} />);
   return (

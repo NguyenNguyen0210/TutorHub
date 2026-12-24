@@ -1,14 +1,16 @@
-import { requirePaymentRedirect, VNPAY_RETENTION_HOURS } from '@/shared/api/financialRecovery';
+import { requirePaymentRedirect } from '@/shared/api/financialRecovery';
 import { userFacingError } from '@/shared/utils/userFacingError';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFinancialRequest } from '@/shared/hooks/useIdempotencyKey';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { cn } from '@/shared/lib/cn';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import paymentService from '@/features/payments/api/payment.service';
 import studentWalletService from '@/features/student-wallets/api/studentWallet.service';
+import { studentWalletKeys, useStudentWallet } from '@/features/student-wallets/hooks/useStudentWallet';
 import bookingService from '@/features/bookings/api/booking.service';
+import { bookingKeys, invalidateAfterBookingPaid } from '@/features/bookings/utils/bookingQueries';
 import tutorService from '@/features/tutors/api/tutor.service';
 import CheckoutTopUpDialog from '@/features/checkout/components/CheckoutTopUpDialog';
 import { hasBookingExpired, walletFunding } from '@/features/checkout/utils/checkout';
@@ -28,6 +30,7 @@ export default function BookingCheckout() {
   const toast = useToast();
   const { id } = useParams();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const userId = useAuthStore((s) => s.user?.id ?? s.user?.userId ?? null);
   const runFinancial = useFinancialRequest();
 
@@ -38,7 +41,7 @@ export default function BookingCheckout() {
   const handledPaidRef = useRef(false);
 
   const bookingQuery = useQuery({
-    queryKey: ['booking', userId, id],
+    queryKey: bookingKeys.detail(userId, id),
     queryFn: ({ signal }) => bookingService.getBookingById(id, { signal }),
     enabled: Boolean(userId && id),
     refetchInterval: (query) => {
@@ -49,12 +52,7 @@ export default function BookingCheckout() {
     refetchOnWindowFocus: 'always',
   });
 
-  const walletQuery = useQuery({
-    queryKey: ['student-wallet', userId],
-    queryFn: ({ signal }) => studentWalletService.getMyWallet({ signal }),
-    enabled: Boolean(userId),
-    refetchOnWindowFocus: 'always',
-  });
+  const walletQuery = useStudentWallet(userId);
 
   const booking = bookingQuery.data ?? null;
   const wallet = walletQuery.data ?? null;
@@ -63,7 +61,7 @@ export default function BookingCheckout() {
   const bookingError = !id ? new Error('Thiếu mã đơn đặt chỗ trong đường dẫn.') : bookingQuery.error;
 
   const serviceQuery = useQuery({
-    queryKey: ['service', booking?.serviceId],
+    queryKey: bookingKeys.service(booking?.serviceId),
     queryFn: ({ signal }) => tutorService.getServiceById(booking.serviceId, { signal }),
     enabled: Boolean(booking?.serviceId),
     retry: false,
@@ -72,8 +70,11 @@ export default function BookingCheckout() {
 
   const loadWallet = useCallback(async () => {
     const result = await walletQuery.refetch();
+    if (userId) {
+      void queryClient.invalidateQueries({ queryKey: studentWalletKeys.historyAll(userId) });
+    }
     return result.data ?? null;
-  }, [walletQuery]);
+  }, [queryClient, userId, walletQuery]);
 
   useEffect(() => {
     handledPaidRef.current = false;
@@ -95,12 +96,6 @@ export default function BookingCheckout() {
     }
   }, [booking, navigate, toast]);
 
-  const checkBooking = async () => {
-    const result = await bookingQuery.refetch();
-    if (!result.isSuccess || result.data?.status !== 'Holding' || hasBookingExpired(result.data)) return false;
-    const history = await paymentService.getMyCoursePayments({ bookingId: id });
-    return Array.isArray(history?.items) && history.items.every(item => item.status === 'Failed');
-  };
   const walletPayMutation = useMutation({
     mutationFn: ({ bookingId, key }) => studentWalletService.payBookingFromWallet(bookingId, key),
     networkMode: 'always',
@@ -177,11 +172,14 @@ export default function BookingCheckout() {
       toast.error("Số dư Ví học viên không đủ để thanh toán toàn bộ khóa học.");
       return;
     }
+    const ownerId = userId;
     try {
       setPaymentError(null);
 
       await runFinancial(`booking:${booking.id}`, 'wallet',
-        key => walletPayMutation.mutateAsync({ bookingId: booking.id, key }), checkBooking);
+        key => walletPayMutation.mutateAsync({ bookingId: booking.id, key }), `/payments/${booking.id}/wallet`);
+      handledPaidRef.current = true;
+      await invalidateAfterBookingPaid(queryClient, ownerId, booking.id, { includeWalletBalance: true });
       toast.success("Thanh toán thành công từ Ví học viên! Hợp đồng đã được kích hoạt.");
       navigate('/student/dashboard');
     } catch (err) {
@@ -199,7 +197,7 @@ export default function BookingCheckout() {
       setPaymentError(null);
 
       const redirect = await runFinancial(`booking:${booking.id}`, 'vnpay',
-        key => vnpayMutation.mutateAsync({ bookingId: booking.id, key }).then(requirePaymentRedirect), checkBooking, VNPAY_RETENTION_HOURS);
+        key => vnpayMutation.mutateAsync({ bookingId: booking.id, key }).then(requirePaymentRedirect), '/payments/vnpay/create-url');
       window.location.href = redirect.paymentUrl;
     } catch (err) {
       setPaymentError(userFacingError(err, "Không tạo được đường dẫn thanh toán VNPAY."));

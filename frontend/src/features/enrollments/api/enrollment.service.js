@@ -31,18 +31,18 @@ export const enrollmentService = {
   /**
    * GET /enrollments → PagedResult<EnrollmentSummaryDto>
    */
-  async getMyEnrollments({ status = null, pageNumber = 1, pageSize = 10 } = {}) {
+  async getMyEnrollments({ status = null, pageNumber = 1, pageSize = 10, signal } = {}) {
     const params = { pageNumber, pageSize };
     if (status) params.status = status;
-    const res = await api.get('/enrollments', { params });
+    const res = await api.get('/enrollments', signal ? { params, signal } : { params });
     return normalizePaged(res);
   },
-  async getAllMyEnrollments() {
+  async getAllMyEnrollments({ signal } = {}) {
     const items = [];
     let pageNumber = 1;
     let page;
     do {
-      page = await enrollmentService.getMyEnrollments({ pageNumber, pageSize: 100 });
+      page = await enrollmentService.getMyEnrollments({ pageNumber, pageSize: 100, signal });
       items.push(...page.items);
       pageNumber += 1;
     } while (page.hasNextPage);
@@ -50,18 +50,19 @@ export const enrollmentService = {
   },
 
   /** GET /enrollments/{id} → EnrollmentDetailDto (kèm danh sách `sessions`) */
-  async getEnrollmentById(id) {
-    const res = await api.get(`/enrollments/${id}`);
+  async getEnrollmentById(id, { signal } = {}) {
+    const res = await api.get(`/enrollments/${id}`, signal ? { signal } : undefined);
     return res;
   },
 
   // A session can still render its summary during a temporary detail outage.
-  async getEnrollmentForDisplay(id, { allowSummaryOnly = false } = {}) {
+  async getEnrollmentForDisplay(id, { allowSummaryOnly = false, signal } = {}) {
     let detail;
     try {
-      detail = await enrollmentService.getEnrollmentById(id);
+      detail = await enrollmentService.getEnrollmentById(id, { signal });
       if (!detail) return null;
     } catch (error) {
+      if (signal?.aborted || error?.code === 'ERR_CANCELED') throw error;
       const temporary = error.status === 0 || error.status >= 500;
       if (!allowSummaryOnly || !temporary) throw error;
     }
@@ -69,7 +70,7 @@ export const enrollmentService = {
     if (detail && fields.every(field => Object.hasOwn(detail, field))) return detail;
 
     // Compatibility with the earlier API, where only the list supplied these fields.
-    const summaries = await enrollmentService.getAllMyEnrollments().catch(() => null);
+    const summaries = await enrollmentService.getAllMyEnrollments({ signal }).catch(() => null);
     const summary = summaries?.items.find(item => item.id === id);
     return detail ? { ...summary, ...detail } : summary ?? null;
   },
@@ -93,8 +94,8 @@ export const enrollmentService = {
   },
 
   /** GET /enrollments/{id}/reviews → ReviewDto */
-  async getReview(id) {
-    const res = await api.get(`/enrollments/${id}/reviews`);
+  async getReview(id, { signal } = {}) {
+    const res = await api.get(`/enrollments/${id}/reviews`, signal ? { signal } : undefined);
     return res;
   },
 };

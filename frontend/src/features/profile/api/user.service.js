@@ -12,8 +12,8 @@ import { api } from '../../../shared/api/api.js';
 
 export const userService = {
   /** GET /users/me → MyProfileDto */
-  async getMyProfile() {
-    const res = await api.get('/users/me');
+  async getMyProfile({ signal } = {}) {
+    const res = await api.get('/users/me', signal ? { signal } : undefined);
     return res;
   },
 
@@ -30,8 +30,8 @@ export const userService = {
   },
 
   /** GET /tutors/me → TutorMyProfileDto */
-  async getMyTutorProfile() {
-    const res = await api.get('/tutors/me');
+  async getMyTutorProfile({ signal } = {}) {
+    const res = await api.get('/tutors/me', signal ? { signal } : undefined);
     return res;
   },
 

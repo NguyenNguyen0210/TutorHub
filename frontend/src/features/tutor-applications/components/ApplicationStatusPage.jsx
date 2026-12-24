@@ -1,8 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
+import { useQuery } from '@tanstack/react-query';
 import TeachingSubjects from '@/features/tutors/components/TeachingSubjects';
 import { Link } from 'react-router-dom';
+import { useAuthStore } from '@/features/auth/store/authStore';
 import tutorService from '@/features/tutors/api/tutor.service';
 import userService from '@/features/profile/api/user.service';
+import { profileKeys } from '@/features/profile/utils/profileQueries';
+import { tutorKeys } from '@/features/tutors/utils/tutorQueries';
 import Icon from '@/shared/components/ui/Icon';
 import Button from '@/shared/components/ui/Button';
 import Card from '@/shared/components/ui/Card';
@@ -18,27 +22,45 @@ const STATUS = {
 };
 
 export default function ApplicationStatusPage({ application, onEdit, onRefresh, refreshing }) {
+  const userId = useAuthStore((s) => s.user?.id ?? s.user?.userId ?? null);
   const approved = application.status === 'Approved';
-  const [metadata, setMetadata] = useState(null);
-  const [loading, setLoading] = useState(approved);
-  const [retry, setRetry] = useState(0);
-  useEffect(() => {
-    if (!approved) { setMetadata(null); setLoading(false); return undefined; }
-    let cancelled = false;
-    setLoading(true);
-    Promise.allSettled([userService.getMyProfile(), userService.getMyTutorProfile(), tutorService.getMyServices()]).then(([account, profile, services]) => {
-      if (!cancelled) {
-        setMetadata({ account: account.status === 'fulfilled' ? account.value : null, profile: profile.status === 'fulfilled' ? profile.value : null, services: services.status === 'fulfilled' ? services.value : null, unavailable: [account, profile, services].some(item => item.status === 'rejected') });
-        setLoading(false);
-      }
-    });
-    return () => { cancelled = true; };
-  }, [approved, application.id, retry]);
+  const enabled = Boolean(userId && approved);
+
+  const accountQuery = useQuery({
+    queryKey: profileKeys.account(userId),
+    queryFn: ({ signal }) => userService.getMyProfile({ signal }),
+    enabled,
+    retry: false,
+  });
+  const tutorProfileQuery = useQuery({
+    queryKey: profileKeys.tutorProfile(userId),
+    queryFn: ({ signal }) => userService.getMyTutorProfile({ signal }),
+    enabled,
+    retry: false,
+  });
+  const servicesQuery = useQuery({
+    queryKey: tutorKeys.myServices(userId),
+    queryFn: ({ signal }) => tutorService.getMyServices({ signal }),
+    enabled,
+    retry: false,
+  });
+
+  const loading = enabled && servicesQuery.isPending;
+  const account = approved ? (accountQuery.data ?? null) : null;
+  const profile = approved ? (tutorProfileQuery.data ?? null) : null;
+  const services = approved ? (servicesQuery.data ?? null) : null;
+  const unavailable = approved && (accountQuery.isError || tutorProfileQuery.isError || servicesQuery.isError);
+  const retryFailed = () => {
+    if (accountQuery.isError) void accountQuery.refetch();
+    if (tutorProfileQuery.isError) void tutorProfileQuery.refetch();
+    if (servicesQuery.isError) void servicesQuery.refetch();
+  };
+
   const status = STATUS[application.status];
   if (!status) return <div className="mx-auto max-w-[880px] space-y-4"><h1 className="text-[28px] font-semibold text-fg">Hồ sơ giảng dạy</h1><p className="text-body-reg text-fg-secondary">Chưa xác định được trạng thái hồ sơ. Vui lòng tải lại để kiểm tra.</p><Button variant="outline" onClick={onRefresh} loading={refreshing}>Kiểm tra lại</Button></div>;
-  const action = applicationManagementAction(metadata?.services);
-  const accountState = accountStatusLabel(metadata?.account?.status);
-  const hasDetails = Boolean(application.submittedAt || application.reviewedAt || (approved && (accountState || metadata?.account?.role === 'Tutor')));
+  const action = applicationManagementAction(services);
+  const accountState = accountStatusLabel(account?.status);
+  const hasDetails = Boolean(application.submittedAt || application.reviewedAt || (approved && (accountState || account?.role === 'Tutor')));
   return <div className="mx-auto max-w-[880px] space-y-6">
     <header><h1 className="text-[28px] font-semibold tracking-tight text-fg">Hồ sơ giảng dạy</h1><p className="mt-2 text-body-reg leading-relaxed text-fg-secondary">Theo dõi trạng thái xét duyệt và quản lý hồ sơ gia sư.</p></header>
     <Card as="section" padding="lg" variant="outlined" className="rounded-2xl" aria-labelledby="application-status-title">
@@ -49,19 +71,19 @@ export default function ApplicationStatusPage({ application, onEdit, onRefresh, 
         {application.submittedAt && <div><dt className="text-fg-secondary">Ngày gửi hồ sơ</dt><dd className="mt-1 font-medium text-fg">{formatDateTime(application.submittedAt)}</dd></div>}
         {application.reviewedAt && <div><dt className="text-fg-secondary">{approved ? 'Ngày phê duyệt' : 'Ngày xét duyệt'}</dt><dd className="mt-1 font-medium text-fg">{formatDateTime(application.reviewedAt)}</dd></div>}
         {approved && accountState && <div><dt className="text-fg-secondary">Trạng thái tài khoản</dt><dd className="mt-1 font-medium text-fg">{accountState}</dd></div>}
-        {approved && metadata?.account?.role === 'Tutor' && <div><dt className="text-fg-secondary">Vai trò</dt><dd className="mt-1 font-medium text-fg">Gia sư</dd></div>}
+        {approved && account?.role === 'Tutor' && <div><dt className="text-fg-secondary">Vai trò</dt><dd className="mt-1 font-medium text-fg">Gia sư</dd></div>}
       </dl>}
       {application.status === 'Rejected' && <div className="mt-5 space-y-2 rounded-xl bg-holding-subtle p-4 text-body-reg"><h3 className="font-semibold text-holding-strong">Lý do xét duyệt</h3><p className="whitespace-pre-wrap break-words leading-relaxed text-fg-secondary">{application.rejectionReason || 'Chưa có lý do chi tiết. Vui lòng liên hệ hỗ trợ để được hướng dẫn trước khi gửi lại.'}</p></div>}
     </Card>
     <Card as="section" padding="lg" variant="outlined" className="space-y-4 rounded-2xl" aria-labelledby="application-actions-title">
       <div><h2 id="application-actions-title" className="text-lg font-semibold text-fg">{approved ? 'Quản lý hoạt động giảng dạy' : application.status === 'Rejected' ? 'Cập nhật hồ sơ' : 'Theo dõi hồ sơ'}</h2><p className="mt-2 text-body-reg leading-relaxed text-fg-secondary">{approved ? 'Quản lý các gói học hoặc xem hồ sơ mà học viên có thể truy cập.' : application.status === 'Rejected' ? 'Thông tin đã gửi được giữ lại để bạn chỉnh sửa và bổ sung.' : 'Bạn có thể kiểm tra lại trạng thái hoặc liên hệ hỗ trợ khi cần.'}</p></div>
       <div className="flex flex-wrap items-center gap-3">
-        {approved ? <><Button as={Link} to={action.path} disabled={loading} icon={<Icon name="menu_book" size="sm" />}>{loading ? 'Đang tải gói học…' : action.label}</Button>{metadata?.profile?.profileId && <Button as={Link} to={`/tutors/${metadata.profile.profileId}`} target="_blank" rel="noopener noreferrer" variant="outline" icon={<Icon name="open_in_new" size="sm" />}>Xem hồ sơ công khai</Button>}</>
+        {approved ? <><Button as={Link} to={action.path} disabled={loading} icon={<Icon name="menu_book" size="sm" />}>{loading ? 'Đang tải gói học…' : action.label}</Button>{profile?.profileId && <Button as={Link} to={`/tutors/${profile.profileId}`} target="_blank" rel="noopener noreferrer" variant="outline" icon={<Icon name="open_in_new" size="sm" />}>Xem hồ sơ công khai</Button>}</>
           : application.status === 'Rejected' ? <Button onClick={onEdit} icon={<Icon name="edit" size="sm" />}>Chỉnh sửa và gửi lại</Button>
           : <Button variant="outline" onClick={onRefresh} loading={refreshing} icon={<Icon name="refresh" size="sm" />}>Kiểm tra trạng thái</Button>}
         {!approved && <Button as="a" href="mailto:support@tutorhub.vn" variant="ghost">Liên hệ hỗ trợ</Button>}
       </div>
-      {approved && metadata?.unavailable && <div className="flex flex-wrap items-center gap-3"><p className="text-caption text-fg-secondary">Chưa tải đủ thông tin hồ sơ và gói học.</p><Button variant="ghost" size="sm" onClick={() => setRetry(value => value + 1)}>Thử lại</Button></div>}
+      {approved && unavailable && <div className="flex flex-wrap items-center gap-3"><p className="text-caption text-fg-secondary">Chưa tải đủ thông tin hồ sơ và gói học.</p><Button variant="ghost" size="sm" onClick={retryFailed}>Thử lại</Button></div>}
       {approved && <Link to="/tutor/dashboard" className="inline-flex min-h-11 items-center text-body-reg font-medium text-primary hover:underline">Quay về Tổng quan</Link>}
     </Card>
     {approved && <TeachingSubjects />}

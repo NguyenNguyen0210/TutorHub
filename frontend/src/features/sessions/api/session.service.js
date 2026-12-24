@@ -15,16 +15,16 @@ export const sessionService = {
   /**
    * GET /sessions → SessionCalendarDto[]
    */
-  async getMySessions(params = {}) {
-    const res = await api.get('/sessions', { params });
+  async getMySessions(params = {}, { signal } = {}) {
+    const res = await api.get('/sessions', signal ? { params, signal } : { params });
     if (Array.isArray(res)) return res;
     if (Array.isArray(res?.items)) return res.items;
     return [];
   },
 
   /** GET /sessions/{id} → SessionDto */
-  async getSessionById(id) {
-    const res = await api.get(`/sessions/${id}`);
+  async getSessionById(id, { signal } = {}) {
+    const res = await api.get(`/sessions/${id}`, signal ? { signal } : undefined);
     return res;
   },
 
@@ -42,8 +42,8 @@ export const sessionService = {
   },
 
   /** GET /sessions/{id}/learning-record → LearningRecordDto */
-  async getLearningRecord(id) {
-    const res = await api.get(`/sessions/${id}/learning-record`);
+  async getLearningRecord(id, { signal } = {}) {
+    const res = await api.get(`/sessions/${id}/learning-record`, signal ? { signal } : undefined);
     return res;
   },
 

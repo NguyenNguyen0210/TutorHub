@@ -494,7 +494,7 @@ export default function Register() {
                         setPhoneNumber(e.target.value);
                         clearFieldError('phoneNumber');
                       }}
-                      placeholder="VD: 0912345678 (không bắt buộc)"
+                      placeholder="VD: 0912345678"
                       className="w-full h-full text-[14px] text-fg placeholder:text-fg-muted bg-transparent outline-none"
                     />
                   </div>
@@ -533,7 +533,7 @@ export default function Register() {
                         setPassword(e.target.value);
                         clearFieldError('password');
                       }}
-                      placeholder="Tạo mật khẩu (ít nhất 8 ký tự)"
+                      placeholder="Tạo mật khẩu"
                       className="w-full h-full pr-8 text-[14px] text-fg placeholder:text-fg-muted bg-transparent outline-none"
                     />
                     <button

@@ -1,7 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useSearchParams } from 'react-router-dom';
+import { useAuthStore } from '@/features/auth/store/authStore';
 import sessionService from '@/features/sessions/api/session.service';
-import enrollmentService from '@/features/enrollments/api/enrollment.service';
+import { sessionKeys, useMySessions } from '@/features/sessions/hooks/useMySessions';
+import { enrollmentKeys, useMyEnrollments } from '@/features/enrollments/hooks/useMyEnrollments';
 import { classifyTeachingSessions, minTeachingStart, schedulingItem, teachingWeek, unscheduledGroups, validCalendarDay, vietnamDay } from '@/features/sessions/utils/tutorSchedule';
 import { CardSkeleton } from '@/shared/components/common/Skeleton';
 import EmptyState from '@/shared/components/common/EmptyState';
@@ -18,6 +21,8 @@ import { scheduleConflicts } from '@/features/sessions/utils/recurringSchedule';
 import { removeSavedDrafts, validateBatchSize } from '@/features/sessions/utils/scheduling';
 
 export default function TutorSchedule() {
+  const userId = useAuthStore((s) => s.user?.id ?? s.user?.userId ?? null);
+  const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const toast = useToast();
@@ -25,31 +30,35 @@ export default function TutorSchedule() {
   const view = params.get('view') === 'week' ? 'week' : 'list';
   const enrollmentFilter = params.get('enrollmentId');
   const expandedGroup = params.get('group') ?? enrollmentFilter;
-  const [sessions, setSessions] = useState([]);
-  const [enrollments, setEnrollments] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+
+  const sessionsQuery = useMySessions(userId, { retry: false });
+  const enrollmentsQuery = useMyEnrollments(userId, { retry: false });
+
+  const sessions = useMemo(
+    () => (Array.isArray(sessionsQuery.data) ? sessionsQuery.data : []),
+    [sessionsQuery.data],
+  );
+  const enrollments = useMemo(
+    () => enrollmentsQuery.data?.items || [],
+    [enrollmentsQuery.data],
+  );
+  const loading = Boolean(userId) && (sessionsQuery.isPending || enrollmentsQuery.isPending);
+  const error = (!sessionsQuery.data && sessionsQuery.error) || (!enrollmentsQuery.data && enrollmentsQuery.error);
+  const retryFailed = () => {
+    if (sessionsQuery.isError || !sessionsQuery.data) void sessionsQuery.refetch();
+    if (enrollmentsQuery.isError || !enrollmentsQuery.data) void enrollmentsQuery.refetch();
+  };
+
   const [now, setNow] = useState(Date.now);
   const [values, setValues] = useState({});
   const [saveErrors, setSaveErrors] = useState({});
   const [batchErrors, setBatchErrors] = useState({});
   const [busyKey, setBusyKey] = useState(null);
   const submitting = useRef(false);
-  const loadVersion = useRef(0);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60000);
     return () => window.clearInterval(timer);
   }, []);
-  const loadData = useCallback(async () => {
-    const version = ++loadVersion.current;
-    setLoading(true); setError(null);
-    try {
-      const [calendar, contracts] = await Promise.all([sessionService.getMySessions(), enrollmentService.getAllMyEnrollments()]);
-      if (version === loadVersion.current) { setSessions(calendar); setEnrollments(contracts.items); setNow(Date.now()); }
-    } catch (err) { if (version === loadVersion.current) setError(err); }
-    finally { if (version === loadVersion.current) setLoading(false); }
-  }, []);
-  useEffect(() => { loadData(); return () => { loadVersion.current += 1; }; }, [loadData]);
 
   const change = (changes, replace = false) => setParams(previous => {
     const next = new URLSearchParams(previous);
@@ -86,6 +95,7 @@ export default function TutorSchedule() {
       const conflicts = scheduleConflicts(items, sessions, Date.now(), drafts);
       if (Object.keys(conflicts).length) throw new Error(Object.values(conflicts)[0]);
     } catch (err) { toast.error(err.message); return; }
+    const ownerId = userId;
     submitting.current = true; setBusyKey(key);
     setSaveErrors(previous => { const next = { ...previous }; items.forEach(item => delete next[item.sessionId]); return next; });
     if (batch) setBatchErrors(previous => { const next = { ...previous }; delete next[key]; return next; });
@@ -94,7 +104,16 @@ export default function TutorSchedule() {
       else await sessionService.scheduleSession(items[0].sessionId, items[0].startAt, items[0].endAt);
       setValues(previous => removeSavedDrafts(previous, items));
       toast.success(`Đã xếp lịch ${items.length} buổi học.`);
-      await loadData();
+      const currentUserId = useAuthStore.getState().user?.id ?? useAuthStore.getState().user?.userId ?? null;
+      if (ownerId && currentUserId === ownerId) {
+        const affectedEnrollmentIds = [...new Set(source.map(s => s.enrollmentId).filter(Boolean))];
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: sessionKeys.list(ownerId) }),
+          ...items.map(item => queryClient.invalidateQueries({ queryKey: sessionKeys.detail(ownerId, item.sessionId) })),
+          ...affectedEnrollmentIds.map(eid => queryClient.invalidateQueries({ queryKey: enrollmentKeys.detail(ownerId, eid) })),
+        ]);
+      }
+      setNow(Date.now());
     } catch (err) {
       const message = err?.status === 409 || err?.response?.status === 409
         ? 'Khung giờ này không còn khả dụng hoặc buổi học vừa được cập nhật. Chọn giờ khác hoặc tải lại lịch để kiểm tra.'
@@ -120,7 +139,7 @@ export default function TutorSchedule() {
       ...(calendar.past.length || activeTab === 'past' ? [{ key: 'past', label: `Đã qua giờ (${calendar.past.length})` }] : []),
     ]} />
     {loading && <div aria-label="Đang tải lịch giảng dạy" role="status"><CardSkeleton count={3} /></div>}
-    {!loading && error && <ErrorState error={error} title="Chưa tải được lịch giảng dạy" onRetry={loadData} />}
+    {!loading && error && <ErrorState error={error} title="Chưa tải được lịch giảng dạy" onRetry={retryFailed} />}
     {!loading && !error && activeTab !== 'unscheduled' && <>
       <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-[18px] font-semibold text-fg">{activeTab === 'past' ? 'Buổi học cần cập nhật' : 'Các buổi dạy của bạn'}</h2><div aria-label="Chế độ xem lịch" className="flex gap-1 rounded-xl border border-border bg-surface p-1">{[['list', 'Danh sách'], ['week', 'Theo tuần']].map(([key, label]) => <Button key={key} variant={view === key ? 'primary' : 'ghost'} aria-pressed={view === key} onClick={() => change({ view: key, day: null })}>{label}</Button>)}</div></div>
       {activeTab === 'past' && <p className="text-body-reg text-fg-secondary">Các buổi đã qua giờ kết thúc nhưng chưa được ghi nhận hoàn thành. Mở chi tiết để kiểm tra và cập nhật.</p>}

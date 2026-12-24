@@ -1,24 +1,24 @@
-import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import tutorService from '@/features/tutors/api/tutor.service';
+import { discoveryKeys } from '../utils/marketplaceQueries';
+
+const SUBJECTS_PARAMS = { pageSize: 50 };
 
 export default function useDiscoveryCatalog() {
-  const [categories, setCategories] = useState([]);
-  const [subjects, setSubjects] = useState([]);
+  const categoriesQuery = useQuery({
+    queryKey: discoveryKeys.categories(),
+    queryFn: ({ signal }) => tutorService.getCategories({ signal }),
+    staleTime: 5 * 60 * 1000,
+  });
 
-  useEffect(() => {
-    let cancelled = false;
-    async function load(request, setItems) {
-      try {
-        const items = await request;
-        if (!cancelled) setItems(items);
-      } catch (error) {
-        if (!cancelled) console.error('Không thể tải danh mục tìm kiếm', error);
-      }
-    }
-    load(tutorService.getCategories(), setCategories);
-    load(tutorService.getSubjects({ pageSize: 50 }), setSubjects);
-    return () => { cancelled = true; };
-  }, []);
+  const subjectsQuery = useQuery({
+    queryKey: discoveryKeys.subjects(SUBJECTS_PARAMS),
+    queryFn: ({ signal }) => tutorService.getSubjects(SUBJECTS_PARAMS, { signal }),
+    staleTime: 5 * 60 * 1000,
+  });
 
-  return { categories, subjects };
+  return {
+    categories: categoriesQuery.data ?? [],
+    subjects: subjectsQuery.data ?? [],
+  };
 }

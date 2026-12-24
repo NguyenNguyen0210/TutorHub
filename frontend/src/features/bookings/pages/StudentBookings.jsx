@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import bookingService from '@/features/bookings/api/booking.service';
-import enrollmentService from '@/features/enrollments/api/enrollment.service';
+import { bookingKeys, invalidateAfterBookingCancelled } from '@/features/bookings/utils/bookingQueries';
+import { useMyEnrollments } from '@/features/enrollments/hooks/useMyEnrollments';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import { formatDateTime } from '@/shared/utils/formatters';
 import Button from '@/shared/components/ui/Button';
@@ -18,7 +19,7 @@ const filters = { all: 'Tất cả đơn', Holding: 'Chờ thanh toán', Paid: '
 const PAGE_SIZE = 10;
 
 export default function StudentBookings() {
-  const { user } = useAuthStore();
+  const userId = useAuthStore((s) => s.user?.id ?? s.user?.userId ?? null);
   const [params, setParams] = useSearchParams();
   const [cancelling, setCancelling] = useState(null);
   const confirm = useConfirm();
@@ -28,12 +29,13 @@ export default function StudentBookings() {
   const page = Math.min(10000, Math.max(1, Math.floor(Number(params.get('page')) || 1)));
   const query = useQuery({
     staleTime: 0,
-    queryKey: ['student-bookings', user?.id, status, page],
-    queryFn: () => bookingService.getMyBookings({ status: status === 'all' ? null : status, pageNumber: page, pageSize: PAGE_SIZE }),
+    queryKey: bookingKeys.list(userId, status, page),
+    enabled: Boolean(userId),
+    queryFn: ({ signal }) => bookingService.getMyBookings({ status: status === 'all' ? null : status, pageNumber: page, pageSize: PAGE_SIZE, signal }),
     refetchInterval: query => query.state.data?.items?.some(item => item.status === 'Holding') ? 30000 : false,
   });
   const items = query.data?.items || [];
-  const contracts = useQuery({ queryKey: ['booking-enrollments', user?.id], queryFn: enrollmentService.getAllMyEnrollments, enabled: items.some(item => item.status === 'Paid') });
+  const contracts = useMyEnrollments(userId, items.some(item => item.status === 'Paid'));
   const change = changes => setParams(previous => {
     const next = new URLSearchParams(previous);
     Object.entries(changes).forEach(([key, value]) => value == null ? next.delete(key) : next.set(key, String(value)));
@@ -41,12 +43,16 @@ export default function StudentBookings() {
   });
   const cancelHold = async item => {
     if (cancelling) return;
+    const ownerId = userId;
     const accepted = await confirm({ title: 'Hủy đặt chỗ?', content: 'Bạn sẽ kết thúc lượt giữ chỗ này. Bạn có thể chọn lại gói học khi muốn đăng ký.', confirmText: 'Hủy đặt chỗ', cancelText: 'Giữ đặt chỗ', danger: true });
     if (!accepted) return;
     setCancelling(item.id);
     try {
       await bookingService.cancelBooking(item.id);
-      await client.invalidateQueries({ queryKey: ['student-bookings', user?.id] });
+      const currentUserId = useAuthStore.getState().user?.id ?? useAuthStore.getState().user?.userId ?? null;
+      if (ownerId && currentUserId === ownerId) {
+        await invalidateAfterBookingCancelled(client, ownerId, item.id);
+      }
       toast.success('Đã hủy đặt chỗ.');
     } catch { toast.error('Chưa thể hủy đặt chỗ. Vui lòng làm mới danh sách và thử lại.'); }
     finally { setCancelling(null); }
