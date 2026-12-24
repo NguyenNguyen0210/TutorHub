@@ -8,9 +8,6 @@ public class RefreshToken
 
     public Guid UserId { get; set; }
     public User User { get; set; } = default!;
-
-    // only the HMAC-SHA256 hash of the opaque token is stored. The raw token
-    // is returned to the client once and never persisted.
     public string TokenHash { get; set; } = default!;
     public DateTime ExpiresAt { get; set; }
     public DateTime CreatedAt { get; set; }

@@ -1,8 +1,6 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
-using TutorHub.Api.Security;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Common.Models;
 using TutorHub.Application.Features.Auth.ChangePassword;
@@ -35,11 +33,9 @@ public class AuthController : ControllerBase
     /// Register a new student or tutor account.
     /// </summary>
     [HttpPost("register")]
-    [EnableRateLimiting(AuthRateLimitPolicies.AuthSensitive)]
     [ProducesResponseType(typeof(ApiResponse<RegisterResponseDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> Register([FromBody] RegisterRequest request, CancellationToken cancellationToken)
     {
         if (!Enum.TryParse<UserRole>(request.Role, true, out var role))
@@ -57,10 +53,8 @@ public class AuthController : ControllerBase
     /// Log in with email and password.
     /// </summary>
     [HttpPost("login")]
-    [EnableRateLimiting(AuthRateLimitPolicies.AuthSensitive)]
     [ProducesResponseType(typeof(ApiResponse<AuthResponseDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> Login([FromBody] LoginCommand command, CancellationToken cancellationToken)
     {
         var result = await _sender.Send(command, cancellationToken);
@@ -112,10 +106,8 @@ public class AuthController : ControllerBase
     /// Request a 6-digit OTP code to reset password via email.
     /// </summary>
     [HttpPost("forgot-password")]
-    [EnableRateLimiting(AuthRateLimitPolicies.PasswordReset)]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordCommand command, CancellationToken cancellationToken)
     {
         var result = await _sender.Send(command, cancellationToken);
@@ -128,10 +120,8 @@ public class AuthController : ControllerBase
     /// Verify the 6-digit OTP code and obtain a single-use reset token.
     /// </summary>
     [HttpPost("verify-reset-otp")]
-    [EnableRateLimiting(AuthRateLimitPolicies.PasswordReset)]
     [ProducesResponseType(typeof(ApiResponse<string>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> VerifyResetOtp([FromBody] VerifyResetOtpCommand command, CancellationToken cancellationToken)
     {
         var resetToken = await _sender.Send(command, cancellationToken);
@@ -142,11 +132,9 @@ public class AuthController : ControllerBase
     /// Reset the user password using a valid reset token.
     /// </summary>
     [HttpPost("reset-password")]
-    [EnableRateLimiting(AuthRateLimitPolicies.PasswordReset)]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordCommand command, CancellationToken cancellationToken)
     {
         var result = await _sender.Send(command, cancellationToken);
@@ -170,13 +158,11 @@ public class AuthController : ControllerBase
     /// Returns 409 Conflict with ACCOUNT_LINK_REQUIRED if a local account already owns the email.
     /// </summary>
     [HttpPost("google")]
-    [EnableRateLimiting(AuthRateLimitPolicies.AuthSensitive)]
     [ProducesResponseType(typeof(ApiResponse<AuthResponseDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> GoogleLogin([FromBody] GoogleLoginRequest request, CancellationToken cancellationToken)
     {
         var result = await _sender.Send(new GoogleLoginCommand(request.IdToken, request.Role), cancellationToken);
@@ -188,13 +174,11 @@ public class AuthController : ControllerBase
     /// ownership with the existing TutorHub password.
     /// </summary>
     [HttpPost("google/link")]
-    [EnableRateLimiting(AuthRateLimitPolicies.AuthSensitive)]
     [ProducesResponseType(typeof(ApiResponse<AuthResponseDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> LinkGoogleAccount([FromBody] LinkGoogleAccountRequest request, CancellationToken cancellationToken)
     {
         var result = await _sender.Send(new LinkGoogleAccountCommand(request.IdToken, request.Password), cancellationToken);

@@ -1,8 +1,6 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
-using TutorHub.Api.Security;
 using TutorHub.Application.Common.Models;
 using TutorHub.Application.Features.Reports.CreateReport;
 using TutorHub.Application.Features.Reports.DTOs;
@@ -26,7 +24,6 @@ public class ReportsController : ControllerBase
     /// Note: For financial or session issues, please submit a formal dispute via POST /api/v1/disputes.
     /// </summary>
     [HttpPost("api/v1/bookings/{id:guid}/reports")]
-    [EnableRateLimiting(ReportRateLimitPolicies.CreateReport)]
     [ProducesResponseType(typeof(ApiResponse<ReportSummaryDto>), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]

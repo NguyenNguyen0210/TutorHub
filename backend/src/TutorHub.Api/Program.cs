@@ -1,3 +1,4 @@
+using DotNetEnv;
 using Serilog;
 using TutorHub.Api;
 using TutorHub.Api.Logging;
@@ -17,6 +18,12 @@ try
 
     var builder = WebApplication.CreateBuilder(args);
 
+    if (builder.Environment.IsDevelopment())
+    {
+        Env.NoClobber().TraversePath().Load();
+    }
+
+    builder.Configuration.AddEnvironmentVariables();
     builder.AddPresentation();
     builder.Services.AddApplication();
     builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
