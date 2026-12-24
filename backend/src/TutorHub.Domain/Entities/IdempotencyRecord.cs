@@ -57,6 +57,9 @@ public class IdempotencyRecord
     /// </summary>
     public DateTime ExpiresAt { get; set; }
 
+    // Null identifies legacy rows. New requests start empty until the business write commits.
+    public Guid? ResultId { get; set; }
+
     public bool HasExpired(DateTime now) => ExpiresAt <= now;
 
     public void MarkCompleted(int statusCode, string contentType, string responseBody)

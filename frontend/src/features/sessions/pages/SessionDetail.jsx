@@ -1,13 +1,18 @@
 import { payoutPresentation } from '@/features/sessions/utils/payoutPresentation';
 import { userFacingError } from '@/shared/utils/userFacingError';
 import { sessionReportAction } from '@/features/sessions/utils/sessionReportAction';
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import enrollmentService from '@/features/enrollments/api/enrollment.service';
+import { enrollmentKeys } from '@/features/enrollments/hooks/useMyEnrollments';
 import chatService from '@/features/conversations/api/chat.service';
 import tutorService from '@/features/tutors/api/tutor.service';
 import Avatar, { Menu } from '@/shared/components/ui/Avatar';
 import sessionService from '@/features/sessions/api/session.service';
+import { sessionKeys, useSessionDetail } from '@/features/sessions/hooks/useMySessions';
+import { invalidateStudentWallet } from '@/features/student-wallets/hooks/useStudentWallet';
+import { invalidateTutorWallet } from '@/features/tutor-wallets/hooks/useTutorWallet';
 import GracePeriodCard from '@/shared/components/feedback/GracePeriodCard';
 import { formatDateTime } from '@/shared/utils/formatters';
 import Money from '@/shared/components/ui/Money';
@@ -38,9 +43,7 @@ function SessionDetailPage({ id }) {
   const toast = useToast();
   const navigate = useNavigate();
   const location = useLocation();
-  const loadVersion = useRef(0);
-  const [enrollment, setEnrollment] = useState(null);
-  const [recordError, setRecordError] = useState(null);
+  const queryClient = useQueryClient();
   const [openingChat, setOpeningChat] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
@@ -50,9 +53,34 @@ function SessionDetailPage({ id }) {
   }, []);
   const confirm = useConfirm();
   const { user } = useAuthStore();
+  const userId = user?.id ?? user?.userId ?? null;
 
-  const [session, setSession] = useState(null);
-  const [learningRecord, setLearningRecord] = useState(null);
+  const sessionQuery = useSessionDetail(userId, id);
+  const recordQuery = useQuery({
+    queryKey: sessionKeys.learningRecord(userId, id),
+    queryFn: ({ signal }) => sessionService.getLearningRecord(id, { signal }),
+    enabled: Boolean(userId && id),
+    retry: false,
+  });
+
+  const session = sessionQuery.data ?? null;
+  const learningRecord = recordQuery.data ?? null;
+  const recordError = recordQuery.error;
+
+  const enrollmentQuery = useQuery({
+    queryKey: sessionKeys.enrollmentSummary(userId, session?.enrollmentId),
+    queryFn: ({ signal }) => enrollmentService.getEnrollmentForDisplay(session.enrollmentId, {
+      allowSummaryOnly: true,
+      signal,
+    }),
+    enabled: Boolean(userId && session?.enrollmentId),
+    retry: false,
+  });
+
+  const enrollment = enrollmentQuery.data ?? null;
+  const loading = Boolean(id) && sessionQuery.isPending;
+  const error = sessionQuery.error;
+
   const [recordInput, setRecordInput] = useState('');
   const [submittingRecord, setSubmittingRecord] = useState(false);
   const [recordEditorOpen, setRecordEditorOpen] = useState(false);
@@ -60,8 +88,6 @@ function SessionDetailPage({ id }) {
   const recordSubmitting = useRef(false);
   const rescheduleSubmitting = useRef(false);
   const reschedulePanel = useRef(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
 
   // Reschedule Modal State (for Tutor)
   const [showRescheduleModal, setShowRescheduleModal] = useState(false);
@@ -119,40 +145,10 @@ function SessionDetailPage({ id }) {
     };
   }, [showRescheduleModal]);
 
-  const loadSessionData = useCallback(async () => {
-    if (!id) return;
-    const request = ++loadVersion.current;
-    try {
-      setLoading(true);
-      const [sessionResult, recordResult] = await Promise.allSettled([
-        sessionService.getSessionById(id),
-        sessionService.getLearningRecord(id),
-      ]);
-      if (request !== loadVersion.current) return;
-      if (sessionResult.status === 'rejected') throw sessionResult.reason;
-      const data = sessionResult.value;
-      setSession(data);
-      setError(null);
-      setLearningRecord(recordResult.status === 'fulfilled' ? recordResult.value : null);
-      setRecordError(recordResult.status === 'rejected' ? recordResult.reason : null);
-
-      const enrollment = await enrollmentService.getEnrollmentForDisplay(data.enrollmentId, {
-        allowSummaryOnly: true,
-      }).catch(() => null);
-      if (request !== loadVersion.current) return;
-      setEnrollment(enrollment);
-    } catch (err) {
-      if (request === loadVersion.current) setError(err);
-    } finally {
-      if (request === loadVersion.current) setLoading(false);
-    }
-  }, [id]);
-
   useEffect(() => {
     active.current = true;
-    loadSessionData();
-    return () => { active.current = false; loadVersion.current += 1; };
-  }, [loadSessionData]);
+    return () => { active.current = false; };
+  }, [id]);
 
   const messageParticipant = async () => {
     if (openingChat) return;
@@ -182,20 +178,22 @@ function SessionDetailPage({ id }) {
       toast.error('Nội dung nhật ký buổi học cần tối thiểu 10 ký tự.');
       return;
     }
+    const ownerId = userId;
     recordSubmitting.current = true;
-    const requestVersion = loadVersion.current;
     setRecordSaveError('');
     try {
       setSubmittingRecord(true);
       const res = await sessionService.createLearningRecord(id, recordInput.trim());
-      if (requestVersion !== loadVersion.current) return;
-      setLearningRecord(res);
-      setRecordError(null);
+      const currentUserId = useAuthStore.getState().user?.id ?? useAuthStore.getState().user?.userId ?? null;
+      if (ownerId && currentUserId === ownerId) {
+        queryClient.setQueryData(sessionKeys.learningRecord(ownerId, id), res);
+      }
+      if (!active.current) return;
       toast.success('Đã lưu nhật ký buổi học thành công.');
       setRecordInput('');
       setRecordEditorOpen(false);
     } catch {
-      if (requestVersion === loadVersion.current) setRecordSaveError('Chưa thể lưu nhật ký. Nội dung của bạn vẫn được giữ lại, vui lòng thử lại.');
+      if (active.current) setRecordSaveError('Chưa thể lưu nhật ký. Nội dung của bạn vẫn được giữ lại, vui lòng thử lại.');
     } finally {
       recordSubmitting.current = false;
       setSubmittingRecord(false);
@@ -229,21 +227,44 @@ function SessionDetailPage({ id }) {
       return;
     }
 
+    const ownerId = userId;
+    const enrollmentId = session?.enrollmentId ?? null;
     rescheduleSubmitting.current = true;
-    const requestVersion = loadVersion.current;
     try {
       setSubmittingReschedule(true);
       const proposedStartAt = startDateTime.toDate().toISOString();
       const proposedEndAt = endDateTime.toDate().toISOString();
 
       await sessionService.scheduleSession(id, proposedStartAt, proposedEndAt);
-      if (requestVersion !== loadVersion.current) return;
-      toast.success('Đã cập nhật lịch học mới thành công.');
-      setShowRescheduleModal(false);
-      setRescheduleDate('');
-      setRescheduleStartTime('');
-      setRescheduleEndTime('');
-      await loadSessionData();
+      const stillActive = active.current;
+      const currentUserId = useAuthStore.getState().user?.id ?? useAuthStore.getState().user?.userId ?? null;
+      if (stillActive) {
+        toast.success('Đã cập nhật lịch học mới thành công.');
+        setShowRescheduleModal(false);
+        setRescheduleDate('');
+        setRescheduleStartTime('');
+        setRescheduleEndTime('');
+        await Promise.all([
+          sessionQuery.refetch(),
+          enrollmentId ? enrollmentQuery.refetch() : Promise.resolve(),
+        ]);
+      }
+      if (ownerId && currentUserId === ownerId) {
+        const tasks = [
+          queryClient.invalidateQueries({ queryKey: sessionKeys.list(ownerId) }),
+          queryClient.invalidateQueries({ queryKey: ['student-schedule', ownerId] }),
+        ];
+        if (enrollmentId) {
+          tasks.push(queryClient.invalidateQueries({ queryKey: enrollmentKeys.detail(ownerId, enrollmentId) }));
+        }
+        if (!stillActive) {
+          tasks.push(queryClient.invalidateQueries({ queryKey: sessionKeys.detail(ownerId, id) }));
+          if (enrollmentId) {
+            tasks.push(queryClient.invalidateQueries({ queryKey: sessionKeys.enrollmentSummary(ownerId, enrollmentId) }));
+          }
+        }
+        await Promise.all(tasks);
+      }
     } catch (err) {
       if (!active.current) return;
       toast.error(err?.status === 409 ? 'Khung giờ này không khả dụng hoặc buổi học vừa được cập nhật. Vui lòng kiểm tra và chọn lại.' : 'Chưa thể cập nhật lịch học. Vui lòng thử lại.');
@@ -256,6 +277,8 @@ function SessionDetailPage({ id }) {
   // Handle Cancel Session (Student or Tutor)
   const handleCancelSession = async () => {
     if (actionLoading) return;
+    const ownerId = userId;
+    const enrollmentId = session?.enrollmentId ?? null;
     let cancelReason = '';
     const ok = await confirm({
       title: 'Hủy buổi học này?',
@@ -294,9 +317,33 @@ function SessionDetailPage({ id }) {
     try {
       setActionLoading(true);
       await sessionService.cancelSession(id, cancelReason);
-      if (!active.current) return;
-      toast.success('Đã hủy buổi học và thực hiện hoàn tiền ký quỹ thành công.');
-      await loadSessionData();
+      const stillActive = active.current;
+      const currentUserId = useAuthStore.getState().user?.id ?? useAuthStore.getState().user?.userId ?? null;
+      if (stillActive) {
+        toast.success('Đã hủy buổi học và thực hiện hoàn tiền ký quỹ thành công.');
+        await Promise.all([
+          sessionQuery.refetch(),
+          enrollmentId ? enrollmentQuery.refetch() : Promise.resolve(),
+        ]);
+      }
+      if (ownerId && currentUserId === ownerId) {
+        const tasks = [
+          queryClient.invalidateQueries({ queryKey: sessionKeys.list(ownerId) }),
+          queryClient.invalidateQueries({ queryKey: enrollmentKeys.list(ownerId) }),
+          queryClient.invalidateQueries({ queryKey: ['student-schedule', ownerId] }),
+          isTutor ? invalidateTutorWallet(queryClient, ownerId) : invalidateStudentWallet(queryClient, ownerId),
+        ];
+        if (enrollmentId) {
+          tasks.push(queryClient.invalidateQueries({ queryKey: enrollmentKeys.detail(ownerId, enrollmentId) }));
+        }
+        if (!stillActive) {
+          tasks.push(queryClient.invalidateQueries({ queryKey: sessionKeys.detail(ownerId, id) }));
+          if (enrollmentId) {
+            tasks.push(queryClient.invalidateQueries({ queryKey: sessionKeys.enrollmentSummary(ownerId, enrollmentId) }));
+          }
+        }
+        await Promise.all(tasks);
+      }
     } catch (err) {
       if (!active.current) return;
       toast.error(userFacingError(err, 'Chưa hủy được buổi học. Vui lòng tải lại lịch học rồi thử lại.'));
@@ -337,7 +384,7 @@ function SessionDetailPage({ id }) {
         <ErrorState
           error={error || new Error('Không tìm thấy thông tin buổi học.')}
           title="Không thể tải chi tiết buổi học"
-          onRetry={loadSessionData}
+          onRetry={() => sessionQuery.refetch()}
           backPath={backPath}
           backLabel={backLabel}
         />
@@ -486,7 +533,7 @@ function SessionDetailPage({ id }) {
             {recordError ? (
               <div className="mt-5 space-y-3">
                 <p className="text-body-reg text-fg-secondary">Chưa tải được nhật ký buổi học. Vui lòng thử lại.</p>
-                <Button variant="outline" size="sm" onClick={loadSessionData}>Thử lại</Button>
+                <Button variant="outline" size="sm" onClick={() => recordQuery.refetch()} loading={recordQuery.isFetching}>Thử lại</Button>
               </div>
             ) : learningRecord ? (
               <div className="mt-5">

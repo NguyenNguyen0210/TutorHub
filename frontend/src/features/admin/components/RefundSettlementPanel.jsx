@@ -1,12 +1,15 @@
 import React, { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { useAuthStore } from '@/features/auth/store/authStore';
 import adminService from '@/features/admin/api/admin.service';
+import { invalidateAfterRefundSettlement } from '@/features/admin/utils/adminQueries';
 import { useConfirm } from '@/shared/components/ui/Dialog';
 import Button from '@/shared/components/ui/Button';
 import Money from '@/shared/components/ui/Money';
 import { useToast } from '@/shared/components/ui/Toast';
 
 export default function RefundSettlementPanel({ item }) {
+  const userId = useAuthStore((s) => s.user?.id ?? s.user?.userId ?? null);
   const [outcome, setOutcome] = useState(''), [reference, setReference] = useState(''), [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const lock = useRef(false), confirm = useConfirm(), client = useQueryClient(), toast = useToast();
@@ -14,17 +17,26 @@ export default function RefundSettlementPanel({ item }) {
   const valid = outcome === 'Succeeded' ? reference.trim().length > 0 : outcome === 'Failed' && reason.trim().length >= 5;
   const submit = async event => {
     event.preventDefault(); if (!valid || lock.current) return;
+    const ownerId = userId;
+    let sent = false;
     lock.current = true; setBusy(true); setError('');
     try {
       const accepted = await confirm({ title: 'Xác nhận kết quả đối soát hoàn tiền', confirmText: 'Lưu kết quả đối soát', content: <div className="space-y-3 text-sm"><p>{item.studentName}</p><Money value={item.grossAmount} className="text-xl font-semibold" /><p>{outcome === 'Succeeded' ? 'Đã đối chiếu chứng từ và xác nhận khoản tiền đã được hoàn ngoài hệ thống.' : 'Khoản hoàn tiền vẫn cần tiếp tục xử lý.'}</p><p className="break-words">{outcome === 'Succeeded' ? reference.trim() : reason.trim()}</p></div> });
       if (!accepted) return;
+      sent = true;
       await adminService.settleRefund(item.id, { outcome, providerReference: outcome === 'Succeeded' ? reference.trim() : null, failureReason: outcome === 'Failed' ? reason.trim() : null });
       toast.success('Đã lưu kết quả đối soát hoàn tiền.');
       setOutcome(''); setReference(''); setReason('');
     } catch (err) { setError(err?.status === 409 ? 'Trạng thái khoản hoàn tiền đã thay đổi. Vui lòng kiểm tra dữ liệu mới trước khi xử lý tiếp.' : 'Chưa lưu được kết quả. Vui lòng kiểm tra trạng thái giao dịch trước khi thử lại.'); }
     finally {
-      await Promise.all(['admin-transaction', 'admin-transactions', 'admin-transaction-related', 'admin-disputes', 'admin-disputes-summary', 'admin-dispute-detail', 'admin-dashboard', 'admin-stats', 'admin-revenue-overview', 'admin-revenue-chart', 'admin-audit-logs'].map(key => client.invalidateQueries({ queryKey: [key] })));
-      lock.current = false; setBusy(false);
+      try {
+        const currentUserId = useAuthStore.getState().user?.id ?? useAuthStore.getState().user?.userId ?? null;
+        if (sent && ownerId && currentUserId === ownerId) {
+          await invalidateAfterRefundSettlement(client, ownerId);
+        }
+      } finally {
+        lock.current = false; setBusy(false);
+      }
     }
   };
   return <section className="space-y-4 border-t border-border pt-5" aria-label="Xử lý đối soát hoàn tiền"><h3 className="font-semibold">Đối soát hoàn tiền ngoài hệ thống</h3><p className="text-sm leading-6 text-fg-secondary">Kiểm tra chứng từ từ ngân hàng hoặc đơn vị thanh toán trước khi ghi nhận. Thao tác này cập nhật kết quả đối soát, không thực hiện chuyển tiền.</p>

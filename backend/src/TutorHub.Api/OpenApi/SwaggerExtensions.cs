@@ -1,5 +1,7 @@
 using System.Reflection;
 using Microsoft.OpenApi.Models;
+using Swashbuckle.AspNetCore.SwaggerGen;
+using TutorHub.Api.Idempotency;
 
 namespace TutorHub.Api.OpenApi;
 
@@ -10,6 +12,7 @@ internal static class SwaggerExtensions
         services.AddEndpointsApiExplorer();
         services.AddSwaggerGen(c =>
         {
+            c.OperationFilter<IdempotencyHeaderFilter>();
             c.SwaggerDoc("v1", new OpenApiInfo
             {
                 Title = "TutorHub API",
@@ -66,5 +69,22 @@ internal static class SwaggerExtensions
             app.UseSwagger();
             app.UseSwaggerUI(c => c.SwaggerEndpoint("/swagger/v1/swagger.json", "TutorHub API v1"));
         }
+    }
+}
+
+internal sealed class IdempotencyHeaderFilter : IOperationFilter
+{
+    public void Apply(OpenApiOperation operation, OperationFilterContext context)
+    {
+        if (!context.ApiDescription.ActionDescriptor.EndpointMetadata.OfType<IdempotentAttribute>().Any())
+            return;
+
+        operation.Parameters.Add(new OpenApiParameter
+        {
+            Name = IdempotentAttribute.IdempotencyKeyHeader,
+            In = ParameterLocation.Header,
+            Required = true,
+            Schema = new OpenApiSchema { Type = "string", MinLength = 1, MaxLength = 128 }
+        });
     }
 }

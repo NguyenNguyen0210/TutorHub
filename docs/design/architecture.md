@@ -12,7 +12,7 @@ TutorHub/
 │   │   ├── TutorHub.Domain/         # Core entities, enums, domain services (zero external deps)
 │   │   ├── TutorHub.Application/    # Vertical-slice use cases, CQRS handlers, validators, abstractions
 │   │   ├── TutorHub.Infrastructure/ # EF Core/Postgres, Redis, R2, VNPay, MailKit, background jobs
-│   │   └── TutorHub.Api/            # Controllers, SignalR hubs, Serilog, CORS, Auth, Idempotency
+│   │   └── TutorHub.Api/            # Controllers, SignalR hub, Serilog, CORS, Auth, Idempotency
 │   ├── tests/
 │   │   ├── TutorHub.Domain.UnitTests/
 │   │   ├── TutorHub.Application.UnitTests/
@@ -70,9 +70,9 @@ These rules are enforced automatically by `TutorHub.ArchitectureTests` (`Depende
    - Uses abstractions under `Abstractions/` (`IAppDbContext`, `ITransactionLock`, `ICurrentUserService`, `IEmailSender`, `IPaymentGateway`, `IObjectStorageService`, `IIdempotencyStore`, `IClock`).
    - Must **not** reference `TutorHub.Infrastructure`, `TutorHub.Api`, or `Serilog`.
 3. **`TutorHub.Infrastructure`**
-   - Implements persistence (`AppDbContext`), concurrency (`PostgresTransactionLock`), Redis password reset storage, VNPay, Cloudflare R2, MailKit email, and 5 hosted background jobs (`AutoPayoutJob`, `BookingTimeoutBackgroundService`, `SessionReminderJob`, `RefreshTokenCleanupJob`, `IdempotencyCleanupJob`).
+   - Implements persistence (`AppDbContext`), concurrency (`PostgresTransactionLock`), Redis storage for password-reset OTP/tokens (`PasswordResetOtpStore`, the only current Redis feature; core business data and idempotency records live in PostgreSQL), VNPay, Cloudflare R2, MailKit email, and 5 hosted background jobs (`AutoPayoutJob`, `BookingTimeoutBackgroundService`, `SessionReminderJob`, `RefreshTokenCleanupJob`, `IdempotencyCleanupJob`).
    - Must **not** reference `TutorHub.Api`.
 4. **`TutorHub.Api`**
-   - Composition root and inbound adapter layer: REST controllers (`Controllers/`, `Controllers/Admin/`, `Controllers/Dev/`), SignalR hubs (`Realtime/`), JWT auth & `CurrentUserService` (`Authentication/`), Serilog & correlation (`Logging/`), `[Idempotent]` filter (`Idempotency/`), CORS (`Cors/`), and `GlobalExceptionHandler` (`Exceptions/`).
-   - Chat and notification hubs use in-process SignalR delivery. Run a single API instance until cross-instance delivery is configured and tested.
+   - Composition root and inbound adapter layer: REST controllers (`Controllers/`, `Controllers/Admin/`), SignalR hub (`Realtime/`), JWT auth & `CurrentUserService` (`Authentication/`), Serilog & correlation (`Logging/`), `[Idempotent]` filter (`Idempotency/`), CORS (`Cors/`), and `GlobalExceptionHandler` (`Exceptions/`).
+   - Realtime chat and notifications share a single server-push SignalR hub (`/hubs/realtime`, `RealtimeHub`) routing by authenticated user ID (`Clients.User` / `Clients.Users`) with in-process delivery (`DefaultHubLifetimeManager`, without a Redis backplane). Deploy a **single API instance** while using in-process SignalR; multi-instance scale-out requires adding a backplane (e.g. Redis) and cross-instance tests.
    - Controllers must **not** inject `AppDbContext` directly; all commands and queries dispatch through MediatR `ISender`.

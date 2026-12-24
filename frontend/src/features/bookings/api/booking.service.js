@@ -7,20 +7,20 @@
  * - GET  /bookings/{id}           → BookingDto
  * - POST /bookings/{id}/cancel    body { reason } → BookingDto
  */
-import { api } from '../../../shared/api/api';
-import { idempotencyHeaders } from '../../../shared/api/idempotency';
+import { api } from '../../../shared/api/api.js';
+import { idempotencyHeaders } from '../../../shared/api/idempotency.js';
 
 export const bookingService = {
   /**
    * GET /bookings → PagedResult<BookingSummaryDto>
    * Params: { status, fromDate, toDate, pageNumber, pageSize }
    */
-  async getMyBookings({ status = null, fromDate = null, toDate = null, pageNumber = 1, pageSize = 10 } = {}) {
+  async getMyBookings({ status = null, fromDate = null, toDate = null, pageNumber = 1, pageSize = 10, signal } = {}) {
     const params = { pageNumber, pageSize };
     if (status) params.status = status;
     if (fromDate) params.fromDate = fromDate;
     if (toDate) params.toDate = toDate;
-    const res = await api.get('/bookings', { params });
+    const res = await api.get('/bookings', signal ? { params, signal } : { params });
     return res;
   },
 

@@ -144,6 +144,7 @@ public class PayBookingFromWalletCommandHandler : IRequestHandler<PayBookingFrom
 
         try
         {
+            if (_context.CurrentRequest is { } intent) intent.ResultId = paymentTx.Id;
             await _context.SaveChangesAsync(cancellationToken);
         }
         catch (DbUpdateException ex) when (ex.IsUniqueViolation(DbUpdateExceptionExtensions.EnrollmentsBookingIdIndex))

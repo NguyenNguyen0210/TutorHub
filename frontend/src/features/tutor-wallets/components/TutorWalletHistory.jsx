@@ -1,6 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
+import { useAuthStore } from '@/features/auth/store/authStore';
 import walletService from '@/features/tutor-wallets/api/wallet.service';
+import { tutorWalletKeys } from '@/features/tutor-wallets/hooks/useTutorWallet';
 import Tabs from '@/shared/components/ui/Tabs';
 import Button from '@/shared/components/ui/Button';
 import Icon from '@/shared/components/ui/Icon';
@@ -19,45 +22,48 @@ const COLUMNS = {
 };
 
 export default function TutorWalletHistory() {
+  const userId = useAuthStore((s) => s.user?.id ?? s.user?.userId ?? null);
   const [params, setParams] = useSearchParams();
   const tab = params.get('tab') === 'statement' ? 'statement' : 'withdrawals';
   const recordId = params.get('recordId');
   const requestedPage = Math.max(1, Number.parseInt(params.get('page'), 10) || 1);
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
-  const [reload, setReload] = useState(0);
+  const effectivePage = recordId ? 1 : requestedPage;
   const change = changes => setParams(previous => {
     const next = new URLSearchParams(previous);
     Object.entries(changes).forEach(([key, value]) => value == null ? next.delete(key) : next.set(key, String(value)));
     return next;
   });
+
+  const historyQuery = useQuery({
+    queryKey: tutorWalletKeys.history(userId, tab, effectivePage, PAGE_SIZE, recordId),
+    enabled: Boolean(userId),
+    retry: false,
+    queryFn: ({ signal }) => {
+      const get = tab === 'withdrawals' ? walletService.getWithdrawals : walletService.getWalletStatement;
+      return get({ pageNumber: effectivePage, pageSize: PAGE_SIZE, recordId, signal });
+    },
+  });
+
+  const data = historyQuery.data ?? null;
+  const loading = historyQuery.isPending;
+  const error = historyQuery.isError;
+
   useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      setLoading(true); setError(false);
-      try {
-        const get = tab === 'withdrawals' ? walletService.getWithdrawals : walletService.getWalletStatement;
-        let page = recordId ? 1 : requestedPage;
-        let result = await get({ pageNumber: page, pageSize: PAGE_SIZE });
-        while (!cancelled && recordId && !result.items.some(item => item.id === recordId) && result.hasNextPage) result = await get({ pageNumber: ++page, pageSize: PAGE_SIZE });
-        if (!cancelled) setData(result);
-      } catch { if (!cancelled) setError(true); }
-      finally { if (!cancelled) setLoading(false); }
-    };
-    load();
-    return () => { cancelled = true; };
-  }, [tab, requestedPage, recordId, reload]);
-  useEffect(() => {
-    if (recordId && !loading) document.getElementById(`wallet-row-${recordId}`)?.scrollIntoView({ block: 'center', behavior: 'auto' });
+    if (recordId && !loading && data) document.getElementById(`wallet-row-${recordId}`)?.scrollIntoView({ block: 'center', behavior: 'auto' });
   }, [recordId, loading, data]);
 
   const items = data?.items || [];
   return <section id="wallet-history" className="scroll-mt-24 space-y-5 rounded-2xl border border-border bg-surface p-5 sm:p-6" aria-labelledby="wallet-history-title">
     <div className="flex flex-wrap items-center justify-between gap-3"><h2 id="wallet-history-title" className="text-xl font-semibold text-fg">Lịch sử ví</h2>{!loading && !error && <span className="text-caption text-fg-secondary">{data?.totalCount || 0} {tab === 'withdrawals' ? 'yêu cầu' : 'giao dịch'}</span>}</div>
     <Tabs tabs={[{ key: 'withdrawals', label: 'Lịch sử rút tiền' }, { key: 'statement', label: "Lịch sử ví" }]} value={tab} onChange={value => change({ tab: value, page: null, recordId: null })} />
+    {recordId && (
+      <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-neutral-50 px-4 py-2.5 text-caption text-fg-secondary">
+        <span>Đang lọc theo giao dịch được liên kết.</span>
+        <Button variant="ghost" size="sm" onClick={() => change({ recordId: null, page: null })}>Xem toàn bộ lịch sử</Button>
+      </div>
+    )}
     {loading ? <div role="status" aria-label="Đang tải lịch sử ví"><TableSkeleton rows={3} /></div>
-      : error ? <div className="space-y-3 py-5"><p className="text-body-reg text-fg-secondary">Chưa tải được lịch sử ví. Vui lòng thử lại.</p><Button variant="outline" onClick={() => setReload(value => value + 1)}>Thử lại</Button></div>
+      : error ? <div className="space-y-3 py-5"><p className="text-body-reg text-fg-secondary">Chưa tải được lịch sử ví. Vui lòng thử lại.</p><Button variant="outline" onClick={() => historyQuery.refetch()}>Thử lại</Button></div>
       : <>
         {recordId && !items.some(item => item.id === recordId) && <p role="status" className="text-body-reg text-fg-secondary">Không tìm thấy giao dịch được liên kết trong lịch sử của bạn.</p>}
         {!items.length ? <div className="flex flex-col items-center py-8 text-center"><span className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-neutral-50 text-fg-secondary"><Icon name="history" size="md" /></span><h3 className="font-semibold text-fg">{tab === 'withdrawals' ? 'Chưa có yêu cầu rút tiền' : "Chưa có giao dịch trong ví"}</h3><p className="mt-2 max-w-md text-body-reg text-fg-secondary">{tab === 'withdrawals' ? 'Các yêu cầu rút tiền và trạng thái xử lý sẽ xuất hiện tại đây.' : 'Các khoản thu nhập, tiền rút và điều chỉnh số dư sẽ xuất hiện tại đây.'}</p></div>

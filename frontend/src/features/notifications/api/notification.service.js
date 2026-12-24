@@ -8,16 +8,7 @@
  * - GET   /notifications/unread-count → { unreadCount: number }
  */
 import api from '../../../shared/api/api';
-import { createAuthenticatedHubConnection } from '../../../shared/api/signalrConnection.js';
 import { useAuthStore } from '@/features/auth/store/authStore';
-
-/**
- * Tạo kết nối SignalR realtime tới /hubs/notifications.
- */
-export function createNotificationHubConnection() {
-  const hubUrl = import.meta.env.VITE_NOTIFICATION_HUB_URL || 'http://localhost:5129/hubs/notifications';
-  return createAuthenticatedHubConnection(hubUrl);
-}
 
 function normalizeNotification(raw = {}) {
   return {
@@ -47,10 +38,11 @@ function normalizeCursorPaged(raw) {
 }
 
 export const notificationService = {
-  async getById(id) {
+  async getById(id, { signal } = {}) {
     try {
-      return normalizeNotification(await api.get(`/notifications/${encodeURIComponent(id)}`));
+      return normalizeNotification(await api.get(`/notifications/${encodeURIComponent(id)}`, signal ? { signal } : undefined));
     } catch (error) {
+      if (signal?.aborted || error?.code === 'ERR_CANCELED') throw error;
       if (error?.status !== 404) throw error;
       // Rolling frontend/API updates: older APIs expose the owned feed but not
       // the detail route. Resolve the exact ID from that feed, never from another user.
@@ -58,7 +50,7 @@ export const notificationService = {
       const seenCursors = new Set();
       let cursor;
       do {
-        const page = await notificationService.getNotifications({ cursor, pageSize: 100 });
+        const page = await notificationService.getNotifications({ cursor, pageSize: 100, signal });
         const currentUser = useAuthStore.getState().user;
         if ((currentUser?.id || currentUser?.userId) !== userId) throw error;
         const item = page.items.find(value => String(value.id).toLowerCase() === String(id).toLowerCase());
@@ -73,11 +65,11 @@ export const notificationService = {
   /**
    * GET /notifications → CursorPagedResult<NotificationDto>
    */
-  async getNotifications({ unreadOnly = null, cursor = null, pageSize = 20 } = {}) {
+  async getNotifications({ unreadOnly = null, cursor = null, pageSize = 20, signal } = {}) {
     const params = { pageSize };
     if (unreadOnly !== null) params.unreadOnly = unreadOnly;
     if (cursor) params.cursor = cursor;
-    const res = await api.get('/notifications', { params });
+    const res = await api.get('/notifications', signal ? { params, signal } : { params });
     return normalizeCursorPaged(res);
   },
 

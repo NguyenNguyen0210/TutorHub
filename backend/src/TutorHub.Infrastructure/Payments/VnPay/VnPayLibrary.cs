@@ -47,7 +47,7 @@ public class VnPayLibrary
 
     /// <summary>
     /// Builds the response checksum for the accumulated vnp_* response data — the exact
-    /// counterpart of <see cref="ValidateSignature"/>, reused by the development simulator.
+    /// counterpart of <see cref="ValidateSignature"/>.
     /// </summary>
     public string CreateResponseSignature(string secretKey)
         => ComputeHmacSha512Hex(secretKey, BuildQueryString(_responseData));

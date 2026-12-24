@@ -1,10 +1,15 @@
 import useDiscoveryCatalog from '../hooks/useDiscoveryCatalog';
 import useDiscoveryDebounce from '../hooks/useDiscoveryDebounce';
 import React, { useState, useEffect, useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import tutorService from '@/features/tutors/api/tutor.service';
 import useDiscoveryQueryState, { readDiscoveryQuery } from '@/features/discovery/hooks/useDiscoveryQueryState';
-import { ApiError, generateCorrelationId } from '@/shared/api/api';
+import {
+  DISCOVERY_REQUEST_TIMEOUT_MS,
+  discoveryKeys,
+  keepPreviousPageOnly,
+} from '@/features/discovery/utils/marketplaceQueries';
 import ServiceHeroSection from '@/features/discovery/components/ServiceHeroSection';
 import ServiceFilterSidebar from '@/features/discovery/components/ServiceFilterSidebar';
 import ServiceCard from '@/features/discovery/components/ServiceCard';
@@ -30,8 +35,6 @@ const SORT_OPTIONS = [
 const MAX_PRICE = 10000000;
 const QUICK_PRICE_CAP = 1000000;
 const QUICK_RATING = 4.8;
-// Timeout tải danh sách: quá hạn tự abort và chuyển error (không treo vô hạn).
-const REQUEST_TIMEOUT_MS = 10000;
 
 export default function ServicesMarketplace() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -49,15 +52,7 @@ export default function ServicesMarketplace() {
   const [pageNumber, setPageNumber] = useState(initialQuery.page);
   const pageSize = 12;
 
-  // Real Data States from Backend API
-  const [services, setServices] = useState([]);
-  const [totalCount, setTotalCount] = useState(0);
   const { categories, subjects } = useDiscoveryCatalog();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  // Tăng mỗi lần bấm "Thử Lại" để kích hoạt refetch kể cả khi filter không đổi.
-  const [retryKey, setRetryKey] = useState(0);
-  const handleRetry = () => setRetryKey((k) => k + 1);
   // Drawer bộ lọc mobile (< lg): sidebar chỉ mount một nơi để không trùng id label.
   const [filterOpen, setFilterOpen] = useState(false);
   const [isMobileFilters, setIsMobileFilters] = useState(
@@ -98,91 +93,47 @@ export default function ServicesMarketplace() {
     },
   });
 
-  // Fetch Services from Backend API with Active Filters.
-  // Timeout 10s: quá hạn abort request và chuyển error (không treo vô hạn).
-  // Cleanup abort + clearTimeout nên không setState sau unmount.
-  useEffect(() => {
-    if (pending) return undefined;
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-    let cancelled = false;
-
-    async function loadServices() {
-      try {
-        setLoading(true);
-        setError(null);
-
-        const apiSortBy = sortBy === 'priority' ? null : sortBy;
-
-        const result = await tutorService.getPublicServices(
-          {
-            categoryId: selectedCategory || null,
-            subjectId: selectedSubject || null,
-            minPrice: debouncedMinPrice > 0 ? debouncedMinPrice : null,
-            maxPrice: debouncedMaxPrice < MAX_PRICE ? debouncedMaxPrice : null,
-            minRating,
-            search: debouncedKeyword,
-            sortBy: apiSortBy,
-            pageNumber,
-            pageSize,
-          },
-          { signal: controller.signal }
-        );
-
-        if (cancelled || controller.signal.aborted) return;
-        clearTimeout(timeoutId);
-        setServices(result.items || []);
-        setTotalCount(result.totalCount || 0);
-        setLoading(false);
-      } catch (err) {
-        if (cancelled) return;
-        clearTimeout(timeoutId);
-        if (controller.signal.aborted) {
-          const correlationId = generateCorrelationId();
-          const timeoutErr = new ApiError(
-            'Yêu cầu quá thời gian (10 giây). Vui lòng kiểm tra kết nối mạng và bấm Thử Lại.',
-            { status: 0, kind: 'network' }
-          );
-          console.error('[ServicesMarketplace] Timeout tải dịch vụ (10s):', {
-            correlationId,
-            error: err,
-          });
-          setServices([]);
-          setTotalCount(0);
-          setError(timeoutErr);
-          setLoading(false);
-          return;
-        }
-        console.error('[ServicesMarketplace] Lỗi truy vấn dịch vụ học tập:', {
-          correlationId: err?.traceId ?? null,
-          error: err,
-        });
-        setServices([]);
-        setTotalCount(0);
-        setError(err);
-        setLoading(false);
-      }
-    }
-
-    loadServices();
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timeoutId);
-      controller.abort();
-    };
-  }, [
+  const filters = useMemo(() => ({
+    categoryId: selectedCategory || null,
+    subjectId: selectedSubject || null,
+    minPrice: debouncedMinPrice > 0 ? debouncedMinPrice : null,
+    maxPrice: debouncedMaxPrice < MAX_PRICE ? debouncedMaxPrice : null,
+    minRating: minRating || null,
+    search: debouncedKeyword.trim() || null,
+    sortBy: sortBy === 'priority' ? null : sortBy,
+    pageNumber,
+    pageSize,
+  }), [
     selectedCategory,
     selectedSubject,
     debouncedMinPrice,
     debouncedMaxPrice,
     minRating,
-    pending,
     debouncedKeyword,
     sortBy,
     pageNumber,
-    retryKey,
+    pageSize,
   ]);
+
+  const servicesQuery = useQuery({
+    queryKey: discoveryKeys.services(filters),
+    queryFn: ({ signal }) =>
+      tutorService.getPublicServices(filters, { signal, timeout: DISCOVERY_REQUEST_TIMEOUT_MS }),
+    enabled: !pending,
+    retry: false,
+    placeholderData: (previousData, previousQuery) =>
+      keepPreviousPageOnly(previousData, previousQuery, filters),
+  });
+
+  const services = servicesQuery.data?.items ?? [];
+  const totalCount = servicesQuery.data?.totalCount ?? 0;
+  const loading = !pending && (servicesQuery.isPending || (servicesQuery.isError && servicesQuery.isFetching));
+  const isPaginating = !pending && servicesQuery.isPlaceholderData && servicesQuery.isFetching;
+  const error = servicesQuery.error;
+  const handleRetry = () => {
+    if (pending || servicesQuery.isFetching) return;
+    void servicesQuery.refetch();
+  };
 
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
 
@@ -331,7 +282,7 @@ export default function ServicesMarketplace() {
   );
 
   return (
-    <div data-discovery-loading={loading ? 'true' : 'false'} className="marketplace-v2 w-full flex-1 bg-[color:var(--mkt-canvas)] pb-4 sm:pb-6">
+    <div data-discovery-loading={loading || isPaginating ? 'true' : 'false'} className="marketplace-v2 w-full flex-1 bg-[color:var(--mkt-canvas)] pb-4 sm:pb-6">
       {/* 1. Hero Section */}
       <ServiceHeroSection
         subjects={subjects}
@@ -435,7 +386,11 @@ export default function ServicesMarketplace() {
                       : `${totalCount} gói học phù hợp`}
                 </h2>
                 <p className="mt-1 text-sm font-medium text-[color:var(--mkt-body)]">
-                  So sánh lộ trình, gia sư và học phí trọn gói.
+                  {pending
+                    ? 'Đang cập nhật điều kiện tìm kiếm…'
+                    : debouncedKeyword.trim()
+                      ? `Kết quả tìm kiếm cho “${debouncedKeyword.trim()}”`
+                      : 'So sánh lộ trình, gia sư và học phí trọn gói.'}
                 </p>
               </div>
 
@@ -513,6 +468,8 @@ export default function ServicesMarketplace() {
                 title="Không thể tải danh sách gói học"
                 message={error.message}
                 onRetry={handleRetry}
+                retryDisabled={pending || servicesQuery.isFetching}
+                showTechnicalDetails
                 backPath="/"
                 backLabel="Về trang chủ"
               />
@@ -537,7 +494,7 @@ export default function ServicesMarketplace() {
             {/* Services Grid (2 Columns, đồng bộ với Tutor Grid) */}
             {!loading && !error && services.length > 0 && (
               <>
-                <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+                <div className={`grid grid-cols-1 gap-5 md:grid-cols-2 transition-opacity ${isPaginating ? 'opacity-60' : ''}`}>
                   {services.map((service) => (
                     <ServiceCard
                       keyword={debouncedKeyword}

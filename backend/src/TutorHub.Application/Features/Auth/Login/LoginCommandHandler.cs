@@ -4,11 +4,11 @@ using Microsoft.Extensions.Options;
 using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Features.Auth.DTOs;
 using TutorHub.Application.Options;
-using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
-using RefreshTokenEntity = TutorHub.Domain.Entities.RefreshToken;
 
 namespace TutorHub.Application.Features.Auth.Login;
+
+using TutorHub.Domain.Entities;
 
 public class LoginCommandHandler : IRequestHandler<LoginCommand, AuthResponseDto>
 {
@@ -127,7 +127,7 @@ public class LoginCommandHandler : IRequestHandler<LoginCommand, AuthResponseDto
         var accessToken = _jwtService.GenerateAccessToken(user, tutorProfileId, studentProfileId);
         var rawRefreshToken = _jwtService.GenerateRefreshToken();
 
-        var refreshTokenEntity = new RefreshTokenEntity
+        var refreshTokenEntity = new RefreshToken
         {
             Id = Guid.NewGuid(),
             UserId = user.Id,

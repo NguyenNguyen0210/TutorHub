@@ -12,7 +12,7 @@
  * - POST /tutors/me/application     → TutorApplicationDto
  * - GET /tutors/me/application      → TutorApplicationDto
  */
-import { api } from '../../../shared/api/api.js';
+import { api, generateCorrelationId } from '../../../shared/api/api.js';
 
 function toNumber(value, fallback = 0) {
   const parsed = Number(value);
@@ -155,14 +155,14 @@ function normalizePaged(raw, normalizeItem) {
 
 export const tutorService = {
   /** GET /categories → CategoryDto[] */
-  async getCategories() {
-    const res = await api.get('/categories');
+  async getCategories({ signal } = {}) {
+    const res = await api.get('/categories', signal ? { signal } : undefined);
     return Array.isArray(res) ? res : [];
   },
 
   /** GET /subjects → SubjectDto[] */
-  async getSubjects(params = {}) {
-    const res = await api.get('/subjects', { params });
+  async getSubjects(params = {}, options = {}) {
+    const res = await api.get('/subjects', options.signal ? { params, signal: options.signal } : { params });
     if (Array.isArray(res)) return res;
     if (Array.isArray(res?.items)) return res.items;
     return [];
@@ -203,8 +203,21 @@ export const tutorService = {
     if (search && search.trim()) params.search = search.trim();
     if (sortBy) params.sortBy = sortBy;
 
-    const res = await api.get('/tutors', { params, signal: options.signal });
-    return normalizePaged(res, normalizeTutorSummary);
+    const correlationId = generateCorrelationId();
+    try {
+      const res = await api.get('/tutors', {
+        params,
+        signal: options.signal,
+        timeout: options.timeout ?? 10000,
+        headers: { 'X-Correlation-ID': correlationId },
+      });
+      return normalizePaged(res, normalizeTutorSummary);
+    } catch (err) {
+      if (err && !err.traceId && err.kind === 'timeout') {
+        err.traceId = correlationId;
+      }
+      throw err;
+    }
   },
 
   /**
@@ -232,8 +245,21 @@ export const tutorService = {
     if (search && search.trim()) params.search = search.trim();
     if (sortBy) params.sortBy = sortBy;
 
-    const res = await api.get('/services', { params, signal: options.signal });
-    return normalizePaged(res, normalizePublicServiceItem);
+    const correlationId = generateCorrelationId();
+    try {
+      const res = await api.get('/services', {
+        params,
+        signal: options.signal,
+        timeout: options.timeout ?? 10000,
+        headers: { 'X-Correlation-ID': correlationId },
+      });
+      return normalizePaged(res, normalizePublicServiceItem);
+    } catch (err) {
+      if (err && !err.traceId && err.kind === 'timeout') {
+        err.traceId = correlationId;
+      }
+      throw err;
+    }
   },
 
   /**
@@ -245,28 +271,28 @@ export const tutorService = {
   },
 
   /** GET /tutors/{id} → TutorProfileDto */
-  async getTutorById(id) {
-    const res = await api.get(`/tutors/${id}`);
+  async getTutorById(id, { signal } = {}) {
+    const res = await api.get(`/tutors/${id}`, signal ? { signal } : undefined);
     return normalizeTutorProfile(res);
   },
 
   /** GET /tutors/{id}/busy-slots → TutorBusySlotDto[] */
-  async getTutorBusySlots(id, params = {}) {
-    const res = await api.get(`/tutors/${id}/busy-slots`, { params });
+  async getTutorBusySlots(id, params = {}, { signal } = {}) {
+    const res = await api.get(`/tutors/${id}/busy-slots`, signal ? { params, signal } : { params });
     return Array.isArray(res) ? res : [];
   },
 
   /** GET /tutors/me/services → ServiceDto[] (Tutor workspace) */
-  async getMyServices() {
-    const res = await api.get('/tutors/me/services');
+  async getMyServices({ signal } = {}) {
+    const res = await api.get('/tutors/me/services', signal ? { signal } : undefined);
     if (Array.isArray(res)) return res;
     if (Array.isArray(res?.items)) return res.items;
     return [];
   },
 
   /** Private details include drafts and paused packages, with owner authorization. */
-  async getMyServiceById(serviceId) {
-    return api.get(`/tutors/me/services/${serviceId}`);
+  async getMyServiceById(serviceId, { signal } = {}) {
+    return api.get(`/tutors/me/services/${serviceId}`, signal ? { signal } : undefined);
   },
 
   /** POST /tutors/me/services → ServiceDto */
@@ -311,15 +337,16 @@ export const tutorService = {
   },
 
   /** GET /tutors/me/application → TutorApplicationDto */
-  async getMyTutorApplication() {
-    return api.get('/tutors/me/application');
+  async getMyTutorApplication({ signal } = {}) {
+    return api.get('/tutors/me/application', signal ? { signal } : undefined);
   },
 
   /**
    * GET /tutors/{id}/reviews → PagedResult<TutorPublicReviewDto>
    */
-  async getTutorReviews(id, pageNumber = 1, pageSize = 10) {
-    const res = await api.get(`/tutors/${id}/reviews`, { params: { pageNumber, pageSize } });
+  async getTutorReviews(id, pageNumber = 1, pageSize = 10, { signal } = {}) {
+    const params = { pageNumber, pageSize };
+    const res = await api.get(`/tutors/${id}/reviews`, signal ? { params, signal } : { params });
     return normalizePaged(res, normalizeTutorReview);
   },
 

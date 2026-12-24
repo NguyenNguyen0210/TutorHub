@@ -91,9 +91,9 @@ public class AutoPayoutIsolationTests : IntegrationTestBase
         var jwt = Scope.ServiceProvider.GetRequiredService<IJwtService>();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var tab = await SignalRRealtimeDeliveryTests.TestSignalRClient.ConnectAsync(
-            Factory, "notifications", jwt.GenerateAccessToken(student), timeout.Token);
+            Factory, jwt.GenerateAccessToken(student), timeout.Token);
         await using var tutorTab = closing ? null : await SignalRRealtimeDeliveryTests.TestSignalRClient.ConnectAsync(
-            Factory, "notifications", jwt.GenerateAccessToken(tutor), timeout.Token);
+            Factory, jwt.GenerateAccessToken(tutor), timeout.Token);
         var jobs = Enumerable.Range(0, 3).Select(_ =>
             new SessionReminderJob(scopes, new MutableClock(now), NullLogger<SessionReminderJob>.Instance)).ToList();
         await Task.WhenAll(jobs.Select(job => job.ProcessDueAsync(CancellationToken.None)));

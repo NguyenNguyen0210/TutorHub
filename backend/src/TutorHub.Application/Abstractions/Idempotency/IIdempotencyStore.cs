@@ -16,8 +16,12 @@ public record IdempotencyAcquireResult(
     string? CachedResponseBody = null,
     string? ErrorMessage = null);
 
+public record RequestOutcome(string State, Guid? ResultId = null, string? PaymentUrl = null);
+
 public interface IIdempotencyStore
 {
+    Task<RequestOutcome> GetOutcomeAsync(Guid userId, string key, string endpoint, CancellationToken cancellationToken);
+
     /// <summary>
     /// Attempts to acquire an execution lock for the given idempotency key.
     /// Returns Acquired if this is a fresh key, InFlight if already running,

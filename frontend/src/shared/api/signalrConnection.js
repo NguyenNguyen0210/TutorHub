@@ -14,10 +14,11 @@ export function isTokenCurrent(token, bufferMs = 30_000) {
 
 export function createHubAccessTokenFactory() {
   // A connection belongs to the account that created it, including on reconnect.
-  const userId = useAuthStore.getState().user?.id;
+  const getUserId = (state) => state?.user?.id ?? state?.user?.userId ?? null;
+  const userId = getUserId(useAuthStore.getState());
   const session = () => {
     const state = useAuthStore.getState();
-    if (!userId || state.user?.id !== userId || !state.isAuthenticated || !state.accessToken) {
+    if (!userId || getUserId(state) !== userId || !state.isAuthenticated || !state.accessToken) {
       throw new Error('SignalR session is no longer active.');
     }
     return state;
@@ -60,11 +61,12 @@ export async function startHubConnection(connection, signal, retryDelays = [2000
   for (let attempt = 0; !signal?.aborted; attempt++) {
     try {
       await connection.start();
-      return;
+      return { retried: attempt > 0 };
     } catch (error) {
-      if (signal?.aborted) return;
+      if (signal?.aborted) return { retried: attempt > 0, aborted: true };
       if (attempt >= retryDelays.length) throw error;
       await waitForRetry(retryDelays[attempt], signal);
     }
   }
+  return { retried: false, aborted: true };
 }

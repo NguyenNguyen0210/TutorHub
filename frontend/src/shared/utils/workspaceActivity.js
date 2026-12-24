@@ -8,6 +8,15 @@ export const notificationKeys = {
 export const chatKeys = {
   unreadCount: userId => ['chat', 'unread-count', userId],
   conversations: userId => ['chat', 'conversations', userId],
+  conversationsList: (userId, { search = '', unreadOnly = false } = {}) => [
+    'chat',
+    'conversations',
+    userId,
+    { search: String(search || '').trim(), unreadOnly: Boolean(unreadOnly) },
+  ],
+  conversation: (userId, conversationId) => ['chat', 'conversation', userId, conversationId],
+  allMessages: userId => ['chat', 'messages', userId],
+  messages: (userId, conversationId) => ['chat', 'messages', userId, conversationId],
 };
 
 export function notificationDestination(link, role) {

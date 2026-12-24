@@ -1,8 +1,12 @@
 import { resolveServiceCover } from '@/features/services/utils/serviceCover';
 import { resolveServiceDemoVideo } from '@/features/services/utils/serviceVideoUpload';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBlocker, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useAuthStore } from '@/features/auth/store/authStore';
 import tutorService from '@/features/tutors/api/tutor.service';
+import { tutorKeys } from '@/features/tutors/utils/tutorQueries';
+import { bookingKeys } from '@/features/bookings/utils/bookingQueries';
 import WorkspacePageHeader from '@/shared/components/layout/WorkspacePageHeader';
 import { DetailSkeleton } from '@/shared/components/common/Skeleton';
 import ErrorState from '@/shared/components/common/ErrorState';
@@ -31,11 +35,22 @@ export default function ServiceEdit() {
   const navigate = useNavigate();
   const toast = useToast();
   const confirm = useConfirm();
+  const queryClient = useQueryClient();
+  const userId = useAuthStore((s) => s.user?.id ?? s.user?.userId ?? null);
   const returnTo = serviceListingReturn(location.state);
-  const [service, setService] = useState(null);
+
+  const serviceQuery = useQuery({
+    queryKey: tutorKeys.myServiceDetail(userId, id),
+    queryFn: ({ signal }) => tutorService.getMyServiceById(id, { signal }),
+    enabled: Boolean(userId && id),
+    retry: false,
+  });
+
+  const service = serviceQuery.data ?? null;
+  const loading = Boolean(userId && id) && serviceQuery.isPending;
+  const error = !service ? serviceQuery.error : null;
+
   const [form, setForm] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
   const [saveError, setSaveError] = useState('');
   const [validation, setValidation] = useState(null);
   const [saved, setSaved] = useState(false);
@@ -47,9 +62,13 @@ export default function ServiceEdit() {
   const coverUpload = useRef(null);
   const videoUpload = useRef(null);
   const requestVersion = useRef(0);
+  const hydratedKey = useRef(null);
   const asking = useRef(false);
   const initialForm = useMemo(() => service ? serviceToForm(service) : null, [service]);
   const dirty = Boolean(form && initialForm && JSON.stringify(form) !== JSON.stringify(initialForm));
+  const dirtyRef = useRef(false);
+  dirtyRef.current = dirty;
+
   const blocker = useBlocker(({ currentLocation, nextLocation }) => (dirty || saving) && currentLocation.pathname !== nextLocation.pathname);
   useEffect(() => {
     if (blocker.state !== 'blocked' || asking.current) return;
@@ -65,19 +84,27 @@ export default function ServiceEdit() {
     window.addEventListener('beforeunload', guard);
     return () => window.removeEventListener('beforeunload', guard);
   }, [dirty, saving]);
-  const load = useCallback(async () => {
-    const version = ++requestVersion.current;
-    setLoading(true); setError(null);
-    try {
-      const result = await tutorService.getMyServiceById(id);
-      if (version !== requestVersion.current) return;
-      coverUpload.current = null;
-      videoUpload.current = null;
-      setService(result); setForm(serviceToForm(result)); setSaved(false); setSaveError(''); setValidation(null);
-    } catch (err) { if (version === requestVersion.current) setError(err); }
-    finally { if (version === requestVersion.current) setLoading(false); }
-  }, [id]);
-  useEffect(() => { load(); return () => { requestVersion.current += 1; }; }, [load]);
+
+  useEffect(() => {
+    requestVersion.current += 1;
+    hydratedKey.current = null;
+    coverUpload.current = null;
+    videoUpload.current = null;
+    setForm(null);
+    setSaved(false);
+    setSaveError('');
+    setValidation(null);
+    return () => { requestVersion.current += 1; };
+  }, [id, userId]);
+
+  useEffect(() => {
+    if (!service || !initialForm) return;
+    const scopeKey = `${userId}:${id}`;
+    // Keep unsaved local drafts intact across background refetches.
+    if (hydratedKey.current === scopeKey && dirtyRef.current) return;
+    hydratedKey.current = scopeKey;
+    setForm(initialForm);
+  }, [id, userId, service, initialForm]);
   useEffect(() => {
     if (loading || error) return undefined;
     let frame;
@@ -114,6 +141,7 @@ export default function ServiceEdit() {
     if (submitting.current || !dirty) return;
     const invalid = validateServiceEditor(form, service);
     if (invalid) { setValidation(invalid); return; }
+    const ownerId = userId;
     submitting.current = true; setSaving(true); setSaveError('');
     setVideoPercent(form.trialVideoFile ? 0 : null);
     const version = requestVersion.current;
@@ -121,16 +149,26 @@ export default function ServiceEdit() {
       const coverImageUrl = await resolveServiceCover(form, coverUpload);
       const trialVideoUrl = await resolveServiceDemoVideo(form, videoUpload, setVideoPercent);
       const updated = await tutorService.updateService(id, buildServicePayload({ ...form, coverImageUrl, trialVideoUrl }, { mode: 'update', lockCommercialTerms: service.status === 'Published' }));
+      const currentUserId = useAuthStore.getState().user?.id ?? useAuthStore.getState().user?.userId ?? null;
+      if (ownerId && currentUserId === ownerId) {
+        queryClient.setQueryData(tutorKeys.myServiceDetail(ownerId, id), updated);
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: tutorKeys.myServices(ownerId) }),
+          queryClient.invalidateQueries({ queryKey: bookingKeys.service(id) }),
+        ]);
+      }
       if (version !== requestVersion.current) return;
-      setService(updated); setForm(serviceToForm(updated)); setSaved(true); setValidation(null);
+      coverUpload.current = null;
+      videoUpload.current = null;
+      setForm(serviceToForm(updated)); setSaved(true); setValidation(null);
       toast.success('Đã lưu thay đổi gói học.');
     } catch (err) {
       if (version === requestVersion.current) setSaveError(err?.status === 409 ? "Thông tin gói học đã thay đổi. Vui lòng kiểm tra việc nhận học viên trước khi sửa số buổi, thời lượng hoặc học phí." : (err?.message?.startsWith('Chưa thể tải video demo') ? err.message : 'Chưa lưu được gói học. Nội dung bạn nhập vẫn được giữ lại. Vui lòng thử lại.'));
     } finally { submitting.current = false; setSaving(false); setVideoPercent(null); }
   };
 
-  if (loading) return <div role="status" aria-label="Đang tải gói học"><DetailSkeleton /></div>;
-  if (error || !service || !form) return <ErrorState title="Chưa mở được gói học" error={error} onRetry={load} backPath={returnTo.path} backLabel="Về gói học của tôi" />;
+  if (loading || (service && !form)) return <div role="status" aria-label="Đang tải gói học"><DetailSkeleton /></div>;
+  if (error || !service || !form) return <ErrorState title="Chưa mở được gói học" error={error} onRetry={() => serviceQuery.refetch()} backPath={returnTo.path} backLabel="Về gói học của tôi" />;
   const locked = service.status === 'Published';
   const fields = { formData: form, onFieldChange: changeField };
   const section = (key, content) => <Card as="section" id={`editor-${key}`} key={key} padding="lg" variant="outlined" className={cn('scroll-mt-32 space-y-5 rounded-2xl lg:scroll-mt-6', validation?.section === key && 'border-danger/50')} aria-labelledby={`${key}-heading`}>

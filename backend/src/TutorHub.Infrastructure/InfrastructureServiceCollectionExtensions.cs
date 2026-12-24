@@ -5,14 +5,12 @@ using TutorHub.Application.Abstractions.Auditing;
 using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Abstractions.Idempotency;
-using TutorHub.Application.Abstractions.Storage;
 using TutorHub.Application.Abstractions.Time;
 using TutorHub.Application.Common.Security;
 using TutorHub.Infrastructure.Authentication;
 using TutorHub.Infrastructure.Authentication.Jwt;
 using TutorHub.Infrastructure.Authentication.Passwords;
 using TutorHub.Infrastructure.Authentication.External;
-using TutorHub.Infrastructure.Redis;
 using TutorHub.Infrastructure.BackgroundJobs;
 using TutorHub.Infrastructure.Email;
 using TutorHub.Infrastructure.Idempotency;
@@ -32,7 +30,7 @@ public static class InfrastructureServiceCollectionExtensions
         IConfiguration configuration,
         IHostEnvironment environment)
     {
-        services.AddPersistence(configuration);
+        services.AddPersistence(configuration, environment);
         services.AddSingleton<ITransactionLock, PostgresTransactionLock>();
 
         services.AddTokenServices();
@@ -42,14 +40,12 @@ public static class InfrastructureServiceCollectionExtensions
 
         services.AddVnPayPayments();
         services.AddR2Storage();
-        services.AddScoped<IFileStorage, R2FileStorage>();
         services.AddEmailSender(configuration, environment);
 
         services.AddScoped<IAuditLogService, AuditLogService>();
         services.AddScoped<IIdempotencyStore, DbIdempotencyStore>();
 
         services.AddSingleton<IGoogleTokenVerifier, GoogleTokenVerifier>();
-        services.AddRedisServices(configuration, environment);
 
         // All background workers always run inside the API host.
         services.AddHostedService<BookingTimeoutBackgroundService>();

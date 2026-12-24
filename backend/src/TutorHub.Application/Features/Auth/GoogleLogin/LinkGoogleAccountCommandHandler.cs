@@ -6,10 +6,10 @@ using TutorHub.Application.Features.Auth.DTOs;
 using TutorHub.Application.Features.Auth.Login;
 using TutorHub.Application.Options;
 using TutorHub.Domain.Enums;
-using ExternalLoginEntity = TutorHub.Domain.Entities.ExternalLogin;
-using RefreshTokenEntity = TutorHub.Domain.Entities.RefreshToken;
 
 namespace TutorHub.Application.Features.Auth.GoogleLogin;
+
+using TutorHub.Domain.Entities;
 
 /// <summary>
 /// Links a verified Google identity (<c>sub</c>) to an existing local TutorHub account
@@ -147,7 +147,7 @@ public sealed class LinkGoogleAccountCommandHandler : IRequestHandler<LinkGoogle
 
         if (existingLink is null)
         {
-            _context.ExternalLogins.Add(new ExternalLoginEntity
+            _context.ExternalLogins.Add(new ExternalLogin
             {
                 Id = Guid.NewGuid(),
                 UserId = user.Id,
@@ -174,7 +174,7 @@ public sealed class LinkGoogleAccountCommandHandler : IRequestHandler<LinkGoogle
         var accessToken = _jwtService.GenerateAccessToken(user, tutorProfileId, studentProfileId);
         var rawRefreshToken = _jwtService.GenerateRefreshToken();
 
-        _context.RefreshTokens.Add(new RefreshTokenEntity
+        _context.RefreshTokens.Add(new RefreshToken
         {
             Id = Guid.NewGuid(),
             UserId = user.Id,

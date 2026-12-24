@@ -8,6 +8,6 @@ export function useUnreadNotificationCount(userId, refetchInterval = false) {
     queryFn: () => notificationService.getUnreadCount(),
     enabled: Boolean(userId),
     refetchInterval,
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: Boolean(refetchInterval),
   });
 }

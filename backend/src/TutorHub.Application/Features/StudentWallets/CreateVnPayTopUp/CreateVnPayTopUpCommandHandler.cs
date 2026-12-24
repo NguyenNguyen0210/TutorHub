@@ -62,6 +62,7 @@ public class CreateVnPayTopUpCommandHandler : IRequestHandler<CreateVnPayTopUpCo
         };
 
         _context.TopUpRequests.Add(topUpRequest);
+        if (_context.CurrentRequest is { } intent) intent.ResultId = topUpRequest.Id;
         await _context.SaveChangesAsync(cancellationToken);
 
         // Build VNPay redirect URL

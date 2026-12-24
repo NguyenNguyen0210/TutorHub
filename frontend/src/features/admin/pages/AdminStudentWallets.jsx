@@ -1,7 +1,11 @@
+import { useFinancialRequest } from '@/shared/hooks/useIdempotencyKey';
 import { userFacingError } from '@/shared/utils/userFacingError';
 import React, { useEffect, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
+import { useAuthStore } from '@/features/auth/store/authStore';
 import { adminWorkspaceDestination } from '@/features/admin/utils/adminWorkspaceNavigation';
+import { adminQueryKeys, invalidateAdminStats } from '@/features/admin/utils/adminQueries';
 import WorkspacePageHeader from '@/shared/components/layout/WorkspacePageHeader';
 import StudentWalletAdjustment from '@/features/admin/components/StudentWalletAdjustment';
 import studentWalletService from '@/features/student-wallets/api/studentWallet.service';
@@ -33,6 +37,8 @@ function EmptyList({ withdrawal, filtered }) {
 export default function AdminStudentWallets({ withdrawalsOnly = false }) {
   const toast = useToast();
   const confirm = useConfirm();
+  const queryClient = useQueryClient();
+  const userId = useAuthStore((s) => s.user?.id ?? s.user?.userId ?? null);
   const [params, setParams] = useSearchParams();
   const legacyDestination = !withdrawalsOnly && adminWorkspaceDestination('/admin/student-wallets', params.toString());
   const activeTab = withdrawalsOnly ? 'withdrawals' : params.get('tab') === 'adjust' ? 'adjust' : 'topups';
@@ -43,48 +49,60 @@ export default function AdminStudentWallets({ withdrawalsOnly = false }) {
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
-  const [reload, setReload] = useState(0);
   const [detail, setDetail] = useState(null);
   const [transferRef, setTransferRef] = useState('');
   const [note, setNote] = useState('');
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
   const actionLock = useRef(false);
-  const completeAttempt = useRef(null);
+  const runFinancial = useFinancialRequest();
   const openedRecord = useRef(null);
   useEffect(() => { setStatus(params.get('status') || ''); }, [params]);
 
   useEffect(() => {
-    setDetail(null); setTransferRef(''); setNote(''); setChecked(false); completeAttempt.current = null; openedRecord.current = null;
+    setDetail(null); setTransferRef(''); setNote(''); setChecked(false); openedRecord.current = null;
   }, [activeTab, recordId]);
 
   useEffect(() => { const timer = setTimeout(() => { setQuery(search.trim()); setPage(1); }, 300); return () => clearTimeout(timer); }, [search]);
+
+  const filters = {
+    status: recordId ? null : status || null,
+    search: recordId ? undefined : query,
+    pageNumber: recordId ? 1 : page,
+    pageSize: 10,
+    recordId: recordId ?? null,
+    reviewableOnly: !recordId && reviewableOnly,
+  };
+
+  const listQuery = useQuery({
+    queryKey: adminQueryKeys.studentWalletsList(userId, activeTab, filters),
+    enabled: Boolean(userId && activeTab !== 'adjust' && !legacyDestination),
+    retry: false,
+    queryFn: ({ signal }) => {
+      const request = withdrawal ? studentWalletService.adminGetWithdrawals : studentWalletService.adminGetTopUps;
+      return request({ ...filters, recordId, signal });
+    },
+  });
+
+  const data = listQuery.data ?? null;
+  const loading = listQuery.isPending;
+  const refreshing = listQuery.isFetching;
+  const error = listQuery.isError;
+
   useEffect(() => {
-    if (activeTab === 'adjust' || legacyDestination) return;
-    const controller = new AbortController();
-    setLoading(true); setError(false);
-    const request = withdrawal ? studentWalletService.adminGetWithdrawals : studentWalletService.adminGetTopUps;
-    request({ status: recordId ? null : status || null, search: recordId ? undefined : query, pageNumber: recordId ? 1 : page, pageSize: 10, recordId, reviewableOnly: !recordId && reviewableOnly, signal: controller.signal })
-      .then(result => {
-        if (controller.signal.aborted) return;
-        setData(result);
-        if (recordId && openedRecord.current !== `${activeTab}:${recordId}`) {
-          openedRecord.current = `${activeTab}:${recordId}`;
-          if (result.items[0]) { setDetail(result.items[0]); setTransferRef(''); setNote(''); setChecked(false); completeAttempt.current = null; }
-        }
-      }).catch(() => { if (!controller.signal.aborted) setError(true); })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [activeTab, withdrawal, status, query, page, recordId, reload, legacyDestination, reviewableOnly]);
+    if (!recordId || !data) return;
+    const key = `${activeTab}:${recordId}`;
+    if (openedRecord.current !== key) {
+      openedRecord.current = key;
+      if (data.items[0]) { setDetail(data.items[0]); setTransferRef(''); setNote(''); setChecked(false); }
+    }
+  }, [activeTab, data, recordId]);
 
   const changeTab = tab => {
-    setStatus(''); setSearch(''); setQuery(''); setPage(1); setData(null); setDetail(null); openedRecord.current = null;
+    setStatus(''); setSearch(''); setQuery(''); setPage(1); setDetail(null); openedRecord.current = null;
     setParams({ tab });
   };
-  const openDetail = row => { setDetail(row); setTransferRef(''); setNote(''); setChecked(false); completeAttempt.current = null; };
+  const openDetail = row => { setDetail(row); setTransferRef(''); setNote(''); setChecked(false); };
   const copy = async text => {
     try { await navigator.clipboard.writeText(text); toast.success('Đã sao chép mã tham chiếu.'); }
     catch { toast.error('Không thể sao chép. Bạn có thể chọn và sao chép mã trực tiếp.'); }
@@ -92,6 +110,7 @@ export default function AdminStudentWallets({ withdrawalsOnly = false }) {
 
   const act = async kind => {
     if (!detail || actionLock.current) return;
+    const ownerId = userId;
     const needsNote = ['confirm', 'reject', 'fail'].includes(kind);
     if (needsNote && (note.trim().length < 10 || note.trim().length > 500)) { toast.error('Vui lòng nhập ghi chú từ 10 đến 500 ký tự.'); return; }
     const trimmedRef = transferRef.trim();
@@ -107,12 +126,19 @@ export default function AdminStudentWallets({ withdrawalsOnly = false }) {
       if (kind === 'process') await studentWalletService.adminProcessWithdrawal(detail.id);
       if (kind === 'complete') {
         const payload = { bankTransferReference: trimmedRef, reconciliationNote: note.trim() || null };
-        const fingerprint = JSON.stringify({ id: detail.id, ...payload });
-        if (completeAttempt.current?.fingerprint !== fingerprint) completeAttempt.current = { fingerprint, key: crypto.randomUUID() };
-        await studentWalletService.adminCompleteWithdrawal(detail.id, payload, completeAttempt.current.key);
+        await runFinancial(`student-complete:${detail.id}`, payload,
+          key => studentWalletService.adminCompleteWithdrawal(detail.id, payload, key),
+          `/admin/student-wallets/withdrawals/${detail.id}/complete`);
       }
       if (kind === 'fail') await studentWalletService.adminFailWithdrawal(detail.id, { reason: note.trim() });
-      toast.success('Đã cập nhật yêu cầu.'); setDetail(null); setReload(value => value + 1);
+      toast.success('Đã cập nhật yêu cầu.'); setDetail(null);
+      const currentUserId = useAuthStore.getState().user?.id ?? useAuthStore.getState().user?.userId ?? null;
+      if (ownerId && currentUserId === ownerId) {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: adminQueryKeys.studentWalletsAll(ownerId) }),
+          invalidateAdminStats(queryClient, ownerId),
+        ]);
+      }
     } catch (err) { toast.error(userFacingError(err, 'Chưa thể xử lý yêu cầu. Vui lòng thử lại.')); }
     finally { setBusy(false); actionLock.current = false; }
   };
@@ -134,11 +160,11 @@ export default function AdminStudentWallets({ withdrawalsOnly = false }) {
           <div className="flex flex-wrap items-center gap-2">
             {!withdrawal && <Input aria-label="Tìm yêu cầu nạp tiền" placeholder="Tên, email, mã tham chiếu" value={search} onChange={event => setSearch(event.target.value)} className="sm:w-56" />}
             <select aria-label="Lọc trạng thái yêu cầu" value={status} onChange={event => { const value = event.target.value; setStatus(value); setPage(1); setParams(previous => { const next = new URLSearchParams(previous); if (value) next.set('status', value); else next.delete('status'); return next; }); }} className="min-h-11 max-w-full rounded-lg border border-border bg-surface px-3 text-sm"><option value="">Tất cả trạng thái</option>{Object.entries(states).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
-            <Button variant="ghost" size="sm" loading={loading} aria-label="Làm mới yêu cầu" onClick={() => setReload(value => value + 1)}><Icon name="refresh" size="sm" /></Button>
+            <Button variant="ghost" size="sm" loading={refreshing} aria-label="Làm mới yêu cầu" onClick={() => listQuery.refetch()}><Icon name="refresh" size="sm" /></Button>
           </div>
         </div>
         {recordId && <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-brand-primary-50 p-3 text-sm"><span>Đang xem yêu cầu từ thông báo</span><Button size="sm" variant="ghost" onClick={() => setParams(withdrawalsOnly ? { audience: 'student' } : { tab: activeTab })}>Xem tất cả</Button></div>}
-        {loading ? <div className="pt-5"><TableSkeleton rows={3} /></div> : error ? <div className="py-12 text-center"><p role="alert" className="mb-4 text-sm text-danger-strong">Không thể tải danh sách yêu cầu.</p><Button variant="outline" onClick={() => setReload(value => value + 1)}>Thử lại</Button></div> : rows.length === 0 ? <EmptyList withdrawal={withdrawal} filtered={!!(status || query || recordId)} /> : <>
+        {loading ? <div className="pt-5"><TableSkeleton rows={3} /></div> : error ? <div className="py-12 text-center"><p role="alert" className="mb-4 text-sm text-danger-strong">Không thể tải danh sách yêu cầu.</p><Button variant="outline" onClick={() => listQuery.refetch()}>Thử lại</Button></div> : rows.length === 0 ? <EmptyList withdrawal={withdrawal} filtered={!!(status || query || recordId)} /> : <>
           <div className="divide-y divide-border">
             {rows.map(row => <article key={row.id} className="grid items-center gap-4 py-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto]">
               <div className="flex items-start gap-3"><Avatar name={row.studentName || 'Học viên'} size="sm" /><div className="min-w-0"><h3 className="text-sm font-semibold">{row.studentName || 'Học viên'}</h3><p className="mt-1 break-all text-xs text-fg-secondary">{row.studentEmail}</p><p className="mt-2 text-xs text-fg-secondary">{formatDateTime(row.requestedAt)}</p></div></div>

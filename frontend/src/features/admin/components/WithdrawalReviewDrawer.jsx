@@ -44,10 +44,7 @@ export default function WithdrawalReviewDrawer({ id, onClose }) {
       if (action === 'complete') {
         await runFinancial(`complete:${item.id}`, payload,
           key => adminService.completeWithdrawal(item.id, payload, key),
-          async () => {
-            const refreshed = await detail.refetch();
-            return refreshed.isSuccess && refreshed.data?.status === 'Processing';
-          });
+          `/admin/withdrawals/${item.id}/complete`);
       }
       if (action === 'fail') await adminService.failWithdrawal(item.id, failureReason.trim());
       toast.success(action === 'process' ? 'Đã tiếp nhận yêu cầu.' : action === 'complete' ? 'Đã ghi nhận chi trả hoàn tất.' : 'Đã ghi nhận thất bại và hoàn khoản chờ rút về ví.');

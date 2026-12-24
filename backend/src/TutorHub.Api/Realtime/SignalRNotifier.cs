@@ -1,17 +1,18 @@
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Logging;
 using TutorHub.Application.Abstractions.Realtime;
+using TutorHub.Application.Features.Conversations.DTOs;
 using TutorHub.Application.Features.Notifications.DTOs;
 
 namespace TutorHub.Api.Realtime;
 
 public class SignalRNotifier : IRealtimeNotifier
 {
-    private readonly IHubContext<NotificationHub, INotificationClient> _hubContext;
+    private readonly IHubContext<RealtimeHub, IRealtimeClient> _hubContext;
     private readonly ILogger<SignalRNotifier> _logger;
 
     public SignalRNotifier(
-        IHubContext<NotificationHub, INotificationClient> hubContext,
+        IHubContext<RealtimeHub, IRealtimeClient> hubContext,
         ILogger<SignalRNotifier> logger)
     {
         _hubContext = hubContext;
@@ -27,6 +28,29 @@ public class SignalRNotifier : IRealtimeNotifier
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to push realtime notification to user {UserId}", userId);
+        }
+    }
+
+    public async Task SendMessageRealtimeAsync(IEnumerable<Guid> participantUserIds, MessageDto message, CancellationToken cancellationToken = default)
+    {
+        var userIds = participantUserIds
+            .Where(id => id != Guid.Empty)
+            .Select(id => id.ToString())
+            .Distinct()
+            .ToList();
+
+        if (userIds.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await _hubContext.Clients.Users(userIds).ReceiveMessage(message);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to push realtime message {MessageId} for conversation {ConversationId}", message.Id, message.ConversationId);
         }
     }
 

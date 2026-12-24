@@ -69,6 +69,7 @@ public class AdminResolveDisputeCommandHandler : IRequestHandler<AdminResolveDis
 
             var resolution = await RecordResolutionAsync(dispute, enrollment, previousStatus, request, adminId, cancellationToken);
 
+            if (_context.CurrentRequest is { } intent) intent.ResultId = dispute.Id;
             await _context.SaveChangesAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
             await _notifications.SendAsync([.. refundMessages, .. resolution], cancellationToken);

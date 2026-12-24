@@ -6,13 +6,12 @@ using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Auth.GoogleLogin;
 using TutorHub.Application.Options;
-using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Domain.UnitTests.Common.Builders;
-using ExternalLoginEntity = TutorHub.Domain.Entities.ExternalLogin;
-using RefreshTokenEntity = TutorHub.Domain.Entities.RefreshToken;
 
 namespace TutorHub.Application.UnitTests.Features.Auth.GoogleLogin;
+
+using TutorHub.Domain.Entities;
 
 public class GoogleLoginCommandHandlerTests
 {
@@ -25,8 +24,8 @@ public class GoogleLoginCommandHandlerTests
     private readonly List<User> _users = [];
     private readonly List<StudentProfile> _studentProfiles = [];
     private readonly List<Wallet> _wallets = [];
-    private readonly List<ExternalLoginEntity> _externalLogins = [];
-    private readonly List<RefreshTokenEntity> _refreshTokens = [];
+    private readonly List<ExternalLogin> _externalLogins = [];
+    private readonly List<RefreshToken> _refreshTokens = [];
     private readonly List<Notification> _notifications = [];
 
     private readonly GoogleLoginCommandHandler _handler;
@@ -104,7 +103,7 @@ public class GoogleLoginCommandHandlerTests
         user.AccessFailedCount = 2;
         _users.Add(user);
 
-        var link = new ExternalLoginEntity
+        var link = new ExternalLogin
         {
             Id = Guid.NewGuid(),
             UserId = user.Id,
@@ -170,7 +169,7 @@ public class GoogleLoginCommandHandlerTests
     {
         var user = new UserBuilder().WithEmail("disabled@example.com").WithStatus(status).Build();
         _users.Add(user);
-        _externalLogins.Add(new ExternalLoginEntity
+        _externalLogins.Add(new ExternalLogin
         {
             Id = Guid.NewGuid(),
             UserId = user.Id,

@@ -1,7 +1,13 @@
 import { userFacingError } from '@/shared/utils/userFacingError';
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
+import { useAuthStore } from '@/features/auth/store/authStore';
 import tutorService from '@/features/tutors/api/tutor.service';
+import { useTutorApplication } from '@/features/tutor-applications/hooks/useTutorApplication';
+import { tutorKeys } from '@/features/tutors/utils/tutorQueries';
+import { discoveryKeys } from '@/features/discovery/utils/marketplaceQueries';
+import { bookingKeys } from '@/features/bookings/utils/bookingQueries';
 import Money from '@/shared/components/ui/Money';
 import { CardSkeleton } from '@/shared/components/common/Skeleton';
 import EmptyState from '@/shared/components/common/EmptyState';
@@ -29,16 +35,44 @@ export default function TutorServices() {
   const confirm = useConfirm();
   const navigate = useNavigate();
   const location = useLocation();
+  const queryClient = useQueryClient();
+  const userId = useAuthStore((s) => s.user?.id ?? s.user?.userId ?? null);
   const [params, setParams] = useSearchParams();
   const editState = { serviceReturn: { path: location.pathname + location.search, key: location.key } };
 
-  const [services, setServices] = useState([]);
-  const [subjects, setSubjects] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
   // Packages only exist for approved tutors: the API answers 404 until an admin
   // approves the application, so the page explains the gate instead of failing.
-  const [applicationStatus, setApplicationStatus] = useState(null);
+  const applicationQuery = useTutorApplication(userId, Boolean(userId));
+  const applicationNotFound = applicationQuery.isError && applicationQuery.error?.status === 404;
+  const applicationError = applicationQuery.isError && !applicationNotFound ? applicationQuery.error : null;
+  const applicationStatus = applicationQuery.data?.status ?? null;
+  const approved = applicationStatus === 'Approved';
+
+  const servicesQuery = useQuery({
+    queryKey: tutorKeys.myServices(userId),
+    queryFn: ({ signal }) => tutorService.getMyServices({ signal }),
+    enabled: Boolean(userId && approved),
+    retry: false,
+  });
+
+  const subjectsQuery = useQuery({
+    queryKey: discoveryKeys.subjects({}),
+    queryFn: ({ signal }) => tutorService.getSubjects({}, { signal }),
+    enabled: Boolean(userId && approved),
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+
+  const services = useMemo(
+    () => (Array.isArray(servicesQuery.data) ? servicesQuery.data : []),
+    [servicesQuery.data],
+  );
+  const subjects = useMemo(
+    () => (Array.isArray(subjectsQuery.data) ? subjectsQuery.data : []),
+    [subjectsQuery.data],
+  );
+  const loading = Boolean(userId) && (applicationQuery.isPending || (approved && servicesQuery.isPending));
+  const error = applicationError || (approved && !servicesQuery.data ? servicesQuery.error : null);
 
   // Tabs & Filters
   const activeTab = STATUS_TABS.some(tab => tab.id === params.get('status')) ? params.get('status') : 'All';
@@ -55,41 +89,24 @@ export default function TutorServices() {
 
   const [actionInProgressId, setActionInProgressId] = useState(null);
 
-  // Fetch Services & Subjects
-  const loadData = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const [applicationRes, servicesRes, subjectsRes] = await Promise.allSettled([
-        tutorService.getMyTutorApplication(),
-        tutorService.getMyServices(),
-        tutorService.getSubjects(),
-      ]);
-
-      const application = applicationRes.status === 'fulfilled' ? applicationRes.value : null;
-      const approved = application?.status === 'Approved';
-      setApplicationStatus(application?.status ?? null);
-
-      if (servicesRes.status === 'fulfilled') {
-        setServices(Array.isArray(servicesRes.value) ? servicesRes.value : []);
-      } else if (approved) {
-        // Before approval the 404 is expected, not a failure worth showing.
-        setError(servicesRes.reason);
-      }
-
-      if (subjectsRes.status === 'fulfilled') {
-        setSubjects(Array.isArray(subjectsRes.value) ? subjectsRes.value : []);
-      }
-    } catch (err) {
-      setError(err);
-    } finally {
-      setLoading(false);
+  const refreshServices = useCallback(async (serviceId) => {
+    const currentUserId = useAuthStore.getState().user?.id ?? useAuthStore.getState().user?.userId ?? null;
+    if (!userId || currentUserId !== userId) return;
+    const tasks = [queryClient.invalidateQueries({ queryKey: tutorKeys.myServices(userId) })];
+    if (serviceId) {
+      tasks.push(
+        queryClient.invalidateQueries({ queryKey: tutorKeys.myServiceDetail(userId, serviceId) }),
+        queryClient.invalidateQueries({ queryKey: bookingKeys.service(serviceId) }),
+      );
     }
-  }, []);
+    await Promise.all(tasks);
+  }, [queryClient, userId]);
 
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
+  const retryLoad = () => {
+    if (applicationError) void applicationQuery.refetch();
+    if (approved && (servicesQuery.isError || !servicesQuery.data)) void servicesQuery.refetch();
+    if (approved && subjectsQuery.isError) void subjectsQuery.refetch();
+  };
 
   // Open Create flow (dedicated wizard page)
   const handleOpenCreate = () => {
@@ -145,7 +162,7 @@ export default function TutorServices() {
       setActionInProgressId(pkg.id);
       await tutorService.publishService(pkg.id);
       toast.success("Gói học đã được đăng công khai.");
-      await loadData();
+      await refreshServices(pkg.id);
     } catch (err) {
       toast.error(userFacingError(err, "Chưa đăng được gói học. Vui lòng thử lại."));
     } finally {
@@ -178,7 +195,7 @@ export default function TutorServices() {
       setActionInProgressId(pkg.id);
       await tutorService.unpublishService(pkg.id);
       toast.success("Đã ẩn gói học.");
-      await loadData();
+      await refreshServices(pkg.id);
     } catch (err) {
       toast.error(userFacingError(err, 'Chưa ẩn được gói học. Vui lòng thử lại.'));
     } finally {
@@ -212,7 +229,7 @@ export default function TutorServices() {
       setActionInProgressId(pkg.id);
       await tutorService.pauseService(pkg.id);
       toast.success("Đã tạm dừng nhận học viên cho gói học.");
-      await loadData();
+      await refreshServices(pkg.id);
     } catch (err) {
       toast.error(userFacingError(err, 'Chưa tạm dừng được gói học. Vui lòng thử lại.'));
     } finally {
@@ -226,7 +243,7 @@ export default function TutorServices() {
       setActionInProgressId(pkg.id);
       await tutorService.resumeService(pkg.id);
       toast.success('Đã tiếp tục tuyển sinh gói học.');
-      await loadData();
+      await refreshServices(pkg.id);
     } catch (err) {
       toast.error(userFacingError(err, 'Chưa mở lại việc nhận học viên. Vui lòng thử lại.'));
     } finally {
@@ -301,9 +318,7 @@ export default function TutorServices() {
     });
   }, [services, activeTab, subjectFilter, search]);
 
-  const approved = applicationStatus === 'Approved';
-
-  if (!loading && !approved) {
+  if (!loading && !applicationError && !approved) {
     const title = applicationStatus === 'Pending'
       ? 'Hồ sơ gia sư đang chờ duyệt'
       : applicationStatus === 'Rejected' ? 'Hồ sơ gia sư đã bị từ chối' : 'Bạn chưa gửi hồ sơ gia sư';
@@ -398,7 +413,7 @@ export default function TutorServices() {
         <ErrorState
           error={error}
           title="Không thể tải danh sách gói học"
-          onRetry={loadData}
+          onRetry={retryLoad}
         />
       )}
 

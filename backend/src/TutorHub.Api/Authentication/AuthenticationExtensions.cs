@@ -1,12 +1,12 @@
+using System.Security.Claims;
 using System.Text;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
+using TutorHub.Application.Abstractions.Persistence;
+using TutorHub.Domain.Enums;
 using TutorHub.Infrastructure.Authentication.Jwt;
-using TutorHub.Infrastructure.Email;
-using TutorHub.Infrastructure.Payments.VnPay;
-using TutorHub.Infrastructure.Redis;
-using TutorHub.Infrastructure.Storage.CloudflareR2;
 
 namespace TutorHub.Api.Authentication;
 
@@ -37,15 +37,38 @@ internal static class AuthenticationExtensions
                     ValidateIssuerSigningKey = true,
                     IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.Secret)),
                     ValidateLifetime = true,
-                    ClockSkew = TimeSpan.Zero // Immediate expiration check
+                    ClockSkew = TimeSpan.Zero
                 };
                 options.Events = new JwtBearerEvents
                 {
-                    OnTokenValidated = context =>
+                    OnTokenValidated = async context =>
                     {
-                        if (!Guid.TryParse(context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out _))
+                        if (!Guid.TryParse(context.Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId))
+                        {
                             context.Fail("Access token is missing a valid user ID.");
-                        return Task.CompletedTask;
+                            return;
+                        }
+
+                        // Verify account status once at SignalR handshake/negotiate (HTTP API remains stateless).
+                        if (context.HttpContext.Request.Path.StartsWithSegments("/hubs"))
+                        {
+                            var db = context.HttpContext.RequestServices.GetRequiredService<IAppDbContext>();
+                            var isActive = await db.Users.AsNoTracking().AnyAsync(
+                                u => u.Id == userId && u.Status == AccountStatus.Active,
+                                context.HttpContext.RequestAborted);
+                            if (!isActive)
+                            {
+                                context.Fail("Account is not active.");
+                                return;
+                            }
+                        }
+
+                        // Populate ExpiresUtc so SignalR's CloseOnAuthenticationExpiration closes expired JWT connections.
+                        if (context.SecurityToken.ValidTo != DateTime.MinValue)
+                        {
+                            context.Properties.ExpiresUtc = new DateTimeOffset(
+                                DateTime.SpecifyKind(context.SecurityToken.ValidTo, DateTimeKind.Utc));
+                        }
                     },
                     OnMessageReceived = context =>
                     {

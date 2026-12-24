@@ -3,12 +3,10 @@ using Microsoft.AspNetCore.HttpOverrides;
 using TutorHub.Api.Authentication;
 using TutorHub.Api.Cors;
 using TutorHub.Api.DependencyInjection;
-using TutorHub.Api.Development;
 using TutorHub.Api.OpenApi;
 using TutorHub.Api.Exceptions;
 using TutorHub.Api.Logging;
 using TutorHub.Api.Realtime;
-using TutorHub.Api.Security;
 using TutorHub.Application.Abstractions.Authentication;
 
 namespace TutorHub.Api;
@@ -17,7 +15,6 @@ public static class PresentationServiceCollectionExtensions
 {
     public static WebApplicationBuilder AddPresentation(this WebApplicationBuilder builder)
     {
-        builder.AddDevelopmentEnvironment();
         builder.AddPresentationLogging();
         builder.Services.AddPresentation(builder.Environment);
 
@@ -35,7 +32,6 @@ public static class PresentationServiceCollectionExtensions
         services.AddPresentationRealtime();
         services.AddPresentationSwagger();
         services.AddConfiguredCors();
-        services.AddPresentationRateLimiting();
         services.AddOptions<ForwardedHeadersOptions>()
             .Configure<IConfiguration>((options, configuration) =>
             {

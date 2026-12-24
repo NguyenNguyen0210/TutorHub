@@ -10,16 +10,11 @@ public class SendMessageCommandValidator : AbstractValidator<SendMessageCommand>
             .NotEmpty()
             .WithMessage("ConversationId is required.");
 
-        RuleFor(x => x)
-            .Must(x => !string.IsNullOrWhiteSpace(x.Content) || !string.IsNullOrWhiteSpace(x.AttachmentKey))
-            .WithMessage("Message must contain either text content or an attachment.");
-
         RuleFor(x => x.Content)
+            .NotEmpty()
+            .Must(content => !string.IsNullOrWhiteSpace(content))
+            .WithMessage("Message content is required.")
             .MaximumLength(4000)
             .WithMessage("Message content cannot exceed 4000 characters.");
-
-        RuleFor(x => x.AttachmentKey)
-            .MaximumLength(512)
-            .When(x => !string.IsNullOrWhiteSpace(x.AttachmentKey));
     }
 }

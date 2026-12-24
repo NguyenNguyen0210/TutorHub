@@ -6,7 +6,7 @@ internal static class ControllerExtensions
 {
     internal static void AddPresentationControllers(this IServiceCollection services)
     {
-        services.AddControllers(options => options.Filters.Add<Authentication.SensitiveOperationFilter>())
+        services.AddControllers()
             .AddJsonOptions(options =>
             {
                 options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());

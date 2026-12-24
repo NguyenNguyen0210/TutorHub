@@ -1,10 +1,15 @@
 import useDiscoveryCatalog from '../hooks/useDiscoveryCatalog';
 import useDiscoveryDebounce from '../hooks/useDiscoveryDebounce';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import tutorService from '@/features/tutors/api/tutor.service';
 import useDiscoveryQueryState, { readDiscoveryQuery } from '@/features/discovery/hooks/useDiscoveryQueryState';
-import { ApiError, generateCorrelationId } from '@/shared/api/api';
+import {
+  DISCOVERY_REQUEST_TIMEOUT_MS,
+  discoveryKeys,
+  keepPreviousPageOnly,
+} from '@/features/discovery/utils/marketplaceQueries';
 import MarketplaceCardSkeleton from '@/features/discovery/components/MarketplaceCardSkeleton';
 import EmptyState from '@/shared/components/common/EmptyState';
 import ErrorState from '@/shared/components/common/ErrorState';
@@ -31,8 +36,6 @@ const SORT_OPTIONS = [
 const MAX_PRICE = 5000000;
 const QUICK_PRICE_CAP = 1000000;
 const QUICK_RATING = 4.8;
-// Timeout tải danh sách: quá hạn tự abort và chuyển error (không treo vô hạn).
-const REQUEST_TIMEOUT_MS = 10000;
 
 export default function Marketplace() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -54,15 +57,7 @@ export default function Marketplace() {
   const [pageNumber, setPageNumber] = useState(initialQuery.page);
   const pageSize = 12;
 
-  // Real Data States from Backend API
-  const [tutors, setTutors] = useState([]);
-  const [totalCount, setTotalCount] = useState(0);
   const { categories, subjects } = useDiscoveryCatalog();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  // Tăng mỗi lần bấm "Thử Lại" để kích hoạt refetch kể cả khi đang ở trang 1.
-  const [retryKey, setRetryKey] = useState(0);
-  const handleRetry = () => setRetryKey((k) => k + 1);
 
   const resultsRef = useRef(null);
 
@@ -108,110 +103,45 @@ export default function Marketplace() {
     },
   });
 
-  // Query Tutors directly from Backend API with real parameters.
-  // Timeout 10s: quá hạn abort request và chuyển error (không treo vô hạn).
-  // Cleanup abort + clearTimeout nên không setState sau unmount.
-  useEffect(() => {
-    if (pending) return undefined;
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-    let cancelled = false;
+  const filters = useMemo(() => {
+    const minExperience =
+      experienceRange === '1-2'
+        ? 1
+        : experienceRange === '3-5'
+        ? 3
+        : experienceRange === '>=6'
+        ? 6
+        : null;
 
-    async function loadTutors() {
-      try {
-        setLoading(true);
-        setError(null);
+    const maxExperience =
+      experienceRange === '<1'
+        ? 0
+        : experienceRange === '1-2'
+        ? 2
+        : experienceRange === '3-5'
+        ? 5
+        : null;
 
-        const apiSortBy = sortBy === 'priority' ? null : sortBy;
-
-        const minExp =
-          experienceRange === '1-2'
-            ? 1
-            : experienceRange === '3-5'
-            ? 3
-            : experienceRange === '>=6'
-            ? 6
-            : null;
-
-        const maxExp =
-          experienceRange === '<1'
-            ? 0
-            : experienceRange === '1-2'
-            ? 2
-            : experienceRange === '3-5'
-            ? 5
-            : null;
-
-        const response = await tutorService.getTutors(
-          {
-            categoryId: selectedCategory || null,
-            subjectId: selectedSubject || null,
-            search: debouncedKeyword.trim() || null,
-            minPrice: debouncedMinPrice > 0 ? debouncedMinPrice : null,
-            maxPrice: debouncedMaxPrice < MAX_PRICE ? debouncedMaxPrice : null,
-            degreeLevel: degreeLevel !== 'All' ? degreeLevel : null,
-            university: university !== 'All' ? university : null,
-            certification: certification !== 'All' ? certification : null,
-            minRating: minRating || null,
-            minExperience: minExp,
-            maxExperience: maxExp,
-            sortBy: apiSortBy,
-            pageNumber,
-            pageSize,
-          },
-          { signal: controller.signal }
-        );
-
-        if (cancelled || controller.signal.aborted) return;
-        clearTimeout(timeoutId);
-
-        let items = Array.isArray(response?.items) ? response.items : [];
-
-        setTutors(items);
-        setTotalCount(response?.totalCount ?? items.length);
-        setLoading(false);
-      } catch (err) {
-        if (cancelled) return;
-        clearTimeout(timeoutId);
-        if (controller.signal.aborted) {
-          const correlationId = generateCorrelationId();
-          const timeoutErr = new ApiError(
-            'Yêu cầu quá thời gian (10 giây). Vui lòng kiểm tra kết nối mạng và bấm Thử Lại.',
-            { status: 0, kind: 'network' }
-          );
-          timeoutErr.traceId = correlationId;
-          console.error('[Marketplace] Timeout tải tutors (10s):', {
-            correlationId,
-            error: err,
-          });
-          setTutors([]);
-          setTotalCount(0);
-          setError(timeoutErr);
-          setLoading(false);
-          return;
-        }
-        console.error('[Marketplace] Lỗi truy vấn tutors:', {
-          correlationId: err?.traceId ?? null,
-          error: err,
-        });
-        setTutors([]);
-        setTotalCount(0);
-        setError(err);
-        setLoading(false);
-      }
-    }
-
-    loadTutors();
-    return () => {
-      cancelled = true;
-      clearTimeout(timeoutId);
-      controller.abort();
+    return {
+      categoryId: selectedCategory || null,
+      subjectId: selectedSubject || null,
+      search: debouncedKeyword.trim() || null,
+      minPrice: debouncedMinPrice > 0 ? debouncedMinPrice : null,
+      maxPrice: debouncedMaxPrice < MAX_PRICE ? debouncedMaxPrice : null,
+      degreeLevel: degreeLevel !== 'All' ? degreeLevel : null,
+      university: university !== 'All' ? university : null,
+      certification: certification !== 'All' ? certification : null,
+      minRating: minRating || null,
+      minExperience,
+      maxExperience,
+      sortBy: sortBy === 'priority' ? null : sortBy,
+      pageNumber,
+      pageSize,
     };
   }, [
-    pending,
-    debouncedKeyword,
     selectedCategory,
     selectedSubject,
+    debouncedKeyword,
     debouncedMinPrice,
     debouncedMaxPrice,
     degreeLevel,
@@ -221,8 +151,29 @@ export default function Marketplace() {
     experienceRange,
     sortBy,
     pageNumber,
-    retryKey,
+    pageSize,
   ]);
+
+  const tutorsQuery = useQuery({
+    queryKey: discoveryKeys.tutors(filters),
+    queryFn: ({ signal }) =>
+      tutorService.getTutors(filters, { signal, timeout: DISCOVERY_REQUEST_TIMEOUT_MS }),
+    enabled: !pending,
+    retry: false,
+    placeholderData: (previousData, previousQuery) =>
+      keepPreviousPageOnly(previousData, previousQuery, filters),
+  });
+
+  const tutors = tutorsQuery.data?.items ?? [];
+  const totalCount = tutorsQuery.data?.totalCount ?? 0;
+  const isInitialLoading = !pending && (tutorsQuery.isPending || (tutorsQuery.isError && tutorsQuery.isFetching));
+  const isPaginating = !pending && tutorsQuery.isPlaceholderData && tutorsQuery.isFetching;
+  const loading = isInitialLoading;
+  const error = tutorsQuery.error;
+  const handleRetry = () => {
+    if (pending || tutorsQuery.isFetching) return;
+    void tutorsQuery.refetch();
+  };
 
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
   const pageRange = getPaginationRange(pageNumber, pageSize, totalCount);
@@ -402,7 +353,7 @@ export default function Marketplace() {
   );
 
   return (
-    <div data-discovery-loading={loading ? 'true' : 'false'} className="marketplace-v2 w-full flex-1 pb-12">
+    <div data-discovery-loading={loading || isPaginating ? 'true' : 'false'} className="marketplace-v2 w-full flex-1 pb-12">
       {/* 1. Hero Section */}
       <HeroSection
         subjects={subjects}
@@ -541,9 +492,13 @@ export default function Marketplace() {
                       ? 'Danh sách gia sư'
                       : `${formatCount(totalCount)} gia sư phù hợp`}
                 </h2>
-                {searchKeyword.trim() ? (
+                {pending ? (
                   <p className="mt-1 text-[12px] text-[color:var(--mkt-body)]">
-                    Kết quả tìm kiếm cho &ldquo;{searchKeyword.trim()}&rdquo;
+                    Đang cập nhật điều kiện tìm kiếm…
+                  </p>
+                ) : debouncedKeyword.trim() ? (
+                  <p className="mt-1 text-[12px] text-[color:var(--mkt-body)]">
+                    Kết quả tìm kiếm cho &ldquo;{debouncedKeyword.trim()}&rdquo;
                   </p>
                 ) : (
                   <p className="mt-1 hidden text-[12px] text-[color:var(--mkt-body)] sm:block">
@@ -644,6 +599,8 @@ export default function Marketplace() {
                 title="Không thể tải danh sách gia sư"
                 message={error.message}
                 onRetry={handleRetry}
+                retryDisabled={pending || tutorsQuery.isFetching}
+                showTechnicalDetails
                 backPath="/"
                 backLabel="Về trang chủ"
                 className="!max-w-xl !border-[color:var(--mkt-line)] !bg-white"
@@ -662,7 +619,7 @@ export default function Marketplace() {
                 className="!max-w-xl !border-[color:var(--mkt-line)] !bg-white"
               />
             ) : (
-              <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+              <div className={`grid grid-cols-1 gap-5 md:grid-cols-2 transition-opacity ${isPaginating ? 'opacity-60' : ''}`}>
                 {tutors.map((tutor) => (
                   <TutorCard keyword={debouncedKeyword} key={tutor.id} tutor={tutor} />
                 ))}

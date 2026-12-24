@@ -4,7 +4,6 @@
  * Contract (PaymentsController + PaymentRedirectDto/PaymentResultDto):
  * - POST /payments/vnpay/create-url  body { bookingId: Guid } → PaymentRedirectDto
  * - GET  /payments/vnpay/return      → PaymentResultDto (read-only verification)
- * - POST /dev/payments/simulate-ipn  body { bookingId, success } → SimulatedPaymentDto (chỉ ở Development)
  */
 import { api } from '../../../shared/api/api.js';
 import { idempotencyHeaders } from '../../../shared/api/idempotency.js';

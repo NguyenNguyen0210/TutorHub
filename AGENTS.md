@@ -27,7 +27,6 @@ cd frontend
 npm ci
 npm run lint
 npm test
-python -B test/shared_ui_browser.py
 npm run build
 ```
 

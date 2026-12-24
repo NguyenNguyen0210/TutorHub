@@ -33,7 +33,6 @@ public interface IAppDbContext
     DbSet<WishlistItem> WishlistItems { get; }
 
     DbSet<Conversation> Conversations { get; }
-    DbSet<ConversationAttachment> ConversationAttachments { get; }
     DbSet<Message> Messages { get; }
     DbSet<Notification> Notifications { get; }
     DbSet<Dispute> Disputes { get; }
@@ -42,6 +41,7 @@ public interface IAppDbContext
     DbSet<AuditLog> AuditLogs { get; }
     DbSet<LearningRecord> LearningRecords { get; }
     DbSet<ExternalLogin> ExternalLogins { get; }
+    IdempotencyRecord? CurrentRequest { get; set; }
     DbSet<IdempotencyRecord> IdempotencyRecords { get; }
 
     DatabaseFacade Database { get; }

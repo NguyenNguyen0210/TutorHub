@@ -51,7 +51,6 @@ public class AppDbContext : DbContext, IAppDbContext
     public DbSet<Media> Media => Set<Media>();
     public DbSet<WishlistItem> WishlistItems => Set<WishlistItem>();
     public DbSet<Conversation> Conversations => Set<Conversation>();
-    public DbSet<ConversationAttachment> ConversationAttachments => Set<ConversationAttachment>();
     public DbSet<Message> Messages => Set<Message>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<Dispute> Disputes => Set<Dispute>();
@@ -60,6 +59,7 @@ public class AppDbContext : DbContext, IAppDbContext
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<LearningRecord> LearningRecords => Set<LearningRecord>();
     public DbSet<ExternalLogin> ExternalLogins => Set<ExternalLogin>();
+    public IdempotencyRecord? CurrentRequest { get; set; }
     public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
 
     public override int SaveChanges()

@@ -1,6 +1,7 @@
 import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import axios from 'axios';
+import { isWishlistItemPending } from '../src/features/wishlist/utils/wishlistPending.js';
 import { URL } from 'node:url';
 import { setTimeout } from 'node:timers';
 
@@ -104,4 +105,12 @@ test('a rejected save preserves the backend error without refreshing on 400', as
 test('an unsuccessful API envelope is not treated as a saved tutor', async () => {
   api.defaults.adapter = async config => ({ ...response(config, null), data: { success: false, message: 'Save rejected' } });
   await assert.rejects(wishlistService.addWishlistItem('Tutor', tutorId), /Save rejected/);
+});
+
+test('isWishlistItemPending scopes pending state per itemType and itemId', () => {
+  const pending = [{ itemType: 'Service', itemId: 'svc-1' }];
+  assert.equal(isWishlistItemPending(pending, 'Service', 'svc-1'), true);
+  assert.equal(isWishlistItemPending(pending, 'Service', 'svc-2'), false);
+  assert.equal(isWishlistItemPending(pending, 'Tutor', 'svc-1'), false);
+  assert.equal(isWishlistItemPending([], 'Service', 'svc-1'), false);
 });

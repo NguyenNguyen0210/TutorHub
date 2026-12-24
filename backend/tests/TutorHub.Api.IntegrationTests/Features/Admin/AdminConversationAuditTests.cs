@@ -54,4 +54,66 @@ public class AdminConversationAuditTests(IntegrationWebApplicationFactory factor
         SetCurrentUser(student.Id, UserRole.Student);
         (await client.GetAsync("/api/v1/admin/investigations/conversations?operationalReason=Investigate%20case%20123")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
+
+    [Fact]
+    public async Task AdminGetConversations_DerivesLatestPreviewWithinScope_AndNeverExposesOutOfScopeMessages()
+    {
+        var (tutor, profile, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
+        var (student, _, _) = await SeedHelper.SeedMarketplaceAsync(Db, profile, admin.Id);
+        SetCurrentUser(student.Id, UserRole.Student);
+        var conversation = await SendAsync(new GetOrCreateConversationCommand(tutor.Id));
+
+        var scopeDay = new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc);
+        var inScopeEarlier = new TutorHub.Domain.Entities.Message
+        {
+            Id = Guid.NewGuid(),
+            ConversationId = conversation.Id,
+            SenderUserId = student.Id,
+            Content = "Earlier in-scope message",
+            CreatedAt = scopeDay.AddHours(3)
+        };
+        var inScopeLatest = new TutorHub.Domain.Entities.Message
+        {
+            Id = Guid.NewGuid(),
+            ConversationId = conversation.Id,
+            SenderUserId = tutor.Id,
+            Content = "Latest in-scope preview",
+            CreatedAt = scopeDay.AddHours(5)
+        };
+        var afterScopeSecret = new TutorHub.Domain.Entities.Message
+        {
+            Id = Guid.NewGuid(),
+            ConversationId = conversation.Id,
+            SenderUserId = student.Id,
+            Content = "Secret message AFTER investigation window",
+            CreatedAt = scopeDay.AddDays(5)
+        };
+        var beforeScopeSecret = new TutorHub.Domain.Entities.Message
+        {
+            Id = Guid.NewGuid(),
+            ConversationId = conversation.Id,
+            SenderUserId = tutor.Id,
+            Content = "Old message BEFORE investigation window",
+            CreatedAt = scopeDay.AddDays(-10)
+        };
+        var report = TutorHub.Domain.Entities.Report.Create(student.Id, TrustReportType.UserConduct, "Check scoped preview", reportedUserId: tutor.Id);
+        Db.Reports.Add(report);
+        Db.Messages.AddRange(beforeScopeSecret, inScopeEarlier, inScopeLatest, afterScopeSecret);
+        await Db.SaveChangesAsync();
+
+        using var client = Factory.CreateClient();
+        var jwt = Scope.ServiceProvider.GetRequiredService<IJwtService>();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", jwt.GenerateAccessToken(admin));
+        SetCurrentUser(admin.Id, UserRole.Admin);
+
+        var query = $"/api/v1/admin/investigations/conversations?operationalReason=Investigate%20scoped%20preview&reportId={report.Id}&fromDate=2026-12-09&toDate=2026-12-11";
+        var response = await client.GetAsync(query);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadAsStringAsync();
+
+        body.Should().Contain(inScopeLatest.Id.ToString());
+        body.Should().Contain("Latest in-scope preview");
+        body.Should().NotContain("Secret message AFTER investigation window");
+        body.Should().NotContain("Old message BEFORE investigation window");
+    }
 }

@@ -1,5 +1,5 @@
 import { userFacingError } from '@/shared/utils/userFacingError';
-import React, { useState } from 'react';
+import React from 'react';
 import PropTypes from 'prop-types';
 import { useNavigate, useLocation } from 'react-router-dom';
 import Money from '@/shared/components/ui/Money';
@@ -7,7 +7,7 @@ import Button from '@/shared/components/ui/Button';
 import Icon from '@/shared/components/ui/Icon';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import { useToast } from '@/shared/components/ui/Toast';
-import bookingService from '@/features/bookings/api/booking.service';
+import { useCreateBooking } from '@/features/bookings/hooks/useCreateBooking';
 import { useWishlist } from '@/features/wishlist/hooks/useWishlist';
 
 export default function ServiceSidebarCard({
@@ -24,7 +24,7 @@ export default function ServiceSidebarCard({
   const toast = useToast();
   const { isAuthenticated, role } = useAuthStore();
   const { isFavorited, toggle, isItemPending } = useWishlist();
-  const [bookingLoading, setBookingLoading] = useState(false);
+  const { createBooking, isPending: bookingLoading } = useCreateBooking();
 
   const serviceId = service?.id || service?.serviceId;
   const localFavoritePending = isItemPending('Service', serviceId);
@@ -67,16 +67,13 @@ export default function ServiceSidebarCard({
       return;
     }
     try {
-      setBookingLoading(true);
-      const booking = await bookingService.createBooking(service.id);
+      const booking = await createBooking(service.id);
       if (booking?.id) {
-        toast.success('Đã khóa giữ chỗ trong 15 phút. Vui lòng hoàn tất thanh toán bên dưới.');
+        if (!booking.recovered) toast.success('Đã khóa giữ chỗ trong 15 phút. Vui lòng hoàn tất thanh toán bên dưới.');
         navigate(`/student/bookings/${booking.id}/checkout`);
       }
     } catch (err) {
       toast.error(userFacingError(err, 'Không tạo được đơn giữ chỗ. Vui lòng thử lại.'));
-    } finally {
-      setBookingLoading(false);
     }
   };
 

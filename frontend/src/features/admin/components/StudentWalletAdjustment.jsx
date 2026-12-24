@@ -1,7 +1,10 @@
 import { useFinancialRequest } from '@/shared/hooks/useIdempotencyKey';
 import { userFacingError } from '@/shared/utils/userFacingError';
 import React, { useEffect, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
+import { useAuthStore } from '@/features/auth/store/authStore';
+import { adminQueryKeys, invalidateAdminStats } from '@/features/admin/utils/adminQueries';
 import studentWalletService from '@/features/student-wallets/api/studentWallet.service';
 import Card from '@/shared/components/ui/Card';
 import Button from '@/shared/components/ui/Button';
@@ -13,11 +16,11 @@ import { useToast } from '@/shared/components/ui/Toast';
 
 export default function StudentWalletAdjustment() {
   const toast = useToast();
+  const queryClient = useQueryClient();
+  const userId = useAuthStore((s) => s.user?.id ?? s.user?.userId ?? null);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [page, setPage] = useState(1);
-  const [results, setResults] = useState(null);
-  const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState('');
   const [selected, setSelected] = useState(null);
   const [amount, setAmount] = useState('');
   const [direction, setDirection] = useState('Credit');
@@ -28,19 +31,31 @@ export default function StudentWalletAdjustment() {
   const inFlight = useRef(false);
   const runFinancial = useFinancialRequest();
 
+  const trimmedSearch = search.trim();
+  const isDebouncing = trimmedSearch !== debouncedSearch;
+
   useEffect(() => {
-    const controller = new AbortController();
-    setResults(null); setSearchError('');
-    if (!search.trim()) { setSearching(false); return () => controller.abort(); }
-    setSearching(true);
+    if (!trimmedSearch) {
+      setDebouncedSearch('');
+      return undefined;
+    }
     const timer = window.setTimeout(() => {
-      studentWalletService.adminFindWallets(search.trim(), page, controller.signal)
-        .then(data => { if (!controller.signal.aborted) setResults(data); })
-        .catch(() => { if (!controller.signal.aborted) setSearchError('Không thể tìm ví. Vui lòng thử lại.'); })
-        .finally(() => { if (!controller.signal.aborted) setSearching(false); });
+      setDebouncedSearch(trimmedSearch);
     }, 300);
-    return () => { clearTimeout(timer); controller.abort(); };
-  }, [search, page]);
+    return () => clearTimeout(timer);
+  }, [trimmedSearch]);
+
+  const searchQuery = useQuery({
+    queryKey: adminQueryKeys.studentWalletsSearch(userId, debouncedSearch, page),
+    queryFn: ({ signal }) => studentWalletService.adminFindWallets(debouncedSearch, page, signal),
+    enabled: Boolean(userId && debouncedSearch && !isDebouncing),
+    retry: false,
+  });
+
+  // Hide previous query results while debouncing or loading so admins never select a stale match.
+  const searching = Boolean(trimmedSearch) && (isDebouncing || searchQuery.isPending || searchQuery.isFetching);
+  const results = trimmedSearch && !searching ? (searchQuery.data ?? null) : null;
+  const searchError = trimmedSearch && !searching && searchQuery.isError ? 'Không thể tìm ví. Vui lòng thử lại.' : '';
 
   const value = Number(amount);
   const after = selected ? Number(selected.availableBalance) + (direction === 'Credit' ? value : -value) : 0;
@@ -56,18 +71,23 @@ export default function StudentWalletAdjustment() {
 
   const submit = async () => {
     if (!review || inFlight.current) return;
+    const ownerId = userId;
     inFlight.current = true; setBusy(true);
     try {
       const { payload } = review;
       const wallet = await runFinancial(`adjust:${payload.studentWalletId}`, payload,
         key => studentWalletService.adminAdjustWallet(payload, key),
-        async () => {
-          const data = await studentWalletService.adminFindWallets(payload.studentWalletId);
-          const current = data.items.find(item => item.id === payload.studentWalletId);
-          return current?.availableBalance === payload.expectedAvailableBalance;
-        });
-      setSelected(current => ({ ...current, ...wallet }));
+        '/admin/student-wallets/adjust');
+      if (wallet.recovered) setSelected(null);
+      else setSelected(current => ({ ...current, ...wallet }));
       setAmount(''); setReason(''); setReference(''); setReview(null);
+      const currentUserId = useAuthStore.getState().user?.id ?? useAuthStore.getState().user?.userId ?? null;
+      if (ownerId && currentUserId === ownerId) {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: adminQueryKeys.studentWalletsSearchAll(ownerId) }),
+          invalidateAdminStats(queryClient, ownerId),
+        ]);
+      }
       toast.success('Đã điều chỉnh số dư học viên.');
     } catch (err) {
       toast.error(userFacingError(err, 'Chưa thể điều chỉnh số dư. Vui lòng thử lại.'));

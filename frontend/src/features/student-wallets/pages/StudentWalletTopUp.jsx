@@ -1,7 +1,7 @@
 import { userFacingError } from '@/shared/utils/userFacingError';
 import React, { useState, useEffect } from 'react';
 import { useFinancialRequest } from '@/shared/hooks/useIdempotencyKey';
-import { historyAllowsRetry, requirePaymentRedirect, VNPAY_RETENTION_HOURS } from '@/shared/api/financialRecovery';
+import { requirePaymentRedirect } from '@/shared/api/financialRecovery';
 import { Link } from 'react-router-dom';
 import { cn } from '@/shared/lib/cn';
 import studentWalletService from '@/features/student-wallets/api/studentWallet.service';
@@ -47,7 +47,7 @@ export default function StudentWalletTopUp() {
       setSubmitting(true);
       const res = await runFinancial('student-top-up', finalAmount,
         key => studentWalletService.createVnPayTopUp({ amount: finalAmount }, key).then(requirePaymentRedirect),
-        async start => historyAllowsRetry(await studentWalletService.getMyTopUpRequests({ forRecovery: true }), finalAmount, start), VNPAY_RETENTION_HOURS);
+        '/wallets/me/top-up/vnpay');
       window.location.href = res.paymentUrl;
     } catch (err) {
       toast.error(userFacingError(err, 'Chưa tạo được yêu cầu nạp tiền. Vui lòng thử lại.'));

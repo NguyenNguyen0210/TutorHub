@@ -1,9 +1,12 @@
+import WithdrawalRecovery from '@/shared/components/common/WithdrawalRecovery';
 import { userFacingError } from '@/shared/utils/userFacingError';
 import React, { useState, useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useFinancialRequest } from '@/shared/hooks/useIdempotencyKey';
-import { historyAllowsRetry } from '@/shared/api/financialRecovery';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { useAuthStore } from '@/features/auth/store/authStore';
 import studentWalletService from '@/features/student-wallets/api/studentWallet.service';
+import { invalidateStudentWallet, useStudentWallet } from '@/features/student-wallets/hooks/useStudentWallet';
 import { formatCurrency, formatDateTime } from '@/shared/utils/formatters';
 import { DetailSkeleton } from '@/shared/components/common/Skeleton';
 import ErrorState from '@/shared/components/common/ErrorState';
@@ -24,11 +27,15 @@ const MIN_WITHDRAW = 50000;
 export default function StudentWalletWithdraw() {
   const toast = useToast();
   const confirm = useConfirm();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const userId = useAuthStore((s) => s.user?.id ?? s.user?.userId ?? null);
   const runFinancial = useFinancialRequest();
 
-  const [wallet, setWallet] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const walletQuery = useStudentWallet(userId);
+  const wallet = walletQuery.data ?? null;
+  const loading = walletQuery.isPending;
+  const error = walletQuery.error;
 
   const [withdrawAmount, setWithdrawAmount] = useState('100000');
   const [selectedBank, setSelectedBank] = useState('VCB');
@@ -42,27 +49,6 @@ export default function StudentWalletWithdraw() {
 
   useEffect(() => {
     document.title = 'Rút tiền ví';
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        setLoading(true);
-        const data = await studentWalletService.getMyWallet();
-        if (!cancelled) {
-          setWallet(data);
-          setError(null);
-        }
-      } catch (err) {
-        if (!cancelled) setError(err);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
   }, []);
 
   const available = wallet?.availableBalance ?? 0;
@@ -95,6 +81,7 @@ export default function StudentWalletWithdraw() {
     });
     if (!confirmed) return;
 
+    const ownerId = userId;
     try {
       setSubmitting(true);
       setSubmissionError(null);
@@ -108,8 +95,10 @@ export default function StudentWalletWithdraw() {
       };
       const result = await runFinancial('student-withdraw', payload,
         key => studentWalletService.requestWithdrawal(payload, key),
-        async start => historyAllowsRetry(await studentWalletService.getMyWithdrawals({ forRecovery: true }), amount, start));
-      setWithdrawalResult(result);
+        '/wallets/me/withdrawals');
+      await invalidateStudentWallet(queryClient, ownerId);
+      if (result.recovered) navigate(`/student/wallet?tab=withdrawals&recordId=${result.id}`);
+      else setWithdrawalResult(result);
     } catch (err) {
       setSubmissionError(userFacingError(err, 'Không thể gửi yêu cầu rút tiền. Vui lòng kiểm tra thông tin và thử lại.'));
     } finally {
@@ -125,13 +114,13 @@ export default function StudentWalletWithdraw() {
     );
   }
 
-  if (error || !wallet) {
+  if (!wallet) {
     return (
       <div className="py-12">
         <ErrorState
           error={error}
           title="Không thể tải Ví học viên"
-          onRetry={() => window.location.reload()}
+          onRetry={() => walletQuery.refetch()}
         />
       </div>
     );
@@ -158,6 +147,7 @@ export default function StudentWalletWithdraw() {
         </p>
       </div>
 
+      <WithdrawalRecovery operation="student-withdraw" disabled={submitting} />
       {withdrawalResult ? (
         <Card padding="lg" variant="outlined" className="space-y-5 rounded-2xl">
           <div className="flex items-start gap-3">
@@ -177,7 +167,9 @@ export default function StudentWalletWithdraw() {
       ) : <form onSubmit={handleRequestWithdrawal}>
         <Card padding="lg" variant="outlined" className="space-y-5 rounded-2xl">
           <div className="p-3.5 rounded-brand-md bg-neutral-50 border border-border flex justify-between items-center gap-3">
-            <span className="text-caption text-fg-secondary">Số dư khả dụng:</span>
+            <span className="text-caption text-fg-secondary">
+              Số dư khả dụng:{walletQuery.isFetching && !walletQuery.isPending ? ' (đang cập nhật…)' : ''}
+            </span>
             <span className="text-body-reg font-bold text-fg tabular-nums">
               {formatCurrency(available)}
             </span>

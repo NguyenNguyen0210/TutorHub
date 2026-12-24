@@ -4,8 +4,9 @@ import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { sessionReportAction } from '@/features/sessions/utils/sessionReportAction';
 import { cn } from '@/shared/lib/cn';
+import { useAuthStore } from '@/features/auth/store/authStore';
 import disputeService from '@/features/disputes/api/dispute.service';
-import sessionService from '@/features/sessions/api/session.service';
+import { sessionKeys, useSessionDetail } from '@/features/sessions/hooks/useMySessions';
 import { formatDateTime } from '@/shared/utils/formatters';
 import Money from '@/shared/components/ui/Money';
 import { useToast } from '@/shared/components/ui/Toast';
@@ -57,12 +58,14 @@ export default function DisputeNew() {
   const client = useQueryClient();
   const toast = useToast();
   const navigate = useNavigate();
+  const userId = useAuthStore((s) => s.user?.id ?? s.user?.userId ?? null);
   const [searchParams] = useSearchParams();
   const sessionId = searchParams.get('sessionId');
 
-  const [session, setSession] = useState(null);
-  const [sessionLoading, setSessionLoading] = useState(Boolean(sessionId));
-  const [sessionError, setSessionError] = useState(null);
+  const sessionQuery = useSessionDetail(userId, sessionId);
+  const session = sessionQuery.data ?? null;
+  const sessionLoading = Boolean(userId && sessionId) && sessionQuery.isPending;
+  const sessionError = sessionQuery.error;
 
   const [reason, setReason] = useState('TutorNoShow');
   const [description, setDescription] = useState('');
@@ -71,28 +74,6 @@ export default function DisputeNew() {
   const submitting = useRef(false);
   const [now, setNow] = useState(Date.now);
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(timer); }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    async function fetchSession() {
-      if (!sessionId) return;
-      try {
-        setSessionLoading(true);
-        setSessionError(null);
-        const data = await sessionService.getSessionById(sessionId);
-        if (!cancelled) setSession(data);
-      } catch (err) {
-        if (!cancelled) setSessionError(err);
-      } finally {
-        if (!cancelled) setSessionLoading(false);
-      }
-    }
-
-    fetchSession();
-    return () => {
-      cancelled = true;
-    };
-  }, [sessionId]);
 
   const handleFileChange = (e) => {
     const file = e.target.files?.[0] || null;
@@ -128,13 +109,13 @@ export default function DisputeNew() {
     );
   }
 
-  if (sessionError) {
+  if (sessionError && !session) {
     return (
       <div className="max-w-3xl mx-auto py-12">
         <ErrorState
           error={sessionError}
           title="Không tải được thông tin buổi học"
-          onRetry={() => window.location.reload()}
+          onRetry={() => sessionQuery.refetch()}
           backPath="/student/dashboard"
           backLabel="Quay lại bàn học"
         />
@@ -193,7 +174,15 @@ export default function DisputeNew() {
         }
       }
 
-      await client.invalidateQueries({ queryKey: ['my-disputes'] });
+      const ownerId = userId;
+      const currentUserId = useAuthStore.getState().user?.id ?? useAuthStore.getState().user?.userId ?? null;
+      if (ownerId && currentUserId === ownerId) {
+        await Promise.all([
+          client.invalidateQueries({ queryKey: ['my-disputes', ownerId] }),
+          client.invalidateQueries({ queryKey: sessionKeys.detail(ownerId, sessionId) }),
+          client.invalidateQueries({ queryKey: sessionKeys.list(ownerId) }),
+        ]);
+      }
       if (!evidenceUploadFailed) toast.success('Đã gửi đơn khiếu nại thành công.');
       navigate(created?.id ? `/app/disputes/${created.id}` : '/student/disputes', { state: { evidenceUploadFailed } });
     } catch (err) {

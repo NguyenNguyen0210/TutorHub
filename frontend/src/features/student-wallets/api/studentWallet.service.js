@@ -59,14 +59,14 @@ export const studentWalletService = {
     return res;
   },
 
-  async getMyTopUpRequests({ pageNumber = 1, pageSize = 20, recordId, signal, forRecovery = false } = {}) {
+  async getMyTopUpRequests({ pageNumber = 1, pageSize = 20, recordId, signal } = {}) {
     const params = { pageNumber, pageSize };
     if (recordId) params.recordId = recordId;
     const res = await api.get('/wallets/me/top-ups', {
       params,
       signal,
     });
-    return forRecovery ? res : normalizePaged(res);
+    return normalizePaged(res);
   },
 
   async requestWithdrawal(payload, idempotencyKey = null) {
@@ -81,14 +81,14 @@ export const studentWalletService = {
     }, { headers, errorPresentation: 'local' });
     return res;
   },
-  async getMyWithdrawals({ pageNumber = 1, pageSize = 20, recordId, signal, forRecovery = false } = {}) {
+  async getMyWithdrawals({ pageNumber = 1, pageSize = 20, recordId, signal } = {}) {
     const params = { pageNumber, pageSize };
     if (recordId) params.recordId = recordId;
     const res = await api.get('/wallets/me/withdrawals', {
       params,
       signal,
     });
-    return forRecovery ? res : normalizePaged(res);
+    return normalizePaged(res);
   },
 
   async payBookingFromWallet(bookingId, idempotencyKey = null) {

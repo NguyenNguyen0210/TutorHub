@@ -1,7 +1,6 @@
+using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.Extensions.Options;
 using TutorHub.Api.Logging;
-using TutorHub.Api.Cors;
-using FrameworkCorsOptions = Microsoft.AspNetCore.Cors.Infrastructure.CorsOptions;
 
 namespace TutorHub.Api.Cors;
 
@@ -32,7 +31,7 @@ internal static class CorsExtensions
             .ValidateOnStart();
 
         services.AddCors();
-        services.AddOptions<FrameworkCorsOptions>()
+        services.AddOptions<CorsOptions>()
             .Configure<IOptions<CorsOriginOptions>>((options, origins) =>
             {
                 options.AddDefaultPolicy(policy => policy

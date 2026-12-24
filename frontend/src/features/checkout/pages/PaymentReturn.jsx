@@ -1,7 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams, Link, useNavigate } from 'react-router-dom';
+import { useAuthStore } from '@/features/auth/store/authStore';
 import paymentService from '@/features/payments/api/payment.service';
 import bookingService from '@/features/bookings/api/booking.service';
+import { bookingKeys, invalidateAfterBookingPaid } from '@/features/bookings/utils/bookingQueries';
+import { invalidateStudentWallet } from '@/features/student-wallets/hooks/useStudentWallet';
 import tutorService from '@/features/tutors/api/tutor.service';
 import { getPaymentReturnMessage, watchPaymentReturn } from '@/features/checkout/utils/paymentReturn';
 import Money from '@/shared/components/ui/Money';
@@ -19,6 +23,8 @@ export default function PaymentReturn() {
 
 function PaymentResult({ searchParams }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const userId = useAuthStore((s) => s.user?.id ?? s.user?.userId ?? null);
 
   const [verifying, setVerifying] = useState(true);
   const [polling, setPolling] = useState(false);
@@ -26,9 +32,7 @@ function PaymentResult({ searchParams }) {
   const [countdown, setCountdown] = useState(10);
   const [autoRedirectPaused, setAutoRedirectPaused] = useState(false);
   const redirectTimerRef = useRef(null);
-  const [booking, setBooking] = useState(null);
-  const [service, setService] = useState(null);
-  const [loadingDetails, setLoadingDetails] = useState(true);
+  const invalidatedRef = useRef(false);
   const [verificationAttempt, setVerificationAttempt] = useState(0);
   const paymentCompleted = result?.success === true && result?.status === 'Completed';
   const isPending = result?.status === 'Pending' || Boolean(result?.success && !result?.status);
@@ -55,33 +59,46 @@ function PaymentResult({ searchParams }) {
     searchParams.get('vnp_TxnRef')?.startsWith('TOPUP')
   );
 
+  const validBookingId = result?.bookingId && result.bookingId !== '00000000-0000-0000-0000-000000000000'
+    ? result.bookingId
+    : null;
+
   useEffect(() => {
-    let cancelled = false;
-    setBooking(null);
-    setService(null);
-    const bookingId = result?.bookingId;
-    if (!paymentCompleted || isTopUp || !bookingId || bookingId === '00000000-0000-0000-0000-000000000000') {
-      setLoadingDetails(false);
-      return undefined;
+    if (!paymentCompleted || !userId || invalidatedRef.current) return;
+    invalidatedRef.current = true;
+    if (isTopUp) {
+      void invalidateStudentWallet(queryClient, userId);
+    } else {
+      void invalidateAfterBookingPaid(queryClient, userId, validBookingId, { includeWalletBalance: true });
     }
-    setLoadingDetails(true);
-    (async () => {
-      try {
-        const detail = await bookingService.getBookingById(bookingId);
-        if (cancelled) return;
-        setBooking(detail);
-        if (detail?.serviceId) {
-          const purchasedService = await tutorService.getServiceById(detail.serviceId);
-          if (!cancelled) setService(purchasedService);
-        }
-      } catch {
-        // Receipt verification remains valid if extra order details are unavailable.
-      } finally {
-        if (!cancelled) setLoadingDetails(false);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [paymentCompleted, result?.bookingId, isTopUp]);
+  }, [isTopUp, paymentCompleted, queryClient, userId, validBookingId]);
+
+  const shouldLoadBooking = Boolean(paymentCompleted && !isTopUp && validBookingId && userId);
+  const bookingQuery = useQuery({
+    queryKey: bookingKeys.detail(userId, validBookingId),
+    queryFn: ({ signal }) => bookingService.getBookingById(validBookingId, { signal }),
+    enabled: shouldLoadBooking,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    retry: false,
+  });
+
+  // Never treat a stale Holding entry from checkout cache as the post-payment verification state.
+  const awaitingFreshBooking = shouldLoadBooking && bookingQuery.isFetching && bookingQuery.data?.status === 'Holding';
+  const booking = !shouldLoadBooking || awaitingFreshBooking ? null : (bookingQuery.data ?? null);
+
+  const serviceQuery = useQuery({
+    queryKey: bookingKeys.service(booking?.serviceId),
+    queryFn: ({ signal }) => tutorService.getServiceById(booking.serviceId, { signal }),
+    enabled: Boolean(shouldLoadBooking && booking?.serviceId),
+    retry: false,
+  });
+  const service = shouldLoadBooking && booking?.serviceId ? (serviceQuery.data ?? null) : null;
+  const loadingDetails = shouldLoadBooking && (
+    bookingQuery.isPending ||
+    awaitingFreshBooking ||
+    (Boolean(booking?.serviceId) && serviceQuery.isPending)
+  );
 
   const stopAutoRedirect = useCallback(() => {
     clearInterval(redirectTimerRef.current);

@@ -47,7 +47,6 @@ const operations = [
   ['dispute evidence', () => dispute.uploadEvidence('dispute', file, 'response')],
   ['open conversation', () => chat.getOrCreateConversation('user')],
   ['send message', () => chat.sendMessage('conversation', 'Hello')],
-  ['chat attachment', () => chat.uploadAttachment('conversation', file)],
   ['Google login', () => external.loginWithGoogle('id-token')],
   ['Google link', () => external.linkGoogleAccount('id-token', 'password')],
   ['reset email', () => forgot.requestResetOtp('audit@example.test')],

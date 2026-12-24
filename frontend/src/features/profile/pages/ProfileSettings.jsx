@@ -1,9 +1,11 @@
 import TutorResume from '@/features/tutor-resume/TutorResume';
 import React, { useEffect, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import { newPasswordLengthError } from '@/shared/utils/passwordPolicy';
 import userService from '@/features/profile/api/user.service';
+import { profileKeys } from '@/features/profile/utils/profileQueries';
 import { mediaService } from '@/shared/api/media.service';
 import { profilePayload, profileValues, validateProfile } from '@/features/profile/utils/profileSettings';
 import AvatarPicker from '@/features/profile/components/AvatarPicker';
@@ -43,21 +45,46 @@ export default function ProfileSettings() {
   const location = useLocation();
   const navigate = useNavigate();
   const toast = useToast();
+  const queryClient = useQueryClient();
   const { user, role } = useAuthStore();
-  const userId = user?.id;
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [retry, setRetry] = useState(0);
+  const userId = user?.id ?? user?.userId ?? null;
+
+  const profileQuery = useQuery({
+    queryKey: profileKeys.settings(userId, role),
+    enabled: Boolean(userId && role),
+    retry: false,
+    queryFn: async ({ signal }) => {
+      if (role === 'Tutor') {
+        try {
+          const data = await userService.getMyTutorProfile({ signal });
+          return { data, missing: false };
+        } catch (err) {
+          // 403 = onboarding not finished (no profile yet), 404 = legacy answer.
+          const status = err?.status ?? err?.response?.status;
+          if (status !== 404 && status !== 403) throw err;
+          const data = await userService.getMyProfile({ signal });
+          return { data, missing: true };
+        }
+      }
+      const data = await userService.getMyProfile({ signal });
+      return { data, missing: false };
+    },
+  });
+
+  const loading = Boolean(userId && role) && profileQuery.isPending;
+  const error = !profileQuery.data ? profileQuery.error : null;
+  const teachingProfileMissing = Boolean(profileQuery.data?.missing);
+
   const [draft, setDraft] = useState(() => profileValues());
   const [saved, setSaved] = useState(() => profileValues());
   const [touched, setTouched] = useState({});
-  const [teachingProfileMissing, setTeachingProfileMissing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [pendingAvatar, setPendingAvatar] = useState(null);
   const [preview, setPreview] = useState(null);
   const uploaded = useRef(null);
   const savingRef = useRef(false);
+  const hydratedScopeRef = useRef(null);
   const [passwords, setPasswords] = useState({ current: '', next: '', confirm: '' });
   const [passwordTouched, setPasswordTouched] = useState({});
   const [changingPassword, setChangingPassword] = useState(false);
@@ -66,6 +93,10 @@ export default function ProfileSettings() {
   const [passwordFormVersion, setPasswordFormVersion] = useState(0);
   const changingRef = useRef(false);
   const teaching = role === 'Tutor' && !teachingProfileMissing;
+
+  const dirty = Boolean(pendingAvatar) || JSON.stringify(profilePayload(draft, teaching)) !== JSON.stringify(profilePayload(saved, teaching));
+  const dirtyRef = useRef(false);
+  dirtyRef.current = dirty;
 
   useEffect(() => {
     if (currentPasswordError && !changingPassword) document.getElementById('curr-password')?.focus();
@@ -79,35 +110,27 @@ export default function ProfileSettings() {
   }, [pendingAvatar]);
 
   useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      setLoading(true); setError(null);
-      try {
-        let missing = false;
-        let data;
-        if (role === 'Tutor') {
-          try { data = await userService.getMyTutorProfile(); }
-          catch (err) {
-            // 403 = onboarding not finished (no profile yet), 404 = legacy answer.
-            const status = err?.status ?? err?.response?.status;
-            if (status !== 404 && status !== 403) throw err;
-            missing = true;
-            data = await userService.getMyProfile();
-          }
-        } else data = await userService.getMyProfile();
-        if (!cancelled) {
-          const values = profileValues(data);
-          setDraft(values); setSaved(values); setTeachingProfileMissing(missing);
-          setPendingAvatar(null); setTouched({}); setSaveError('');
-        }
-      } catch (err) { if (!cancelled) setError(err); }
-      finally { if (!cancelled) setLoading(false); }
-    };
-    load();
-    return () => { cancelled = true; };
-  }, [role, userId, retry]);
+    hydratedScopeRef.current = null;
+    setPendingAvatar(null);
+    uploaded.current = null;
+    setTouched({});
+    setSaveError('');
+  }, [userId, role]);
 
-  const dirty = Boolean(pendingAvatar) || JSON.stringify(profilePayload(draft, teaching)) !== JSON.stringify(profilePayload(saved, teaching));
+  useEffect(() => {
+    if (!profileQuery.data) return;
+    const scopeKey = `${userId}:${role}`;
+    const values = profileValues(profileQuery.data.data);
+    setSaved(values);
+    // Keep unsaved form edits and pending avatar intact when query refetches in background.
+    if (hydratedScopeRef.current === scopeKey && dirtyRef.current) return;
+    hydratedScopeRef.current = scopeKey;
+    setDraft(values);
+    setPendingAvatar(null);
+    setTouched({});
+    setSaveError('');
+  }, [profileQuery.data, userId, role]);
+
   const errors = validateProfile(pendingAvatar ? { ...draft, avatarUrl: '' } : draft, teaching);
   const change = (key, value) => { setDraft(previous => ({ ...previous, [key]: value })); setSaveError(''); };
   const fieldError = key => touched[key] ? errors[key] : undefined;
@@ -120,6 +143,7 @@ export default function ProfileSettings() {
     if (savingRef.current || !dirty) return;
     setTouched(Object.fromEntries(Object.keys(draft).map(key => [key, true])));
     if (Object.keys(errors).length) return;
+    const ownerId = userId;
     savingRef.current = true; setSaving(true); setSaveError('');
     try {
       let avatarUrl = draft.avatarUrl;
@@ -129,12 +153,21 @@ export default function ProfileSettings() {
       }
       const payload = profilePayload({ ...draft, avatarUrl }, teaching);
       const updated = teaching ? await userService.updateMyTutorProfile(payload) : await userService.updateMyProfile(payload);
-      const values = profileValues({ ...draft, ...updated, avatarUrl: updated.avatarUrl ?? '' });
+      const mergedRaw = { ...(profileQuery.data?.data || {}), ...draft, ...updated, avatarUrl: updated.avatarUrl ?? '' };
+      const values = profileValues(mergedRaw);
       setDraft(values); setSaved(values); setPendingAvatar(null); uploaded.current = null; setTouched({});
       const auth = useAuthStore.getState();
-      if (auth.user?.id === userId && auth.accessToken) auth.login({ ...auth.user,
-        name: values.fullName, fullName: values.fullName, phone: values.phone || null, avatarUrl: values.avatarUrl || null,
-      }, { accessToken: auth.accessToken, refreshToken: auth.refreshToken }, auth.rememberMe);
+      const currentUserId = auth.user?.id ?? auth.user?.userId ?? null;
+      if (ownerId && currentUserId === ownerId) {
+        queryClient.setQueryData(profileKeys.settings(ownerId, role), { data: mergedRaw, missing: teachingProfileMissing });
+        void Promise.all([
+          queryClient.invalidateQueries({ queryKey: profileKeys.account(ownerId) }),
+          queryClient.invalidateQueries({ queryKey: profileKeys.tutorProfile(ownerId) }),
+        ]);
+        if (auth.accessToken) auth.login({ ...auth.user,
+          name: values.fullName, fullName: values.fullName, phone: values.phone || null, avatarUrl: values.avatarUrl || null,
+        }, { accessToken: auth.accessToken, refreshToken: auth.refreshToken }, auth.rememberMe);
+      }
       toast.success('Cập nhật hồ sơ thành công.');
     } catch {
       setSaveError('Chưa thể lưu hồ sơ. Thông tin bạn nhập vẫn được giữ lại, vui lòng thử lại.');
@@ -183,7 +216,7 @@ export default function ProfileSettings() {
   };
 
   if (loading) return <div className="mx-auto max-w-3xl py-6"><DetailSkeleton /></div>;
-  if (error) return <div className="mx-auto max-w-3xl py-6"><ErrorState error={error} title="Không tải được thông tin tài khoản" onRetry={() => setRetry(value => value + 1)} /></div>;
+  if (error) return <div className="mx-auto max-w-3xl py-6"><ErrorState error={error} title="Không tải được thông tin tài khoản" onRetry={() => profileQuery.refetch()} /></div>;
 
   const profileForm = <form onSubmit={saveProfile} noValidate className="space-y-5">
     {teachingProfileMissing && <Callout variant="neutral" title="Chưa có hồ sơ giảng dạy">Bạn có thể cập nhật thông tin cá nhân và theo dõi xét duyệt trong menu tài khoản.</Callout>}

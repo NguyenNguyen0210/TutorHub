@@ -41,7 +41,7 @@ export default function DisputeDecisionPanel({ id, gross, onSaved }) {
       if (!ok) return;
       await runFinancial(`verdict:${id}`, payload,
         requestKey => adminService.applyDisputeVerdict(id, payload, requestKey),
-        async () => (await adminService.getDisputeDetail(id))?.dispute?.status === 'UnderReview');
+        `/admin/disputes/${id}/resolve`);
       toast.success('Đã ghi nhận phán quyết.');
       await onSaved();
     } catch (err) {

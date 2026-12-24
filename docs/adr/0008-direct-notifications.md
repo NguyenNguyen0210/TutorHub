@@ -36,7 +36,7 @@ The requirements catalog also lists `StudentWalletPaymentSucceeded`, `SessionIss
 
 `NotificationService.ResolveDeepLink` builds the final link for each recipient before saving the notification. A report link goes only to its reporter. The frontend checks the destination and translates links in older records. Each target still enforces access independently.
 
-The notification page and workspace badge share one TanStack Query count per user. Marking notifications as read updates the cached pages and count after a successful response, then refreshes active queries. SignalR refreshes notifications and the chat inbox separately. Reconnecting refreshes both. The notification page checks for updates every 30 seconds. Outside that page, the badge polls every 60 seconds while the hub is disconnected.
+The notification page and workspace badge share one TanStack Query count per user. Marking notifications as read updates the cached pages and count after a successful response, then refreshes active queries. SignalR (`/hubs/realtime`) refreshes notifications and the chat inbox separately, and reconnecting refreshes both. The notification page and workspace badges disable periodic polling while `/hubs/realtime` is connected and fall back to polling every 60 seconds when disconnected.
 
 ## Scheduled reminders
 

@@ -8,6 +8,7 @@ import { presentNotification } from '@/features/notifications/utils/notification
 import { notificationKeys } from '@/shared/utils/workspaceActivity';
 import { useUnreadNotificationCount } from '@/features/notifications/hooks/useUnreadNotificationCount';
 import { applyNotificationRead } from '@/features/notifications/utils/applyNotificationRead';
+import { useRealtimeConnected } from '@/shared/components/RealtimeListener';
 import { useToast } from '@/shared/components/ui/Toast';
 import Card from '@/shared/components/ui/Card';
 import Button, { IconButton } from '@/shared/components/ui/Button';
@@ -32,14 +33,17 @@ export default function Notifications() {
   const role = user?.role || storedRole;
   const userId = user?.id || user?.userId;
   const [unreadOnly, setUnreadOnly] = useState(false);
-  const countQuery = useUnreadNotificationCount(userId, 30_000);
+  const realtimeConnected = useRealtimeConnected();
+  const fallbackPollingInterval = realtimeConnected ? false : 60_000;
+  const countQuery = useUnreadNotificationCount(userId, fallbackPollingInterval);
   const feed = useInfiniteQuery({
     queryKey: notificationKeys.feed(userId, unreadOnly),
     enabled: Boolean(userId),
     initialPageParam: null,
     queryFn: ({ pageParam }) => notificationService.getNotifications({ unreadOnly: unreadOnly ? true : null, cursor: pageParam, pageSize: 20 }),
     getNextPageParam: page => page.hasMore ? page.nextCursor : undefined,
-    refetchInterval: 30000,
+    refetchInterval: fallbackPollingInterval,
+    refetchOnWindowFocus: !realtimeConnected,
   });
   const markOne = useMutation({
     mutationFn: async ({ item }) => {

@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import walletService from '@/features/tutor-wallets/api/wallet.service';
+import { useAuthStore } from '@/features/auth/store/authStore';
+import { useTutorWallet } from '@/features/tutor-wallets/hooks/useTutorWallet';
 import Money from '@/shared/components/ui/Money';
 import { StatsSkeleton } from '@/shared/components/common/Skeleton';
 import ErrorState from '@/shared/components/common/ErrorState';
@@ -12,20 +13,14 @@ import TutorEscrowDetails from '@/features/tutor-wallets/components/TutorEscrowD
 import { MIN_TUTOR_WITHDRAWAL } from '@/features/tutor-wallets/utils/tutorWallet';
 
 export default function TutorWallet() {
-  const [wallet, setWallet] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const userId = useAuthStore((s) => s.user?.id ?? s.user?.userId ?? null);
+  const walletQuery = useTutorWallet(userId);
+  const wallet = walletQuery.data ?? null;
+  const loading = walletQuery.isPending;
+  const refreshing = walletQuery.isFetching && !walletQuery.isPending;
+  const error = walletQuery.error;
   const [showEscrow, setShowEscrow] = useState(false);
   const [, setParams] = useSearchParams();
-  const [reload, setReload] = useState(0);
-  const retry = useCallback(() => setReload(value => value + 1), []);
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true); setError(null);
-    walletService.getMyWallet().then(result => { if (!cancelled) setWallet(result); })
-      .catch(err => { if (!cancelled) setError(err); }).finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [reload]);
   const openWithdrawals = () => {
     setParams(previous => { const next = new URLSearchParams(previous); next.set('tab', 'withdrawals'); next.delete('recordId'); next.delete('page'); return next; });
     document.getElementById('wallet-history')?.scrollIntoView({ behavior: 'auto', block: 'start' });
@@ -36,10 +31,13 @@ export default function TutorWallet() {
 
   return <div className="space-y-6 lg:space-y-8">
     <WorkspacePageHeader title="Ví gia sư" description="Quản lý thu nhập từ hoạt động giảng dạy." />
-    {loading ? <div role="status" aria-label="Đang tải số dư ví"><StatsSkeleton count={3} /></div> : error || !wallet ? <ErrorState error={error} title="Chưa tải được số dư ví" onRetry={retry} /> : <>
+    {loading ? <div role="status" aria-label="Đang tải số dư ví"><StatsSkeleton count={3} /></div> : !wallet ? <ErrorState error={error} title="Chưa tải được số dư ví" onRetry={() => walletQuery.refetch()} /> : <>
       <section aria-label="Số dư ví gia sư" className="grid gap-4 md:grid-cols-2 xl:grid-cols-[1.3fr_1fr_1fr]">
         <div className="flex min-w-0 flex-col rounded-2xl border border-success/20 bg-success-subtle p-5 md:col-span-2 xl:col-span-1 sm:p-6">
-          <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-xl bg-surface text-success-strong"><Icon name="account_balance_wallet" size="md" /></div>
+          <div className="mb-4 flex items-center justify-between gap-2">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-surface text-success-strong"><Icon name="account_balance_wallet" size="md" /></div>
+            {refreshing && <span role="status" className="text-[11px] font-medium text-fg-secondary">Đang cập nhật…</span>}
+          </div>
           <h2 className="text-body-reg font-medium text-success-strong">Số dư có thể rút</h2>
           <p className="mt-2 text-[30px] font-semibold leading-tight text-success-strong sm:text-[32px]"><Money value={available} /></p>
           <p className="mt-3 text-body-reg leading-relaxed text-fg-secondary">Thu nhập đã được giải ngân vào ví, sau phí sàn.</p>

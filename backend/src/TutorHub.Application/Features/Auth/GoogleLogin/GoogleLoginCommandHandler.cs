@@ -4,13 +4,12 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using TutorHub.Application.Features.Auth.DTOs;
 using TutorHub.Application.Options;
-using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
-using ExternalLoginEntity = TutorHub.Domain.Entities.ExternalLogin;
-using RefreshTokenEntity = TutorHub.Domain.Entities.RefreshToken;
 using TutorHub.Application.Features.Notifications;
 
 namespace TutorHub.Application.Features.Auth.GoogleLogin;
+
+using TutorHub.Domain.Entities;
 
 public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginCommand, AuthResponseDto>
 {
@@ -109,7 +108,7 @@ public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginComma
             var requestedRole = ResolveRegistrationRole(request.Role);
             user = CreateNewGoogleUser(identity, normalizedEmail, requestedRole, now);
 
-            _context.ExternalLogins.Add(new ExternalLoginEntity
+            _context.ExternalLogins.Add(new ExternalLogin
             {
                 Id = Guid.NewGuid(),
                 UserId = user.Id,
@@ -134,7 +133,7 @@ public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginComma
         var accessToken = _jwtService.GenerateAccessToken(user, tutorProfileId, studentProfileId);
         var rawRefreshToken = _jwtService.GenerateRefreshToken();
 
-        _context.RefreshTokens.Add(new RefreshTokenEntity
+        _context.RefreshTokens.Add(new RefreshToken
         {
             Id = Guid.NewGuid(),
             UserId = user.Id,

@@ -61,6 +61,11 @@ public class CreateBookingCommandHandler : IRequestHandler<CreateBookingCommand,
                                    && b.HoldingExpiresAt.Value > holdCheckNow, cancellationToken);
         if (existingHolding != null)
         {
+            if (_context.CurrentRequest is { } existingRequest)
+            {
+                existingRequest.ResultId = existingHolding.Id;
+                await _context.SaveChangesAsync(cancellationToken);
+            }
             if (transaction != null)
                 await transaction.CommitAsync(cancellationToken);
             existingHolding.StudentProfile = student;
@@ -149,6 +154,7 @@ public class CreateBookingCommandHandler : IRequestHandler<CreateBookingCommand,
         };
 
         _context.Bookings.Add(booking);
+        if (_context.CurrentRequest is { } intent) intent.ResultId = booking.Id;
         await _context.SaveChangesAsync(cancellationToken);
         if (transaction != null)
             await transaction.CommitAsync(cancellationToken);

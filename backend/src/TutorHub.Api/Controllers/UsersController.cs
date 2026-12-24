@@ -56,7 +56,6 @@ public class UsersController : ControllerBase
     /// Report another user for conduct, harassment, or platform violations.
     /// </summary>
     [HttpPost("{id:guid}/report")]
-    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting(TutorHub.Api.Security.ReportRateLimitPolicies.CreateReport)]
     [ProducesResponseType(typeof(ApiResponse<TutorHub.Application.Features.Reports.DTOs.ReportSummaryDto>), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]

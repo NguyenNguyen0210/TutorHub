@@ -5,6 +5,5 @@ namespace TutorHub.Application.Features.Conversations.SendMessage;
 
 public record SendMessageCommand(
     Guid ConversationId,
-    string Content,
-    string? AttachmentKey = null
+    string Content
 ) : IRequest<MessageDto>;

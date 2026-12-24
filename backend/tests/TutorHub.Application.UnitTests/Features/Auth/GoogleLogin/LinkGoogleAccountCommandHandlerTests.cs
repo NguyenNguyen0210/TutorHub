@@ -5,13 +5,12 @@ using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Auth.GoogleLogin;
 using TutorHub.Application.Options;
-using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Domain.UnitTests.Common.Builders;
-using ExternalLoginEntity = TutorHub.Domain.Entities.ExternalLogin;
-using RefreshTokenEntity = TutorHub.Domain.Entities.RefreshToken;
 
 namespace TutorHub.Application.UnitTests.Features.Auth.GoogleLogin;
+
+using TutorHub.Domain.Entities;
 
 public class LinkGoogleAccountCommandHandlerTests
 {
@@ -21,8 +20,8 @@ public class LinkGoogleAccountCommandHandlerTests
     private readonly Mock<IGoogleTokenVerifier> _verifierMock = new();
 
     private readonly List<User> _users = [];
-    private readonly List<ExternalLoginEntity> _externalLogins = [];
-    private readonly List<RefreshTokenEntity> _refreshTokens = [];
+    private readonly List<ExternalLogin> _externalLogins = [];
+    private readonly List<RefreshToken> _refreshTokens = [];
 
     private readonly LinkGoogleAccountCommandHandler _handler;
 
@@ -107,7 +106,7 @@ public class LinkGoogleAccountCommandHandlerTests
         var userA = new UserBuilder().WithEmail("usera@example.com").WithRole(UserRole.Student).Build();
         var userB = new UserBuilder().WithEmail("userb@example.com").WithRole(UserRole.Student).Build();
         _users.AddRange([userA, userB]);
-        _externalLogins.Add(new ExternalLoginEntity
+        _externalLogins.Add(new ExternalLogin
         {
             Id = Guid.NewGuid(),
             UserId = userB.Id,

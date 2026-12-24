@@ -1,7 +1,6 @@
 using TutorHub.Api.Authentication;
 using TutorHub.Api.Cors;
 using TutorHub.Api.DependencyInjection;
-using TutorHub.Api.Development;
 using TutorHub.Api.OpenApi;
 using TutorHub.Api.HealthChecks;
 using TutorHub.Api.Logging;
@@ -31,8 +30,6 @@ internal static class PresentationApplicationBuilderExtensions
         app.UseRouting();
         app.UseCors();
         app.UseAuthentication();
-        // Report quotas use the authenticated user ID before falling back to IP.
-        app.UseRateLimiter();
         app.UseAuthorization();
 
         app.MapHealthCheckEndpoints();

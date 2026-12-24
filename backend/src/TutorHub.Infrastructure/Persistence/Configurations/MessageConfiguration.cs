@@ -16,18 +16,14 @@ public class MessageConfiguration : IEntityTypeConfiguration<Message>
         builder.HasIndex(m => new { m.ConversationId, m.CreatedAt, m.Id })
             .HasDatabaseName("IX_Messages_ConversationFeed");
 
+        // Fast unread badge counts, page unread batching, and mark-as-read updates
+        builder.HasIndex(m => new { m.ConversationId, m.SenderUserId })
+            .HasDatabaseName("IX_Messages_Unread")
+            .HasFilter("\"IsRead\" = false");
+
         builder.Property(m => m.Content)
             .IsRequired()
             .HasMaxLength(4000);
-
-        builder.Property(m => m.AttachmentKey)
-            .HasMaxLength(256);
-
-        builder.Property(m => m.AttachmentName)
-            .HasMaxLength(256);
-
-        builder.Property(m => m.AttachmentContentType)
-            .HasMaxLength(128);
 
         builder.HasOne(m => m.SenderUser)
             .WithMany()

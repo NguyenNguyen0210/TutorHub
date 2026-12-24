@@ -39,8 +39,8 @@ public class IdempotencyCleanupJob : BackgroundService
                 try
                 {
                     run.Start();
-                    var totalDeleted = await PurgeExpiredRecordsAsync(stoppingToken);
-                    run.Completed(totalDeleted);
+                    var totalProcessed = await PurgeExpiredRecordsAsync(stoppingToken);
+                    run.Completed(totalProcessed);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
@@ -68,14 +68,15 @@ public class IdempotencyCleanupJob : BackgroundService
         var clock = scope.ServiceProvider.GetRequiredService<IClock>();
         var now = clock.UtcNow;
 
-        var totalDeleted = 0;
+        var totalProcessed = 0;
         while (!cancellationToken.IsCancellationRequested)
         {
-            // Only purge expired Completed records; keep unresolved Processing/Failed
-            // records intact so ambiguous outcomes are never silently re-executed.
+            // Keep the small receipt for reconciliation after replay expires.
+            // Legacy records have no receipt and retain their original cleanup policy.
             var expiredIds = await context.IdempotencyRecords
                 .AsNoTracking()
-                .Where(r => r.Status == IdempotencyRecordStatus.Completed && r.ExpiresAt <= now)
+                .Where(r => r.Status == IdempotencyRecordStatus.Completed && r.ExpiresAt <= now
+                    && (r.ResultId == null || r.ResponseBody != null))
                 .OrderBy(r => r.ExpiresAt)
                 .Select(r => r.Id)
                 .Take(BatchSize)
@@ -86,13 +87,13 @@ public class IdempotencyCleanupJob : BackgroundService
                 break;
             }
 
-            var deleted = await context.IdempotencyRecords
-                .Where(r => expiredIds.Contains(r.Id)
-                    && r.Status == IdempotencyRecordStatus.Completed
-                    && r.ExpiresAt <= now)
-                .ExecuteDeleteAsync(cancellationToken);
+            var expired = context.IdempotencyRecords
+                .Where(r => expiredIds.Contains(r.Id) && r.Status == IdempotencyRecordStatus.Completed);
+            totalProcessed += await expired.Where(r => r.ResultId != null)
+                .ExecuteUpdateAsync(set => set.SetProperty(r => r.ResponseBody, (string?)null), cancellationToken);
 
-            totalDeleted += deleted;
+            totalProcessed += await expired.Where(r => r.ResultId == null)
+                .ExecuteDeleteAsync(cancellationToken);
 
             if (expiredIds.Count < BatchSize)
             {
@@ -100,6 +101,6 @@ public class IdempotencyCleanupJob : BackgroundService
             }
         }
 
-        return totalDeleted;
+        return totalProcessed;
     }
 }

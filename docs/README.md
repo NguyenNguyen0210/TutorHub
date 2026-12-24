@@ -19,7 +19,7 @@ Welcome to the central documentation for **TutorHub**, structured as **Docs as C
 | --- | --- |
 | [Architecture Overview](design/architecture.md) | System architecture, Clean Architecture + VSA layout, dependency rules |
 | [Database Design](design/database-design.md) | PostgreSQL ERD, money precision, check constraints, partial unique indexes, triggers |
-| [API Specification](design/api-spec.md) | REST endpoint groups, authentication, Dev payment simulator |
+| [API Specification](design/api-spec.md) | REST endpoint groups, authentication |
 | [OpenAPI Snapshot](design/openapi.json) | Static OpenAPI JSON snapshot |
 | [UI/UX Design System](design/ui-ux.md) | Design System v3 tokens, typography, and layout principles |
 | [Threat Model](design/threat-model.md) | Attack surfaces, auth/payment/upload mitigations, and security invariants |

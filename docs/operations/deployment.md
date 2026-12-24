@@ -24,7 +24,7 @@ The API exposes host port `8080` by default; set `API_PORT` to change it. Postgr
 - Outside Development, provide configuration through deployment environment variables, including valid SMTP and allowed browser origins. Swagger is Development-only.
 - Audit logs and VNPay requests use the API connection's remote IP address. When a reverse proxy connects to the API, this is the proxy's address.
 - Configure your reverse proxy (Nginx, Cloudflare, Render, Railway) to strip or redact the `access_token` query parameter from access logs on `/hubs/*` WebSocket handshakes; application logs already omit query strings (`IncludeQueryInRequestPath = false`).
-- Use `/health/ready` for PostgreSQL and Redis readiness and `/health/live` for process liveness. `/health` is an alias for readiness.
+- Use `/health/ready` for readiness and `/health/live` for process liveness. Docker keeps the API healthy when only Redis is degraded (HTTP 200).
 
 ## Continuous integration
 

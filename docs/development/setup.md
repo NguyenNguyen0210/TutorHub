@@ -113,12 +113,12 @@ Development can explicitly leave `Smtp__Host` empty to use the log-only sender. 
 
 ## Frontend
 
-The frontend defaults to the API on port `5129`. To change endpoints, create `frontend/.env.local`:
+The frontend defaults to the API on port `5129` and derives `/hubs/realtime` from `VITE_API_BASE_URL`. To change endpoints, create `frontend/.env.local`:
 
 ```dotenv
 VITE_API_BASE_URL=http://localhost:5129/api/v1
-VITE_SIGNALR_HUB_URL=http://localhost:5129/hubs/chat
-VITE_NOTIFICATION_HUB_URL=http://localhost:5129/hubs/notifications
+# Optional override if the SignalR hub is served from a different origin:
+# VITE_REALTIME_HUB_URL=http://localhost:5129/hubs/realtime
 ```
 
 Restart Vite after changing environment variables. When changing the frontend address, update CORS and the VNPay return URL as well.

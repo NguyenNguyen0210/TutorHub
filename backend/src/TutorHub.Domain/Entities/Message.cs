@@ -15,12 +15,6 @@ public class Message
     // Content
     public string Content { get; set; } = string.Empty;
 
-    // Optional Attachment
-    public string? AttachmentKey { get; set; }
-    public string? AttachmentName { get; set; }
-    public string? AttachmentContentType { get; set; }
-    public long? AttachmentSize { get; set; }
-
     // Read status
     public bool IsRead { get; private set; } = false;
     public DateTime? ReadAt { get; private set; }

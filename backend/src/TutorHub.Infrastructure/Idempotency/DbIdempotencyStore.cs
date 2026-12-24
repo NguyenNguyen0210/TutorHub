@@ -32,6 +32,56 @@ public class DbIdempotencyStore : IIdempotencyStore
         _logger = logger;
     }
 
+    public async Task<RequestOutcome> GetOutcomeAsync(
+        Guid userId, string key, string endpoint, CancellationToken cancellationToken)
+    {
+        var record = await _context.IdempotencyRecords.AsNoTracking()
+            .SingleOrDefaultAsync(r => r.UserId == userId && r.Key == key && r.Endpoint == endpoint, cancellationToken);
+
+        // No proof for missing keys or for requests made before atomic receipts.
+        if (record?.ResultId is not Guid resultId)
+            return new("unknown");
+
+        // The business write can be durable even when the filter failed or never finished.
+        if (resultId != Guid.Empty)
+            return new("applied", resultId, await GetValidRedirectAsync(record, cancellationToken));
+
+        if (record.Status == IdempotencyRecordStatus.Failed ||
+            (record.Status == IdempotencyRecordStatus.Completed && record.ResponseStatusCode is >= 400 and < 500))
+            return new("notApplied");
+
+        if (record.Status == IdempotencyRecordStatus.Processing)
+            return new("processing");
+
+        return new("unknown");
+    }
+
+    private async Task<string?> GetValidRedirectAsync(IdempotencyRecord record, CancellationToken cancellationToken)
+    {
+        if (record.Endpoint is not ("/api/v1/payments/vnpay/create-url" or "/api/v1/wallets/me/top-up/vnpay")
+            || record.Status != IdempotencyRecordStatus.Completed || record.HasExpired(_clock.UtcNow)
+            || string.IsNullOrEmpty(record.ResponseBody))
+            return null;
+
+        // Never expose the cached response (e.g. bank details) through the status endpoint.
+        var response = System.Text.Json.JsonSerializer.Deserialize<RedirectResponse>(record.ResponseBody,
+            System.Text.Json.JsonSerializerOptions.Web);
+        if (response?.Data is not { } data || data.ExpireAt <= _clock.UtcNow)
+            return null;
+
+        // An IPN or a wallet payment may already have settled this attempt.
+        var pending = record.Endpoint == "/api/v1/wallets/me/top-up/vnpay"
+            ? await _context.TopUpRequests.AnyAsync(t => t.Id == record.ResultId
+                && t.Wallet.UserId == record.UserId && t.Status == TopUpRequestStatus.Pending, cancellationToken)
+            : await _context.Transactions.AnyAsync(t => t.Id == record.ResultId
+                && t.Booking.StudentProfile.UserId == record.UserId && t.Status == TransactionStatus.Pending
+                && t.Booking.Status == BookingStatus.Holding, cancellationToken);
+        return pending ? data.PaymentUrl : null;
+    }
+
+    private record RedirectResponse(RedirectData? Data);
+    private record RedirectData(string PaymentUrl, DateTime ExpireAt);
+
     public async Task<IdempotencyAcquireResult> TryAcquireAsync(
         string key,
         Guid? userId,
@@ -54,6 +104,7 @@ public class DbIdempotencyStore : IIdempotencyStore
         {
             Id = Guid.NewGuid(),
             Key = key,
+            ResultId = Guid.Empty,
             UserId = userId,
             Endpoint = endpoint,
             RequestHash = requestHash,
@@ -67,6 +118,9 @@ public class DbIdempotencyStore : IIdempotencyStore
         try
         {
             await _context.SaveChangesAsync(cancellationToken);
+            // Same tracked row and scoped DbContext as the handler. Status is a concurrency
+            // token so a late business write cannot commit after a terminal failure.
+            _context.CurrentRequest = newRecord;
             return new IdempotencyAcquireResult(IdempotencyStatus.Acquired);
         }
         catch (DbUpdateException ex) when (IsIdempotencyUniqueViolation(ex))
@@ -154,6 +208,9 @@ public class DbIdempotencyStore : IIdempotencyStore
                 IdempotencyStatus.PayloadMismatch,
                 ErrorMessage: "Idempotency-Key has already been used with a different request payload.");
         }
+
+        if (record.Status == IdempotencyRecordStatus.Completed && record.HasExpired(_clock.UtcNow))
+            return new IdempotencyAcquireResult(IdempotencyStatus.Failed);
 
         return record.Status switch
         {

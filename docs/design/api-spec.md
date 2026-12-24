@@ -4,6 +4,21 @@
 
 The local API base URL is `http://localhost:5129/api/v1`. [Swagger UI](http://localhost:5129/swagger) is available in Development and describes request bodies, responses, and authorization requirements.
 
+## Idempotency
+
+Send `Idempotency-Key` (1-128 characters) on `POST /api/v1/bookings` and all operations marked with this required header in Swagger. The API also accepts `X-Idempotency-Key`. Missing or blank keys return HTTP 400. Reuse the key for retries of the same request and generate a new key for a new operation.
+
+To check an uncertain request, call `GET /api/v1/idempotency/outcome?endpoint=/api/v1/wallets/me/withdrawals` with the original `Idempotency-Key` and a bearer token. Supply the exact original POST path in `endpoint`. The key stays out of the URL. Admin operations require an admin account. The response is not cacheable.
+
+| `data.state` | Client action |
+|---|---|
+| `applied` | Show the original `resultId` and clear the pending intent. For VNPay this identifies the payment attempt only. Continue via `paymentUrl` only when returned. |
+| `notApplied` | The original request ended without the business write. Ask before starting a new request with a fresh key. |
+| `processing` | Keep the key and check again later. |
+| `unknown` | Keep the key. Check again or contact support. Missing, legacy and mismatched records cannot authorize a restart. |
+
+Response replay expires after 24 hours for ordinary requests and one hour for VNPay URL creation. A gateway link may expire sooner. Lookup remains available for new receipts after response cleanup.
+
 ## Authentication
 
 1. Call `POST /api/v1/auth/login` with the email and password of a registered account.
@@ -23,19 +38,6 @@ Paths below are relative to `/api/v1`; consult Swagger for individual operations
 | Finance | `/payments`, `/wallets/me`, `/transactions`, `/disputes` | VNPay payments, wallet balances, transactions, and disputes. |
 | Communication | `/conversations`, `/notifications`, `/media` | Messaging, notifications, and uploaded media. |
 | Administration | `/admin` | Moderation, disputes, withdrawals, platform settings, and audit records. |
-
-## Development payment simulator
-
-In Development, `POST /api/v1/dev/payments/simulate-ipn` accepts a holding booking ID and a payment outcome:
-
-```json
-{
-  "bookingId": "<booking-guid>",
-  "success": true
-}
-```
-
-The endpoint signs a VNPay-shaped callback and sends it through the payment webhook handler, exercising enrollment activation and escrow funding. It is unavailable outside Development and does not replace the VNPay or R2 startup settings. Use it with local test data.
 
 ## Further documentation
 

@@ -27,6 +27,7 @@ public class IdempotencyRecordConfiguration : IEntityTypeConfiguration<Idempoten
             .HasMaxLength(64);
 
         builder.Property(r => r.Status)
+            .IsConcurrencyToken()
             .HasConversion<string>()
             .HasMaxLength(32)
             .IsRequired();

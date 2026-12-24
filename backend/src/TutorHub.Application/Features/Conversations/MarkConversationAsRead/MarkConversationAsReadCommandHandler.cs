@@ -9,20 +9,17 @@ public class MarkConversationAsReadCommandHandler : IRequestHandler<MarkConversa
     private readonly IAppDbContext _dbContext;
     private readonly IClock _clock;
     private readonly ICurrentUserService _currentUserService;
-    private readonly IChatNotificationService? _chatNotificationService;
     private readonly IRealtimeNotifier? _notificationService;
 
     public MarkConversationAsReadCommandHandler(
         IAppDbContext dbContext,
         IClock clock,
         ICurrentUserService currentUserService,
-        IChatNotificationService? chatNotificationService = null,
         IRealtimeNotifier? notificationService = null)
     {
         _dbContext = dbContext;
         _clock = clock;
         _currentUserService = currentUserService;
-        _chatNotificationService = chatNotificationService;
         _notificationService = notificationService;
     }
 
@@ -68,12 +65,35 @@ public class MarkConversationAsReadCommandHandler : IRequestHandler<MarkConversa
                 .Select(m => new { m.CreatedAt, m.Id })
                 .FirstOrDefaultAsync(cancellationToken);
 
-            if (cutoff != null)
+            // An unknown or cross-room cutoff must never fall back to marking every message read.
+            if (cutoff == null)
             {
-                query = query.Where(m =>
-                    m.CreatedAt < cutoff.CreatedAt ||
-                    (m.CreatedAt == cutoff.CreatedAt && m.Id == cutoff.Id));
+                return 0;
             }
+
+            // Match the exact (CreatedAt, Id) total order used by PostgreSQL cursor pagination.
+            query = query.Where(m =>
+                m.CreatedAt < cutoff.CreatedAt ||
+                (m.CreatedAt == cutoff.CreatedAt && m.Id.CompareTo(cutoff.Id) <= 0));
+        }
+
+        if (request.FirstReadMessageId.HasValue)
+        {
+            var lowerBound = await _dbContext.Messages
+                .AsNoTracking()
+                .Where(m => m.Id == request.FirstReadMessageId.Value && m.ConversationId == request.ConversationId)
+                .Select(m => new { m.CreatedAt, m.Id })
+                .FirstOrDefaultAsync(cancellationToken);
+
+            // An unknown or cross-room lower bound must never silently widen the read window.
+            if (lowerBound == null)
+            {
+                return 0;
+            }
+
+            query = query.Where(m =>
+                m.CreatedAt > lowerBound.CreatedAt ||
+                (m.CreatedAt == lowerBound.CreatedAt && m.Id.CompareTo(lowerBound.Id) >= 0));
         }
 
         var now = _clock.UtcNow;
@@ -91,29 +111,6 @@ public class MarkConversationAsReadCommandHandler : IRequestHandler<MarkConversa
         if (_notificationService != null)
         {
             await _notificationService.SendInboxChangedAsync(currentUserId, request.ConversationId, cancellationToken);
-        }
-
-        if (_chatNotificationService != null)
-        {
-            var lastReadId = request.LastReadMessageId ?? await _dbContext.Messages
-                .AsNoTracking()
-                .Where(m => m.ConversationId == request.ConversationId
-                    && m.SenderUserId != currentUserId
-                    && m.IsRead
-                    && m.ReadAt == now)
-                .OrderByDescending(m => m.CreatedAt)
-                .ThenByDescending(m => m.Id)
-                .Select(m => m.Id)
-                .FirstOrDefaultAsync(cancellationToken);
-
-            if (lastReadId != Guid.Empty)
-            {
-                await _chatNotificationService.SendMessageReadRealtimeAsync(
-                    request.ConversationId,
-                    lastReadId,
-                    currentUserId,
-                    cancellationToken);
-            }
         }
 
         return affected;

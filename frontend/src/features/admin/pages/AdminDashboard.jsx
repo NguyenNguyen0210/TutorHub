@@ -1,7 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import WorkspacePageHeader from '@/shared/components/layout/WorkspacePageHeader';
+import { useAuthStore } from '@/features/auth/store/authStore';
 import adminService from '@/features/admin/api/admin.service';
+import { adminQueryKeys } from '@/features/admin/utils/adminQueries';
 import { adminActionQueues } from '@/features/admin/utils/adminActionQueues';
 import { cn } from '@/shared/lib/cn';
 import { formatDateTime } from '@/shared/utils/formatters';
@@ -32,25 +35,16 @@ function SectionHeader({ title, description, icon, tone }) {
 }
 
 export default function AdminDashboard() {
+  const userId = useAuthStore((s) => s.user?.id ?? s.user?.userId ?? null);
   const [period, setPeriod] = useState('All');
-  const [reload, setReload] = useState(0);
-  const [stats, setStats] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoading(true);
-    setError(null);
-    adminService.getStats(period, controller.signal).then(data => {
-      if (!controller.signal.aborted) setStats(data);
-    }).catch(err => {
-      if (!controller.signal.aborted) setError(err);
-    }).finally(() => {
-      if (!controller.signal.aborted) setLoading(false);
-    });
-    return () => controller.abort();
-  }, [period, reload]);
+  const statsQuery = useQuery({
+    queryKey: adminQueryKeys.stats(userId, period),
+    queryFn: ({ signal }) => adminService.getStats(period, signal),
+    enabled: Boolean(userId),
+    retry: false,
+  });
+  const { data: stats, isPending, isFetching, error } = statsQuery;
 
   const { users, bookings, financials, actionQueue } = stats || {};
   const queues = adminActionQueues(actionQueue);
@@ -78,10 +72,10 @@ export default function AdminDashboard() {
         <select id="dashboard-period" value={period} onChange={event => setPeriod(event.target.value)} className="min-h-10 rounded-lg border border-border bg-surface px-3 text-sm text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary-500">
           {Object.entries(PERIODS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select>
-        <Button variant="outline" size="sm" loading={loading} onClick={() => setReload(value => value + 1)} icon={<Icon name="refresh" size="sm" />}>Làm mới</Button>
+        <Button variant="outline" size="sm" loading={isFetching} onClick={() => statsQuery.refetch()} icon={<Icon name="refresh" size="sm" />}>Làm mới</Button>
       </div>} />
 
-    {loading ? <StatsSkeleton count={4} /> : error || !stats ? <ErrorState error={error} title="Không thể tải dữ liệu điều hành" onRetry={() => setReload(value => value + 1)} /> : <>
+    {isPending ? <StatsSkeleton count={4} /> : error || !stats ? <ErrorState error={error} title="Không thể tải dữ liệu điều hành" onRetry={() => statsQuery.refetch()} retryDisabled={isFetching} /> : <>
       <div className="flex flex-wrap justify-between gap-2 text-xs text-fg-secondary">
         <p>Số liệu phát sinh: <strong className="font-medium text-fg">{PERIODS[stats.period] || PERIODS[period]}</strong> · Giờ Việt Nam</p>
         {stats.updatedAt && <p>Cập nhật lúc {formatDateTime(stats.updatedAt)}</p>}

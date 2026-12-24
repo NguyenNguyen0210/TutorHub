@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import PropTypes from 'prop-types';
 import { Link } from 'react-router-dom';
 import dayjs from 'dayjs';
@@ -9,6 +10,7 @@ import Button from '@/shared/components/ui/Button';
 import Icon from '@/shared/components/ui/Icon';
 import Callout from '@/shared/components/ui/Callout';
 import { tutorService } from '@/features/tutors/api/tutor.service';
+import { tutorKeys } from '@/features/tutors/utils/tutorQueries';
 import { TEACHING_ZONE } from '@/features/sessions/utils/tutorSchedule';
 import { PROFILE_SHIFTS, buildProfileWeekDays, getProfileShiftState } from '@/features/tutors/utils/profileSchedule';
 import { SectionShell } from './SectionShell';
@@ -22,50 +24,38 @@ dayjs.extend(timezone);
  * để nhận diện chính xác cả những buổi học trải qua nhiều ca.
  */
 export default function ProfileScheduleExplainer({ tutorId }) {
-  const [busySlots, setBusySlots] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [availabilityUnavailable, setAvailabilityUnavailable] = useState(false);
   const [weekOffset, setWeekOffset] = useState(0);
 
   useEffect(() => {
-    if (!tutorId) return;
-    let cancelled = false;
-
-    async function fetchSlots() {
-      try {
-        setLoading(true);
-        setError(null);
-        setAvailabilityUnavailable(false);
-
-        const todayVn = dayjs().tz(TEACHING_ZONE).startOf('day');
-        const from = todayVn.utc().toISOString();
-        const to = todayVn.add(28, 'day').endOf('day').utc().toISOString();
-
-        const slots = await tutorService.getTutorBusySlots(tutorId, { from, to });
-        if (!cancelled) {
-          setBusySlots(Array.isArray(slots) ? slots : []);
-          setLoading(false);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          if (err?.status === 404 || err?.kind === 'notFound') {
-            setAvailabilityUnavailable(true);
-            setError(null);
-          } else {
-            setError('Không thể tải lịch dạy lúc này. Bạn vẫn có thể nhắn tin để trao đổi thời gian học.');
-          }
-          setLoading(false);
-        }
-      }
-    }
-
-    fetchSlots();
-
-    return () => {
-      cancelled = true;
-    };
+    setWeekOffset(0);
   }, [tutorId]);
+
+  const todayKey = dayjs().tz(TEACHING_ZONE).format('YYYY-MM-DD');
+  const range = useMemo(() => {
+    const todayVn = dayjs.tz(todayKey, TEACHING_ZONE).startOf('day');
+    return {
+      from: todayVn.utc().toISOString(),
+      to: todayVn.add(28, 'day').endOf('day').utc().toISOString(),
+    };
+  }, [todayKey]);
+
+  const slotsQuery = useQuery({
+    queryKey: tutorKeys.busySlots(tutorId, range.from, range.to),
+    queryFn: ({ signal }) => tutorService.getTutorBusySlots(tutorId, range, { signal }),
+    enabled: Boolean(tutorId),
+    retry: false,
+  });
+
+  const busySlots = useMemo(
+    () => (Array.isArray(slotsQuery.data) ? slotsQuery.data : []),
+    [slotsQuery.data],
+  );
+  const loading = Boolean(tutorId) && slotsQuery.isPending;
+  const availabilityUnavailable = slotsQuery.isError
+    && (slotsQuery.error?.status === 404 || slotsQuery.error?.kind === 'notFound');
+  const error = slotsQuery.isError && !availabilityUnavailable
+    ? 'Không thể tải lịch dạy lúc này. Bạn vẫn có thể nhắn tin để trao đổi thời gian học.'
+    : null;
 
   const days = useMemo(() => buildProfileWeekDays(busySlots, weekOffset), [busySlots, weekOffset]);
 
@@ -139,7 +129,15 @@ export default function ProfileScheduleExplainer({ tutorId }) {
             Hãy nhắn tin trực tiếp để thống nhất khung giờ phù hợp trước khi đăng ký gói học.
           </Callout>
         ) : error ? (
-          <Callout variant="warning" title="Chưa tải được lịch dạy">
+          <Callout
+            variant="warning"
+            title="Chưa tải được lịch dạy"
+            action={
+              <Button variant="outline" size="sm" onClick={() => slotsQuery.refetch()} loading={slotsQuery.isFetching}>
+                Thử lại
+              </Button>
+            }
+          >
             {error}
           </Callout>
         ) : (
