@@ -9,7 +9,7 @@ import { ToastProvider } from '../shared/components/ui/Toast';
 import { DialogProvider } from '../shared/components/ui/Dialog';
 import { useAuthStore } from '../features/auth/store/authStore';
 import RequestFeedback from '../shared/components/common/RequestFeedback';
-import NotificationListener from '../features/notifications/components/NotificationListener';
+import RealtimeListener from '../shared/components/RealtimeListener';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -34,7 +34,7 @@ export default function App() {
       <NetworkStatus />
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
-          <NotificationListener />
+          <RealtimeListener />
           <RequestFeedback />
           <DialogProvider>
             <RouterProvider router={router} />

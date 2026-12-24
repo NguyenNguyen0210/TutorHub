@@ -2,30 +2,20 @@
  * Chat Service — /api/v1/conversations
  *
  * Verified payloads:
- * - GET  /conversations                     → CursorPagedResult<ConversationDto>
- * - POST /conversations                      → ConversationDto (body { targetUserId })
- * - GET  /conversations/{id}/messages       → CursorPagedResult<MessageDto>
- * - POST /conversations/{id}/messages       → MessageDto (body { content, attachmentKey... })
- * - PUT  /conversations/{id}/read           → số message đã đọc
- * - POST /conversations/{id}/messages/attachment → AttachmentUploadResponseDto (body FormData { file })
+ * - GET  /conversations               → CursorPagedResult<ConversationDto>
+ * - POST /conversations               → ConversationDto (body { targetUserId })
+ * - GET  /conversations/{id}/messages → CursorPagedResult<MessageDto>
+ * - POST /conversations/{id}/messages → MessageDto (body { content })
+ * - PUT  /conversations/{id}/read     → số message đã đọc
  */
 import api from '../../../shared/api/api.js';
-import { createAuthenticatedHubConnection } from '../../../shared/api/signalrConnection.js';
-
-/**
- * Tạo kết nối SignalR realtime tới /hubs/chat.
- */
-export function createChatHubConnection() {
-  const hubUrl = import.meta.env.VITE_SIGNALR_HUB_URL || 'http://localhost:5129/hubs/chat';
-  return createAuthenticatedHubConnection(hubUrl);
-}
 
 function toNumber(value, fallback = 0) {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-function normalizeConversation(raw = {}) {
+export function normalizeConversation(raw = {}) {
   return {
     id: raw.id,
     studentProfileId: raw.studentProfileId ?? null,
@@ -44,7 +34,7 @@ function normalizeConversation(raw = {}) {
   };
 }
 
-function normalizeMessage(raw = {}) {
+export function normalizeMessage(raw = {}) {
   return {
     id: raw.id,
     conversationId: raw.conversationId ?? null,
@@ -52,10 +42,6 @@ function normalizeMessage(raw = {}) {
     senderName: raw.senderName || '',
     senderAvatarUrl: raw.senderAvatarUrl ?? null,
     content: raw.content || '',
-    attachmentKey: raw.attachmentKey ?? null,
-    attachmentName: raw.attachmentName ?? null,
-    attachmentContentType: raw.attachmentContentType ?? null,
-    attachmentSize: raw.attachmentSize ?? null,
     isRead: Boolean(raw.isRead),
     readAt: raw.readAt ?? null,
     createdAt: raw.createdAt ?? null,
@@ -76,9 +62,12 @@ export const chatService = {
   /**
    * GET /conversations → CursorPagedResult<ConversationDto>
    */
-  async getConversations({ cursor = null, pageSize = 20 } = {}) {
+  async getConversations({ cursor = null, pageSize = 20, search = '', unreadOnly = false } = {}) {
     const params = { pageSize };
     if (cursor) params.cursor = cursor;
+    const trimmedSearch = String(search || '').trim();
+    if (trimmedSearch) params.search = trimmedSearch;
+    if (unreadOnly) params.unreadOnly = true;
     const res = await api.get('/conversations', { params });
     return normalizeCursorPaged(res, normalizeConversation);
   },
@@ -104,18 +93,23 @@ export const chatService = {
   },
 
   /** POST /conversations/{id}/messages → MessageDto */
-  async sendMessage(conversationId, content, attachment = null) {
-    const body = { content };
-    if (attachment?.attachmentKey) {
-      body.attachmentKey = attachment.attachmentKey;
-    }
-    const res = await api.post(`/conversations/${conversationId}/messages`, body, { errorPresentation: 'local' });
+  async sendMessage(conversationId, content, { idempotencyKey } = {}) {
+    const headers = {
+      'Idempotency-Key': idempotencyKey || `msg-${crypto.randomUUID()}`,
+    };
+    const res = await api.post(`/conversations/${conversationId}/messages`, { content }, {
+      errorPresentation: 'local',
+      headers,
+    });
     return normalizeMessage(res);
   },
 
   /** PUT /conversations/{id}/read → số message đã đánh dấu đã đọc */
-  async markConversationAsRead(conversationId, lastReadMessageId = null) {
-    const config = lastReadMessageId ? { params: { lastReadMessageId } } : undefined;
+  async markConversationAsRead(conversationId, lastReadMessageId = null, firstReadMessageId = null) {
+    const params = {};
+    if (lastReadMessageId) params.lastReadMessageId = lastReadMessageId;
+    if (firstReadMessageId) params.firstReadMessageId = firstReadMessageId;
+    const config = Object.keys(params).length > 0 ? { params } : undefined;
     return api.put(`/conversations/${conversationId}/read`, null, config);
   },
 
@@ -126,23 +120,6 @@ export const chatService = {
   async getOrCreateConversation(targetUserId) {
     const res = await api.post('/conversations', { targetUserId }, { errorPresentation: 'local' });
     return normalizeConversation(res);
-  },
-
-  /**
-   * POST /conversations/{id}/messages/attachment
-   * Body: FormData with file
-   * Returns: AttachmentUploadResponseDto { storageKey, fileName, contentType, sizeBytes }
-   */
-  async uploadAttachment(conversationId, file) {
-    const formData = new FormData();
-    formData.append('file', file);
-    return api.post(`/conversations/${conversationId}/messages/attachment`, formData, {
-      errorPresentation: 'local',
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
-  },
-  async downloadAttachment(conversationId, storageKey) {
-    return api.get(`/conversations/${conversationId}/messages/attachments/${encodeURIComponent(storageKey)}`, { responseType: 'blob' });
   },
 };
 

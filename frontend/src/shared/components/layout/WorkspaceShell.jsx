@@ -37,7 +37,7 @@ export default function WorkspaceShell({ userRole: role, children }) {
     const nav = desktopNavRef.current;
     if (nav) nav.scrollTop = useWorkspaceNavigationStore.getState().workspaces[navigationScope]?.scroll?.[scrollMode] || 0;
   }, [navigationScope, scrollMode]);
-  const activity = useWorkspaceActivity(isAuthenticated ? user?.id || user?.userId : null, location.pathname);
+  const activity = useWorkspaceActivity(isAuthenticated ? user?.id || user?.userId : null);
   const roleLabel = role === 'Student' ? 'Học viên' : role === 'Tutor' ? 'Gia sư' : 'Quản trị viên';
   const settingsPath = role === 'Tutor' ? '/tutor/settings' : role === 'Admin' ? '/admin/settings' : '/student/settings';
   const fullName = user?.fullName || user?.name || 'Tài khoản';
