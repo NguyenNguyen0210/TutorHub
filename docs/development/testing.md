@@ -32,11 +32,6 @@ npm test
 npm run build
 ```
 
-Versioned regression tests are in `backend/tests/` (including `TutorHub.ArchitectureTests`) and `frontend/test/`. They cover domain rules, application handlers, infrastructure behavior, architectural dependency rules, and API/database integration, including financial concurrency and authentication scenarios. The shared UI, dispute decision and enrollment/session cancellation tests run in Chrome against an in-memory Vite bundle. They intercept browser requests locally. With Chrome installed, run the following from `frontend` in a Python 3.12 virtual environment.
+Versioned regression tests are in `backend/tests/` (including `TutorHub.ArchitectureTests`) and `frontend/test/`. They cover domain rules, application handlers, infrastructure behavior, architectural dependency rules, frontend unit logic, and API/database integration, including financial concurrency and authentication scenarios.
 
-```powershell
-python -m pip install playwright==1.64.1
-python -B test/shared_ui_browser.py
-```
-
-The [CI workflow](../../.github/workflows/ci.yml) defines backend build/tests and frontend lint, Node tests, Chrome tests and production build for pushes and pull requests targeting `main`. Integration tests run against PostgreSQL 16 and Redis 7 services in CI.
+The [CI workflow](../../.github/workflows/ci.yml) defines backend build/tests and frontend lint, Node tests and production build for pushes and pull requests targeting `main`. Integration tests run against PostgreSQL 16 and Redis 7 services in CI.

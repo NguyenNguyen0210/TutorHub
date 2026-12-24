@@ -38,4 +38,5 @@ Worker batches report processed counts and duration. Empty batches use Debug. A 
 | --- | --- | --- |
 | `GET /health/live` | Process liveness | None (fast 200 OK) |
 | `GET /health/ready` | Readiness for traffic | `database` (`CanConnectAsync`) + `redis` (`PingAsync`, 2s timeout) |
-| `GET /health` | Alias for readiness | Same as `/health/ready` |
+
+Readiness returns HTTP 200 with `Degraded` when only Redis fails. PostgreSQL failure returns HTTP 503 with `Unhealthy` even when Redis is also down. Monitor the response status field to detect Redis outages.

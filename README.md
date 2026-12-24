@@ -103,7 +103,7 @@ npm run dev
 
 Web: <http://localhost:5173> · API: <http://localhost:5129> · Swagger (Development): <http://localhost:5129/swagger>
 
-The frontend runs separately from Compose. The Development-only payment simulator can exercise the VNPay callback flow, but does not remove startup configuration requirements. See [API documentation](docs/design/api-spec.md) and [production deployment](docs/operations/deployment.md).
+The frontend runs separately from Compose. See [API documentation](docs/design/api-spec.md) and [production deployment](docs/operations/deployment.md).
 
 ## Testing & CI
 

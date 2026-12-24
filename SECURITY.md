@@ -24,7 +24,7 @@ You can expect an acknowledgment within **48 hours** and a remediation plan once
 For technical details on TutorHub's security architecture, see the [Threat Model](docs/design/threat-model.md). Key controls include:
 - **Authentication & Immediate Revocation**: HMAC-SHA256 JWT access tokens (`ClockSkew = Zero`), rotating HMAC-SHA256-peppered refresh tokens, BCrypt (work factor 12) passwords, brute-force lockout, and per-request + 5-second SignalR `TokenVersion` / `AccountStatus` checks.
 - **Payment & Financial Integrity**: VNPay HMAC-SHA512 signature verification, `[Idempotent]` SHA-256 request fingerprinting, PostgreSQL advisory/row locks, and append-only database triggers on `Transactions` and `AuditLogs`.
-- **Upload & Log Safety**: Magic-byte signature inspection (`FileSignatureValidator`), centralized `UploadLimits`, `[DevelopmentOnly]` 404 guards, and non-destructuring `LoggingBehavior` to prevent leaking credentials or OTPs.
+- **Upload & Log Safety**: Magic-byte signature inspection (`FileSignatureValidator`), centralized `UploadLimits`, and non-destructuring `LoggingBehavior` to prevent leaking credentials or OTPs.
 
 ## Credential handling
 

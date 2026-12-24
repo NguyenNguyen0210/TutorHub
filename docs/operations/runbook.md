@@ -2,8 +2,8 @@
 
 [Docs Hub](../README.md) | [Monitoring](monitoring.md) | [Backup & Restore](backup-restore.md)
 
-## 1. `/health/ready` Returns `503 Service Unavailable`
-* **Symptom**: Readiness probe fails on `database` or `redis`.
+## 1. Readiness reports a dependency failure
+* **Symptom**: `/health/ready` returns HTTP 503 if PostgreSQL fails or HTTP 200 with `Degraded` if only Redis fails. Inspect `checks` for both statuses.
 * **Checks**:
   1. Inspect container status: `docker compose ps` (or `docker compose -f docker-compose.prod.yml ps`).
   2. Check API logs for `CorrelationId` / connection errors: `docker logs tutorhub-api --tail 200`.

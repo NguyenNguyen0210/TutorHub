@@ -533,6 +533,8 @@ View Service
 
 ### Business Rule (v1.5: synced with code)
 
+- Reconcile an uncertain booking or wallet operation using its original key, endpoint and authenticated owner. An applied request returns its identifier. Only a confirmed terminal non-commit permits an explicitly approved restart. Missing records, elapsed time, balance and transaction history cannot establish non-commit.
+- Creating a booking requires an `Idempotency-Key` header. Reuse the key for retries of the same request. A missing key returns HTTP 400.
 - Accepting a Service creates a **Booking** in `Holding` status with `HoldingExpiresAt = now + 15 minutes`; unpaid Holding bookings expire via background job (`Expired`) and never create an Enrollment.
 - Successful payment moves Booking to **`Paid`**. Booking `Pending` no longer exists.
 - A Booking references a required `ServiceId` (Service-only, Custom Agreement removed v1.3). Single-slot bookings outside a package are forbidden.
@@ -2368,7 +2370,7 @@ Cần xác định:
 ## FR-OPEN-010 — Notification Delivery Rules (Resolved in v1.2)
 
 `NotificationDeliveryPolicy` and `NotificationService` control delivery.
-- Channel routing: Realtime push (SignalR `/hubs/notifications`) for business events; Chat messages dispatched directly via `/hubs/chat`; Email delivery for core domain events and authentication security operations.
+- Channel routing: Realtime push via a single server-push SignalR hub (`/hubs/realtime`) routing business notifications and chat messages by user identity (`Clients.User` / `Clients.Users`); Email delivery for core domain events and authentication security operations.
 - Each send uses a five-second cancellation timeout. The handler attempts each notification email once.
 - Failures are logged by channel and notification ID. The password reset OTP flow retains its separate retries.
 - Critical notifications: Explicit set of 14 event types marked `IsCritical = true` that cannot be suppressed.
@@ -2401,7 +2403,7 @@ PRD yêu cầu Block nhưng chưa định nghĩa:
 ## FR-OPEN-013 — Account Registration & Credential Lifecycle (Resolved in v1.2)
 
 Resolved and implemented in Authentication slice:
-- Authentication: JWT access token (5-minute default lifetime) + sliding refresh token rotation. Ordinary authenticated reads can continue until token expiry after suspension, a ban or password reset. Sensitive operations must check current account status and role. Revoking refresh tokens prevents renewal.
+- Authentication: JWT access token (5-minute default lifetime) + sliding refresh token rotation. HTTP authentication is stateless for reads and writes. Use the signed identity and role until access token expiry, including after suspension, a ban, a role change or a password reset. Enforce resource ownership and admin policies. Login and refresh check current account status. Revoking refresh tokens prevents renewal.
 - Password policy: Minimum 8 characters, hashed with BCrypt (`workFactor = 11`). Plaintext passwords are never stored or logged.
 - Registration creates a critical in-app welcome notification and sends the welcome email after saving the account.
 - Password change: Verifies current password hash, revokes all unexpired active refresh tokens, updates password hash, creates critical security notification, and dispatches urgent security alert email (`PasswordChanged`).

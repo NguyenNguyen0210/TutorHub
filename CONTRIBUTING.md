@@ -26,14 +26,11 @@ Note: `backend/Directory.Build.props` sets `TreatWarningsAsErrors=true` for all 
 
 ### Frontend (Node.js 24, React 18 and Vite 7)
 
-Install Chrome and the Python test dependencies in the [testing guide](docs/development/testing.md#frontend).
-
 ```powershell
 cd frontend
 npm ci
 npm run lint
 npm test
-python -B test/shared_ui_browser.py
 npm run build
 ```
 
