@@ -10,6 +10,20 @@ const {
   rememberMe: savedRememberMe,
 } = loadPersistedAuth();
 
+function mapAuthUser(u) {
+  return {
+    id: u.id,
+    name: u.fullName || u.email,
+    fullName: u.fullName || u.email,
+    email: u.email,
+    role: u.role,
+    phone: u.phone || null,
+    avatarUrl: u.avatarUrl || null,
+    idProfile: u.idProfile || null,
+    tutorProfileId: u.role === 'Tutor' ? (u.idProfile || null) : null,
+  };
+}
+
 export const useAuthStore = create((set, get) => ({
   user: savedUser,
   accessToken: savedToken,
@@ -53,55 +67,24 @@ export const useAuthStore = create((set, get) => ({
   // Login via real backend API
   loginWithCredentials: async (email, password, rememberMe = true) => {
     const res = await api.post('/auth/login', { email, password }, { errorPresentation: 'inline' });
-
-    if (res && res.accessToken) {
-      const u = res.user;
-      const mappedUser = {
-        id: u.id,
-        name: u.fullName || u.email,
-        fullName: u.fullName || u.email,
-        email: u.email,
-        role: u.role,
-        phone: u.phone || null,
-        avatarUrl: u.avatarUrl || null,
-        idProfile: u.idProfile || null,
-        tutorProfileId: u.role === 'Tutor' ? (u.idProfile || null) : null,
-      };
-      get().login(
-        mappedUser,
-        {
-          accessToken: res.accessToken,
-          refreshToken: res.refreshToken,
-        },
-        rememberMe
-      );
-      return { success: true, user: mappedUser };
-    }
-
-    throw new Error('Phản hồi đăng nhập không hợp lệ từ máy chủ.');
+    return get().loginWithExternal(res, rememberMe);
   },
 
   // Login via Google OAuth callback - AuthResponseDto shape == login response
-  loginWithExternal: async (authResponse) => {
+  loginWithExternal: async (authResponse, rememberMe = true) => {
     const u = authResponse?.user;
     if (!authResponse?.accessToken || !u) {
       throw new Error('Phản hồi đăng nhập không hợp lệ từ máy chủ.');
     }
-    const mappedUser = {
-      id: u.id,
-      name: u.fullName || u.email,
-      fullName: u.fullName || u.email,
-      email: u.email,
-      role: u.role,
-      phone: u.phone || null,
-      avatarUrl: u.avatarUrl || null,
-      idProfile: u.idProfile || null,
-      tutorProfileId: u.role === 'Tutor' ? (u.idProfile || null) : null,
-    };
-    get().login(mappedUser, {
-      accessToken: authResponse.accessToken,
-      refreshToken: authResponse.refreshToken,
-    });
+    const mappedUser = mapAuthUser(u);
+    get().login(
+      mappedUser,
+      {
+        accessToken: authResponse.accessToken,
+        refreshToken: authResponse.refreshToken,
+      },
+      rememberMe
+    );
     return { success: true, user: mappedUser };
   },
 

@@ -207,6 +207,7 @@ export default function Login() {
               {/* 5. Social Login (Google Identity Services) */}
               <GoogleSignInSection
                 mode="login"
+                rememberMe={rememberMe}
                 disabled={loading}
                 onError={setSubmitError}
               />

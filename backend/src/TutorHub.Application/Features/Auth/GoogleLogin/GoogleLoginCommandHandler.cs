@@ -1,9 +1,8 @@
 using System.Security.Cryptography;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
+using TutorHub.Application.Features.Auth.Common;
 using TutorHub.Application.Features.Auth.DTOs;
-using TutorHub.Application.Options;
 using TutorHub.Domain.Enums;
 using TutorHub.Application.Features.Notifications;
 
@@ -15,45 +14,33 @@ public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginComma
 {
     private readonly NotificationService _notifications;
     public const string AccountLinkRequiredCode = "ACCOUNT_LINK_REQUIRED";
+    public const string RegistrationRequiredCode = "GOOGLE_REGISTRATION_REQUIRED";
 
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly IPasswordHasher _passwordHasher;
-    private readonly IJwtService _jwtService;
-    private readonly IRefreshTokenHasher _refreshTokenHasher;
+    private readonly AuthSessionService _authSessionService;
     private readonly IGoogleTokenVerifier _googleTokenVerifier;
-    private readonly AuthTokenLifetimeOptions _lifetimes;
 
     public GoogleLoginCommandHandler(
         NotificationService notifications,
         IAppDbContext context,
         IClock clock,
         IPasswordHasher passwordHasher,
-        IJwtService jwtService,
-        IRefreshTokenHasher refreshTokenHasher,
-        IGoogleTokenVerifier googleTokenVerifier,
-        IOptions<AuthTokenLifetimeOptions> lifetimeOptions)
+        AuthSessionService authSessionService,
+        IGoogleTokenVerifier googleTokenVerifier)
     {
         _notifications = notifications;
         _context = context;
         _clock = clock;
         _passwordHasher = passwordHasher;
-        _jwtService = jwtService;
-        _refreshTokenHasher = refreshTokenHasher;
+        _authSessionService = authSessionService;
         _googleTokenVerifier = googleTokenVerifier;
-        _lifetimes = lifetimeOptions.Value;
     }
 
     public async Task<AuthResponseDto> Handle(GoogleLoginCommand request, CancellationToken cancellationToken)
     {
         var identity = await _googleTokenVerifier.VerifyAsync(request.IdToken, cancellationToken);
-        if (!identity.EmailVerified)
-        {
-            throw new UnauthorizedException(
-                "Google has not verified the email address on this account, so TutorHub cannot sign you in.");
-        }
-
-        var normalizedEmail = identity.Email.Trim().ToLowerInvariant();
         var now = _clock.UtcNow;
 
         // 1. Primary identity lookup by durable Google subject (sub)
@@ -81,7 +68,7 @@ public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginComma
             // 2. Never auto-link by email alone: an existing local account must prove ownership first.
             var existingByEmail = await _context.Users
                 .AsNoTracking()
-                .FirstOrDefaultAsync(u => u.Email.ToLower() == normalizedEmail, cancellationToken);
+                .FirstOrDefaultAsync(u => u.Email.ToLower() == identity.Email, cancellationToken);
 
             if (existingByEmail is not null)
             {
@@ -104,9 +91,32 @@ public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginComma
                     $"{AccountLinkRequiredCode}: Email này đã được đăng ký tài khoản TutorHub. Vui lòng nhập mật khẩu hiện có để xác minh và liên kết với Google.");
             }
 
-            // 3. First-time Google sign-in: create Student (default) or Tutor account.
+            // 3. First-time Google sign-in requires an explicit role selection (Student or Tutor).
+            // Login requests without a role must not silently create a Student account.
+            if (string.IsNullOrWhiteSpace(request.Role))
+            {
+                throw new ConflictException(
+                    $"{RegistrationRequiredCode}: Tài khoản Google này chưa có trên TutorHub. Vui lòng chọn vai trò và đồng ý điều khoản để hoàn tất đăng ký.");
+            }
+
+            // Non-nullable PasswordHash is filled with an unguessable 48-byte CSPRNG hash
+            // (64 base64 ASCII chars <= 72 BCrypt bytes); password login stays unusable
+            // until the user explicitly sets a password via Reset Password.
             var requestedRole = ResolveRegistrationRole(request.Role);
-            user = CreateNewGoogleUser(identity, normalizedEmail, requestedRole, now);
+            var placeholderPasswordHash = _passwordHasher.HashPassword(
+                Convert.ToBase64String(RandomNumberGenerator.GetBytes(48)));
+            var fullName = string.IsNullOrWhiteSpace(identity.FullName)
+                ? identity.Email
+                : identity.FullName;
+
+            (user, welcome) = AuthAccountInitializer.StageAccount(
+                _context,
+                identity.Email,
+                passwordHash: placeholderPasswordHash,
+                fullName: fullName,
+                role: requestedRole,
+                now: now,
+                avatarUrl: identity.AvatarUrl);
 
             _context.ExternalLogins.Add(new ExternalLogin
             {
@@ -114,12 +124,10 @@ public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginComma
                 UserId = user.Id,
                 Provider = ExternalAuthProvider.Google,
                 ProviderUserId = identity.Subject,
-                EmailAtLinkTime = normalizedEmail,
+                EmailAtLinkTime = identity.Email,
                 CreatedAt = now,
                 LastLoginAt = now
             });
-
-            welcome = AddWelcomeNotification(user, now);
         }
 
         if (user.AccessFailedCount > 0 || user.LockoutEndAt.HasValue)
@@ -127,20 +135,7 @@ public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginComma
             user.ResetFailedLogin();
         }
 
-        var tutorProfileId = user.TutorProfile?.Id;
-        var studentProfileId = user.StudentProfile?.Id;
-
-        var accessToken = _jwtService.GenerateAccessToken(user, tutorProfileId, studentProfileId);
-        var rawRefreshToken = _jwtService.GenerateRefreshToken();
-
-        _context.RefreshTokens.Add(new RefreshToken
-        {
-            Id = Guid.NewGuid(),
-            UserId = user.Id,
-            TokenHash = _refreshTokenHasher.Hash(rawRefreshToken),
-            ExpiresAt = now.AddDays(_lifetimes.RefreshTokenExpirationDays),
-            CreatedAt = now
-        });
+        var response = _authSessionService.CreateSession(user, now);
 
         try
         {
@@ -154,25 +149,10 @@ public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginComma
             throw new ConflictException("Tài khoản Google hoặc email này vừa được đăng ký. Vui lòng thử đăng nhập lại.");
         }
 
-        var idProfile = user.Role == UserRole.Tutor ? tutorProfileId : studentProfileId;
-        var userDto = new UserDto(
-            user.Id,
-            user.Email,
-            user.FullName,
-            user.Phone,
-            user.Role.ToString(),
-            user.AvatarUrl,
-            idProfile);
-
         if (welcome != null)
             await _notifications.SendAccountEmailAsync(user, welcome, cancellationToken);
 
-        return new AuthResponseDto(
-            AccessToken: accessToken,
-            RefreshToken: rawRefreshToken,
-            TokenType: "Bearer",
-            ExpiresIn: _lifetimes.AccessTokenExpirationMinutes * 60,
-            User: userDto);
+        return response;
     }
 
     private static void EnsureAccountCanSignIn(User user, DateTime now)
@@ -198,13 +178,8 @@ public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginComma
         }
     }
 
-    private static UserRole ResolveRegistrationRole(string? role)
+    private static UserRole ResolveRegistrationRole(string role)
     {
-        if (string.IsNullOrWhiteSpace(role))
-        {
-            return UserRole.Student;
-        }
-
         if (string.Equals(role.Trim(), nameof(UserRole.Tutor), StringComparison.OrdinalIgnoreCase))
         {
             return UserRole.Tutor;
@@ -216,68 +191,5 @@ public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginComma
         }
 
         throw new BadRequestException("Role must be Student or Tutor.");
-    }
-
-    private User CreateNewGoogleUser(GoogleUserIdentity identity, string normalizedEmail, UserRole role, DateTime now)
-    {
-        var userId = Guid.NewGuid();
-        var user = new User
-        {
-            Id = userId,
-            Email = normalizedEmail,
-            // Non-nullable PasswordHash filled with an unguessable 48-byte CSPRNG hash
-            // (64 base64 ASCII chars <= 72 BCrypt bytes). Password login stays unusable
-            // until the user explicitly sets a password via Reset Password.
-            PasswordHash = _passwordHasher.HashPassword(Convert.ToBase64String(RandomNumberGenerator.GetBytes(48))),
-            FullName = string.IsNullOrWhiteSpace(identity.FullName) ? normalizedEmail : identity.FullName.Trim(),
-            AvatarUrl = identity.AvatarUrl,
-            Phone = null,
-            Role = role,
-            Status = AccountStatus.Active,
-            CreatedAt = now
-        };
-
-        if (role == UserRole.Student)
-        {
-            var studentProfile = new StudentProfile
-            {
-                Id = Guid.NewGuid(),
-                UserId = userId
-            };
-            user.StudentProfile = studentProfile;
-            _context.StudentProfiles.Add(studentProfile);
-            _context.Wallets.Add(new Wallet
-            {
-                Id = Guid.NewGuid(),
-                UserId = userId,
-                StudentProfileId = studentProfile.Id,
-                CreatedAt = now,
-                UpdatedAt = now
-            });
-        }
-
-        // For Tutor role: do NOT create TutorProfile or Wallet here — mirrors RegisterCommandHandler
-        // so the user proceeds through SubmitTutorApplication and Admin approval.
-        _context.Users.Add(user);
-        return user;
-    }
-
-    private Notification AddWelcomeNotification(User user, DateTime now)
-    {
-        var welcomeNotif = new Notification
-        {
-            Id = Guid.NewGuid(),
-            UserId = user.Id,
-            Title = "Chào mừng bạn đến với TutorHub — Đăng ký tài khoản thành công",
-            Message = $"Xin chào {user.FullName}! Tài khoản của bạn đã được khởi tạo thành công trên TutorHub với vai trò {user.Role}.",
-            Type = "Welcome",
-            DeepLink = "/auth/login",
-            IsCritical = true,
-            DeduplicationKey = $"account:welcome:{user.Id}",
-            CreatedAt = now
-        };
-        _context.Notifications.Add(welcomeNotif);
-
-        return welcomeNotif;
     }
 }

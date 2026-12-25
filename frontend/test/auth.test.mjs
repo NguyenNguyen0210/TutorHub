@@ -6,6 +6,12 @@ import { resolveSessionRevalidation } from '../src/features/auth/store/authSessi
 import { Buffer } from 'node:buffer';
 import { newPasswordLengthError } from '../src/shared/utils/passwordPolicy.js';
 import { getResetEmailError } from '../src/features/auth/utils/resetEmail.js';
+import { resolveGoogleClientId } from '../src/shared/config/constants.js';
+import {
+  ACCOUNT_LINK_REQUIRED_CODE,
+  GOOGLE_REGISTRATION_REQUIRED_CODE,
+  getGoogleAuthConflictAction,
+} from '../src/features/auth/api/externalAuth.service.js';
 
 describe('authRedirect', () => {
   test('returnUrl accepts local paths with query/hash and rejects external URLs and auth loops', () => {
@@ -232,5 +238,36 @@ describe('resetEmail', () => {
 
   test('reset email respects the API length limit', () => {
     assert.match(getResetEmailError('a'.repeat(250) + '@example.com'), /256/);
+  });
+});
+
+describe('googleClientId', () => {
+  test('trims configured client ID and returns null when omitted or blank', () => {
+    assert.equal(
+      resolveGoogleClientId('  123456.apps.googleusercontent.com  '),
+      '123456.apps.googleusercontent.com'
+    );
+    for (const empty of [undefined, null, '', '   ', 123]) {
+      assert.equal(resolveGoogleClientId(empty), null);
+    }
+  });
+
+  test('classifies 409 Google conflict responses into link, register, or null', () => {
+    assert.equal(
+      getGoogleAuthConflictAction({ status: 409, message: `${ACCOUNT_LINK_REQUIRED_CODE}: need password` }),
+      'link'
+    );
+    assert.equal(
+      getGoogleAuthConflictAction({ status: 409, errors: [`${GOOGLE_REGISTRATION_REQUIRED_CODE}: choose role`] }),
+      'register'
+    );
+    assert.equal(
+      getGoogleAuthConflictAction({ status: 409, message: 'Some other conflict' }),
+      null
+    );
+    assert.equal(
+      getGoogleAuthConflictAction({ status: 400, message: GOOGLE_REGISTRATION_REQUIRED_CODE }),
+      null
+    );
   });
 });

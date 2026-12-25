@@ -1,16 +1,21 @@
 import { api } from '../../../shared/api/api.js';
 
 export const ACCOUNT_LINK_REQUIRED_CODE = 'ACCOUNT_LINK_REQUIRED';
+export const GOOGLE_REGISTRATION_REQUIRED_CODE = 'GOOGLE_REGISTRATION_REQUIRED';
+
+export function getGoogleAuthConflictAction(err) {
+  if (err?.status !== 409) return null;
+  const candidates = [err?.message, ...(Array.isArray(err?.errors) ? err.errors : [])];
+  if (candidates.some((entry) => typeof entry === 'string' && entry.includes(ACCOUNT_LINK_REQUIRED_CODE))) {
+    return 'link';
+  }
+  if (candidates.some((entry) => typeof entry === 'string' && entry.includes(GOOGLE_REGISTRATION_REQUIRED_CODE))) {
+    return 'register';
+  }
+  return null;
+}
 
 export const externalAuthService = {
-  async getGoogleConfig() {
-    const res = await api.get('/auth/google/config', { errorPresentation: 'silent' });
-    return {
-      enabled: Boolean(res?.enabled && res?.clientId),
-      clientId: res?.clientId || null,
-    };
-  },
-
   async loginWithGoogle(idToken, role) {
     if (!idToken) {
       throw new Error('Không nhận được mã xác thực từ Google.');

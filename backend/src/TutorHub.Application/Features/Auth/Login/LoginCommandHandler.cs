@@ -2,13 +2,12 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using TutorHub.Application.Abstractions.Concurrency;
+using TutorHub.Application.Features.Auth.Common;
 using TutorHub.Application.Features.Auth.DTOs;
 using TutorHub.Application.Options;
 using TutorHub.Domain.Enums;
 
 namespace TutorHub.Application.Features.Auth.Login;
-
-using TutorHub.Domain.Entities;
 
 public class LoginCommandHandler : IRequestHandler<LoginCommand, AuthResponseDto>
 {
@@ -20,17 +19,14 @@ public class LoginCommandHandler : IRequestHandler<LoginCommand, AuthResponseDto
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly IPasswordHasher _passwordHasher;
-    private readonly IJwtService _jwtService;
-    private readonly IRefreshTokenHasher _refreshTokenHasher;
-    private readonly AuthTokenLifetimeOptions _lifetimes;
+    private readonly AuthSessionService _authSessionService;
     private readonly AuthLockoutOptions _lockout;
 
     public LoginCommandHandler(
-        IAppDbContext context, IClock clock,
+        IAppDbContext context,
+        IClock clock,
         IPasswordHasher passwordHasher,
-        IJwtService jwtService,
-        IRefreshTokenHasher refreshTokenHasher,
-        IOptions<AuthTokenLifetimeOptions> lifetimeOptions,
+        AuthSessionService authSessionService,
         IOptions<AuthLockoutOptions> lockoutOptions,
         ITransactionLock transactionLock)
     {
@@ -38,9 +34,7 @@ public class LoginCommandHandler : IRequestHandler<LoginCommand, AuthResponseDto
         _context = context;
         _clock = clock;
         _passwordHasher = passwordHasher;
-        _jwtService = jwtService;
-        _refreshTokenHasher = refreshTokenHasher;
-        _lifetimes = lifetimeOptions.Value;
+        _authSessionService = authSessionService;
         _lockout = lockoutOptions.Value;
     }
 
@@ -121,43 +115,12 @@ public class LoginCommandHandler : IRequestHandler<LoginCommand, AuthResponseDto
             user.ResetFailedLogin();
         }
 
-        Guid? tutorProfileId = user.TutorProfile?.Id;
-        Guid? studentProfileId = user.StudentProfile?.Id;
+        var response = _authSessionService.CreateSession(user, now);
 
-        var accessToken = _jwtService.GenerateAccessToken(user, tutorProfileId, studentProfileId);
-        var rawRefreshToken = _jwtService.GenerateRefreshToken();
-
-        var refreshTokenEntity = new RefreshToken
-        {
-            Id = Guid.NewGuid(),
-            UserId = user.Id,
-            TokenHash = _refreshTokenHasher.Hash(rawRefreshToken),
-            ExpiresAt = _clock.UtcNow.AddDays(_lifetimes.RefreshTokenExpirationDays),
-            CreatedAt = _clock.UtcNow
-        };
-
-        _context.RefreshTokens.Add(refreshTokenEntity);
         await _context.SaveChangesAsync(cancellationToken);
         if (transaction != null)
             await transaction.CommitAsync(cancellationToken);
 
-        var idProfile = user.Role == UserRole.Tutor ? tutorProfileId : studentProfileId;
-        var userDto = new UserDto(
-            user.Id,
-            user.Email,
-            user.FullName,
-            user.Phone,
-            user.Role.ToString(),
-            user.AvatarUrl,
-            idProfile
-        );
-
-        return new AuthResponseDto(
-            AccessToken: accessToken,
-            RefreshToken: rawRefreshToken,
-            TokenType: "Bearer",
-            ExpiresIn: _lifetimes.AccessTokenExpirationMinutes * 60,
-            User: userDto
-        );
+        return response;
     }
 }

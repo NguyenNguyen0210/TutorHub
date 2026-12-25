@@ -1,8 +1,10 @@
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using Moq;
 using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Common.Exceptions;
+using TutorHub.Application.Features.Auth.Common;
 using TutorHub.Application.Features.Auth.GoogleLogin;
 using TutorHub.Application.Options;
 using TutorHub.Domain.Enums;
@@ -35,15 +37,19 @@ public class LinkGoogleAccountCommandHandlerTests
         _jwtServiceMock.Setup(j => j.GenerateAccessToken(It.IsAny<User>(), It.IsAny<Guid?>(), It.IsAny<Guid?>())).Returns("jwt-access");
         _jwtServiceMock.Setup(j => j.GenerateRefreshToken()).Returns("raw-refresh");
 
+        var authSessionService = new AuthSessionService(
+            _contextMock.Object,
+            _jwtServiceMock.Object,
+            new StubRefreshTokenHasher(),
+            Microsoft.Extensions.Options.Options.Create(new AuthTokenLifetimeOptions()));
+
         _handler = new LinkGoogleAccountCommandHandler(
             _contextMock.Object,
             StubClock.Instance,
             _passwordHasherMock.Object,
-            _jwtServiceMock.Object,
-            new StubRefreshTokenHasher(),
+            authSessionService,
             _verifierMock.Object,
-            Microsoft.Extensions.Options.Options.Create(new AuthTokenLifetimeOptions()),
-            Microsoft.Extensions.Options.Options.Create(new AuthLockoutOptions()), NoOpTransactionLock.Instance);
+            Microsoft.Extensions.Options.Options.Create(new AuthLockoutOptions()));
     }
 
     [Fact]
@@ -55,7 +61,7 @@ public class LinkGoogleAccountCommandHandlerTests
         _users.Add(user);
 
         _verifierMock.Setup(v => v.VerifyAsync("id-token", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new GoogleUserIdentity("sub-123", "local@example.com", true, "Local", null));
+            .ReturnsAsync(new GoogleUserIdentity("sub-123", "local@example.com", "Local", null));
         _passwordHasherMock.Setup(h => h.VerifyPassword("MySecretPass1!", user.PasswordHash)).Returns(true);
 
         var result = await _handler.Handle(new LinkGoogleAccountCommand("id-token", "MySecretPass1!"), CancellationToken.None);
@@ -74,7 +80,7 @@ public class LinkGoogleAccountCommandHandlerTests
         _users.Add(user);
 
         _verifierMock.Setup(v => v.VerifyAsync("id-token", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new GoogleUserIdentity("sub-123", "local@example.com", true, "Local", null));
+            .ReturnsAsync(new GoogleUserIdentity("sub-123", "local@example.com", "Local", null));
         _passwordHasherMock.Setup(h => h.VerifyPassword("WrongPass", user.PasswordHash)).Returns(false);
 
         var act = () => _handler.Handle(new LinkGoogleAccountCommand("id-token", "WrongPass"), CancellationToken.None);
@@ -92,7 +98,7 @@ public class LinkGoogleAccountCommandHandlerTests
         _users.Add(admin);
 
         _verifierMock.Setup(v => v.VerifyAsync("id-token", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new GoogleUserIdentity("sub-admin", "admin@example.com", true, "Admin", null));
+            .ReturnsAsync(new GoogleUserIdentity("sub-admin", "admin@example.com", "Admin", null));
 
         var act = () => _handler.Handle(new LinkGoogleAccountCommand("id-token", "AdminPass1!"), CancellationToken.None);
 
@@ -115,12 +121,31 @@ public class LinkGoogleAccountCommandHandlerTests
         });
 
         _verifierMock.Setup(v => v.VerifyAsync("id-token", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new GoogleUserIdentity("sub-owned-by-b", "usera@example.com", true, "User A", null));
+            .ReturnsAsync(new GoogleUserIdentity("sub-owned-by-b", "usera@example.com", "User A", null));
         _passwordHasherMock.Setup(h => h.VerifyPassword("PassA1!", userA.PasswordHash)).Returns(true);
 
         var act = () => _handler.Handle(new LinkGoogleAccountCommand("id-token", "PassA1!"), CancellationToken.None);
 
         await act.Should().ThrowAsync<ConflictException>();
         _externalLogins.Should().ContainSingle(l => l.UserId == userB.Id);
+    }
+
+    [Fact]
+    public async Task ConcurrentLink_UniqueConstraintViolationMapsToConflict()
+    {
+        var user = new UserBuilder().WithEmail("local@example.com").WithRole(UserRole.Student).Build();
+        _users.Add(user);
+
+        _verifierMock.Setup(v => v.VerifyAsync("id-token", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GoogleUserIdentity("sub-race", "local@example.com", "Local", null));
+        _passwordHasherMock.Setup(h => h.VerifyPassword("MySecretPass1!", user.PasswordHash)).Returns(true);
+        _contextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new DbUpdateException(
+                "duplicate",
+                new Npgsql.PostgresException("duplicate", "ERROR", "ERROR", "23505", constraintName: DbUpdateExceptionExtensions.ExternalLoginsProviderUserIndex)));
+
+        var act = () => _handler.Handle(new LinkGoogleAccountCommand("id-token", "MySecretPass1!"), CancellationToken.None);
+
+        await act.Should().ThrowAsync<ConflictException>();
     }
 }

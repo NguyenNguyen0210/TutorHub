@@ -29,3 +29,35 @@ for (const rememberMe of [true, false]) {
     assert.equal(other.getItem('tutorhub_refresh_token'), null);
   });
 }
+
+for (const rememberMe of [true, false]) {
+  test(`loginWithExternal respects rememberMe=${rememberMe} storage selection`, async () => {
+    globalThis.localStorage = storage();
+    globalThis.sessionStorage = storage();
+    const { useAuthStore } = await import('../src/features/auth/store/authStore.js');
+
+    await useAuthStore.getState().loginWithExternal(
+      {
+        accessToken: 'google-access',
+        refreshToken: 'google-refresh',
+        user: {
+          id: 'user-1',
+          email: 'google@example.com',
+          fullName: 'Google User',
+          role: 'Student',
+          idProfile: 'sp-1',
+        },
+      },
+      rememberMe
+    );
+
+    const selected = rememberMe ? globalThis.localStorage : globalThis.sessionStorage;
+    const other = rememberMe ? globalThis.sessionStorage : globalThis.localStorage;
+    assert.equal(useAuthStore.getState().rememberMe, rememberMe);
+    assert.equal(getSavedRememberMe(), rememberMe);
+    assert.equal(selected.getItem('tutorhub_token'), 'google-access');
+    assert.equal(selected.getItem('tutorhub_refresh_token'), 'google-refresh');
+    assert.equal(other.getItem('tutorhub_token'), null);
+    assert.equal(other.getItem('tutorhub_refresh_token'), null);
+  });
+}

@@ -13,7 +13,7 @@ Copy-Item .env.production.example .env.production
 docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
 ```
 
-This starts the API, PostgreSQL, and Redis; host the frontend separately. From `frontend`, set the production `VITE_*` endpoints and run `npm ci` followed by `npm run build`. Publish `dist/` to a static host with an SPA fallback to `index.html`, and route HTTPS traffic to the API through your reverse proxy.
+This starts the API, PostgreSQL, and Redis; host the frontend separately. From `frontend`, set the production `VITE_*` variables (`VITE_API_BASE_URL`, optional `VITE_REALTIME_HUB_URL`, and `VITE_GOOGLE_CLIENT_ID` matching backend `GOOGLE_CLIENT_ID` if Google sign-in is enabled) and run `npm ci` followed by `npm run build`. Publish `dist/` to a static host with an SPA fallback to `index.html`, and route HTTPS traffic to the API through your reverse proxy.
 
 Run one API replica. SignalR delivers chat and notifications only to clients connected to that process. Before scaling out, configure cross-instance delivery and test clients on separate replicas.
 

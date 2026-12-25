@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Json;
-using System.Text.Json;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -21,9 +20,6 @@ public class GoogleLoginIntegrationTests : IntegrationTestBase
 {
     private sealed class FakeGoogleTokenVerifier : IGoogleTokenVerifier
     {
-        public bool IsConfigured => true;
-        public string? ClientId => "integration-test-client.apps.googleusercontent.com";
-
         public Task<GoogleUserIdentity> VerifyAsync(string idToken, CancellationToken cancellationToken = default)
         {
             // Convention: "valid:<sub_id>:<email>[:unverified]"
@@ -31,10 +27,15 @@ public class GoogleLoginIntegrationTests : IntegrationTestBase
             {
                 var parts = idToken.Split(':');
                 var verified = parts.Length < 4 || parts[3] != "unverified";
+                if (!verified)
+                {
+                    throw new UnauthorizedException(
+                        "Google has not verified the email address on this account, so TutorHub cannot sign you in.");
+                }
+
                 return Task.FromResult(new GoogleUserIdentity(
-                    Subject: parts[1],
-                    Email: parts[2],
-                    EmailVerified: verified,
+                    Subject: parts[1].Trim(),
+                    Email: parts[2].Trim().ToLowerInvariant(),
                     FullName: "Google Integration User",
                     AvatarUrl: "https://example.com/avatar.png"));
             }
@@ -68,7 +69,7 @@ public class GoogleLoginIntegrationTests : IntegrationTestBase
             var sender = scope.ServiceProvider.GetRequiredService<MediatR.ISender>();
             try
             {
-                await sender.Send(new GoogleLoginCommand(idToken));
+                await sender.Send(new GoogleLoginCommand(idToken, "Student"));
                 return true;
             }
             catch (ConflictException)
@@ -114,6 +115,35 @@ public class GoogleLoginIntegrationTests : IntegrationTestBase
             ExperienceYears: 3));
 
         application.Status.Should().Be(TutorApplicationStatus.Pending.ToString());
+    }
+
+    [Fact]
+    public async Task FirstTimeGoogleLogin_WithoutRole_ReturnsRegistrationRequired_AndAllowsChoosingTutor()
+    {
+        using var testFactory = Factory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IGoogleTokenVerifier>();
+                services.AddSingleton<IGoogleTokenVerifier, FakeGoogleTokenVerifier>();
+            });
+        });
+
+        var suffix = Guid.NewGuid().ToString("N");
+        var email = $"google_choose_role_{suffix}@example.com";
+        var idToken = $"valid:sub-choose-{suffix}:{email}";
+
+        using var scope = testFactory.Services.CreateScope();
+        var sender = scope.ServiceProvider.GetRequiredService<MediatR.ISender>();
+
+        var firstAttempt = () => sender.Send(new GoogleLoginCommand(idToken));
+        var conflict = await firstAttempt.Should().ThrowAsync<ConflictException>();
+        conflict.Which.Errors.Should().ContainMatch($"*{GoogleLoginCommandHandler.RegistrationRequiredCode}*");
+        (await Db.Users.AsNoTracking().AnyAsync(u => u.Email == email)).Should().BeFalse();
+
+        var registered = await sender.Send(new GoogleLoginCommand(idToken, "Tutor"));
+        registered.User.Role.Should().Be("Tutor");
+        (await Db.Users.AsNoTracking().CountAsync(u => u.Email == email)).Should().Be(1);
     }
 
     [Fact]
@@ -168,29 +198,8 @@ public class GoogleLoginIntegrationTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task GoogleConfigEndpoint_TogglesWithConfiguration_AndNeverExposesSecret()
+    public async Task GoogleLogin_WhenClientIdNotConfigured_ReturnsBadRequest()
     {
-        using var enabledFactory = Factory.WithWebHostBuilder(builder =>
-        {
-            builder.ConfigureAppConfiguration((_, config) =>
-            {
-                config.AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["ExternalAuth:Google:ClientId"] = "public-client-123.apps.googleusercontent.com"
-                });
-            });
-        });
-
-        using var enabledClient = enabledFactory.CreateClient();
-        var enabledResponse = await enabledClient.GetAsync("/api/v1/auth/google/config");
-        enabledResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-        var enabledJson = await enabledResponse.Content.ReadAsStringAsync();
-        enabledJson.Should().Contain("public-client-123.apps.googleusercontent.com");
-        enabledJson.Should().NotContainEquivalentOf("clientSecret");
-
-        var enabledDoc = JsonDocument.Parse(enabledJson);
-        enabledDoc.RootElement.GetProperty("data").GetProperty("enabled").GetBoolean().Should().BeTrue();
-
         using var disabledFactory = Factory.WithWebHostBuilder(builder =>
         {
             builder.ConfigureAppConfiguration((_, config) =>
@@ -203,10 +212,6 @@ public class GoogleLoginIntegrationTests : IntegrationTestBase
         });
 
         using var disabledClient = disabledFactory.CreateClient();
-        var disabledResponse = await disabledClient.GetAsync("/api/v1/auth/google/config");
-        disabledResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-        var disabledBody = await disabledResponse.Content.ReadFromJsonAsync<JsonElement>();
-        disabledBody.GetProperty("data").GetProperty("enabled").GetBoolean().Should().BeFalse();
 
         // Calling POST /api/v1/auth/google when disabled returns 400 Bad Request
         var disabledLogin = await disabledClient.PostAsJsonAsync("/api/v1/auth/google", new { idToken = "any-token" });
