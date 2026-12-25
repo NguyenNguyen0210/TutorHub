@@ -1,6 +1,5 @@
 import React from 'react';
 import { cn } from '@/shared/lib/cn';
-import PendingLabel from './PendingLabel';
 
 const VARIANT_CLASS = {
   primary:
@@ -81,8 +80,8 @@ export default function Button({
       ) : (
         icon
       )}
-      {loading ? <PendingLabel /> : children}
-      {iconRight}
+      {children}
+      {!loading && iconRight}
     </Component>
   );
 }

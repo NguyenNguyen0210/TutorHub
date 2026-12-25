@@ -4,6 +4,7 @@ import { getAuthReturnUrl, resolveAuthRedirect, safeReturnUrl } from '../src/sha
 import { AUTH_STORAGE_KEYS, loadPersistedAuth, persistLogin, USER_KEY, TOKEN_KEY, REFRESH_KEY } from '../src/features/auth/store/authPersistence.js';
 import { resolveSessionRevalidation } from '../src/features/auth/store/authSession.js';
 import { Buffer } from 'node:buffer';
+import { URL } from 'node:url';
 import { newPasswordLengthError } from '../src/shared/utils/passwordPolicy.js';
 import { getResetEmailError } from '../src/features/auth/utils/resetEmail.js';
 import { resolveGoogleClientId } from '../src/shared/config/constants.js';
@@ -12,6 +13,11 @@ import {
   GOOGLE_REGISTRATION_REQUIRED_CODE,
   getGoogleAuthConflictAction,
 } from '../src/features/auth/api/externalAuth.service.js';
+import {
+  buildGoogleAuthUrl,
+  parseGoogleCallbackParams,
+  validateGoogleCallback,
+} from '../src/features/auth/utils/googleOAuthRedirect.js';
 
 describe('authRedirect', () => {
   test('returnUrl accepts local paths with query/hash and rejects external URLs and auth loops', () => {
@@ -269,5 +275,77 @@ describe('googleClientId', () => {
       getGoogleAuthConflictAction({ status: 400, message: GOOGLE_REGISTRATION_REQUIRED_CODE }),
       null
     );
+  });
+
+  test('builds Google OIDC id_token redirect URL with state and nonce', () => {
+    const url = new URL(
+      buildGoogleAuthUrl({
+        clientId: 'client-123.apps.googleusercontent.com',
+        redirectUri: 'http://localhost:5173/auth/google/callback',
+        state: 'state-abc',
+        nonce: 'nonce-xyz',
+      })
+    );
+    assert.equal(url.origin + url.pathname, 'https://accounts.google.com/o/oauth2/v2/auth');
+    assert.equal(url.searchParams.get('client_id'), 'client-123.apps.googleusercontent.com');
+    assert.equal(url.searchParams.get('redirect_uri'), 'http://localhost:5173/auth/google/callback');
+    assert.equal(url.searchParams.get('response_type'), 'id_token');
+    assert.equal(url.searchParams.get('scope'), 'openid email profile');
+    assert.equal(url.searchParams.get('state'), 'state-abc');
+    assert.equal(url.searchParams.get('nonce'), 'nonce-xyz');
+    assert.equal(url.searchParams.get('prompt'), 'select_account');
+  });
+
+  test('validates Google callback hash: accepts matching state/nonce, rejects mismatch/expiry and handles cancel', () => {
+    const makeJwt = (payload) => {
+      const encode = (obj) =>
+        Buffer.from(JSON.stringify(obj), 'utf8').toString('base64url');
+      return `${encode({ alg: 'RS256' })}.${encode(payload)}.sig`;
+    };
+    const now = 1_700_000_000_000;
+    const savedState = {
+      state: 'st-1',
+      nonce: 'nn-1',
+      mode: 'register',
+      role: 'Tutor',
+      rememberMe: false,
+      returnUrl: '/tutors/123',
+      createdAt: now - 10_000,
+    };
+
+    const validToken = makeJwt({ sub: 'sub-1', nonce: 'nn-1' });
+    const parsed = parseGoogleCallbackParams({ hash: `#state=st-1&id_token=${validToken}` });
+    assert.equal(parsed.state, 'st-1');
+    assert.equal(parsed.idToken, validToken);
+
+    const ok = validateGoogleCallback({ hash: `#state=st-1&id_token=${validToken}` }, savedState, now);
+    assert.equal(ok.ok, true);
+    assert.equal(ok.idToken, validToken);
+    assert.deepEqual(ok.savedState, {
+      mode: 'register',
+      role: 'Tutor',
+      rememberMe: false,
+      returnUrl: '/tutors/123',
+    });
+
+    const badState = validateGoogleCallback({ hash: `#state=wrong&id_token=${validToken}` }, savedState, now);
+    assert.equal(badState.ok, false);
+    assert.equal(badState.cancelled, false);
+
+    const badNonceToken = makeJwt({ sub: 'sub-1', nonce: 'wrong-nonce' });
+    const badNonce = validateGoogleCallback({ hash: `#state=st-1&id_token=${badNonceToken}` }, savedState, now);
+    assert.equal(badNonce.ok, false);
+
+    const expired = validateGoogleCallback(
+      { hash: `#state=st-1&id_token=${validToken}` },
+      { ...savedState, createdAt: now - 20 * 60 * 1000 },
+      now
+    );
+    assert.equal(expired.ok, false);
+
+    const cancelled = validateGoogleCallback({ hash: '#error=access_denied&state=st-1' }, savedState, now);
+    assert.equal(cancelled.ok, false);
+    assert.equal(cancelled.cancelled, true);
+    assert.equal(cancelled.mode, 'register');
   });
 });

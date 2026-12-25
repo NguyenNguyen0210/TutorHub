@@ -160,7 +160,7 @@ export default function AdminStudentWallets({ withdrawalsOnly = false }) {
           <div className="flex flex-wrap items-center gap-2">
             {!withdrawal && <Input aria-label="Tìm yêu cầu nạp tiền" placeholder="Tên, email, mã tham chiếu" value={search} onChange={event => setSearch(event.target.value)} className="sm:w-56" />}
             <select aria-label="Lọc trạng thái yêu cầu" value={status} onChange={event => { const value = event.target.value; setStatus(value); setPage(1); setParams(previous => { const next = new URLSearchParams(previous); if (value) next.set('status', value); else next.delete('status'); return next; }); }} className="min-h-11 max-w-full rounded-lg border border-border bg-surface px-3 text-sm"><option value="">Tất cả trạng thái</option>{Object.entries(states).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
-            <Button variant="ghost" size="sm" loading={refreshing} aria-label="Làm mới yêu cầu" onClick={() => listQuery.refetch()}><Icon name="refresh" size="sm" /></Button>
+            <Button variant="ghost" size="sm" loading={refreshing} aria-label="Làm mới yêu cầu" onClick={() => listQuery.refetch()} icon={<Icon name="refresh" size="sm" />} />
           </div>
         </div>
         {recordId && <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-brand-primary-50 p-3 text-sm"><span>Đang xem yêu cầu từ thông báo</span><Button size="sm" variant="ghost" onClick={() => setParams(withdrawalsOnly ? { audience: 'student' } : { tab: activeTab })}>Xem tất cả</Button></div>}

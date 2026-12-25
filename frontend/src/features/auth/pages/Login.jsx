@@ -204,10 +204,11 @@ export default function Login() {
                 </div>
               </form>
 
-              {/* 5. Social Login (Google Identity Services) */}
+              {/* 5. Social Login (Google OIDC redirect) */}
               <GoogleSignInSection
                 mode="login"
                 rememberMe={rememberMe}
+                returnUrl={authLinkState.returnUrl}
                 disabled={loading}
                 onError={setSubmitError}
               />

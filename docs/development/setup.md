@@ -119,7 +119,8 @@ The frontend defaults to the API on port `5129` and derives `/hubs/realtime` fro
 VITE_API_BASE_URL=http://localhost:5129/api/v1
 # Optional override if the SignalR hub is served from a different origin:
 # VITE_REALTIME_HUB_URL=http://localhost:5129/hubs/realtime
-# Optional Sign in with Google (must match backend ExternalAuth__Google__ClientId; leave empty to hide):
+# Optional Sign in with Google (must match backend ExternalAuth__Google__ClientId; leave empty to hide).
+# Also register http://localhost:5173/auth/google/callback in Google Cloud Console Authorized redirect URIs:
 # VITE_GOOGLE_CLIENT_ID=
 ```
 

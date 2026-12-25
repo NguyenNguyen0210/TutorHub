@@ -26,10 +26,6 @@ export function finishRequestFeedback(config, error) {
   emit({ ...config._requestFeedback, status: error ? 'error' : 'complete', error });
 }
 
-export function elapsedSeconds(startedAt, now = Date.now()) {
-  return Math.max(0, Math.floor((now - startedAt) / 1000));
-}
-
 export function timeoutMessage(config) {
   const seconds = Math.max(1, Math.round((Number(config?.timeout) || 15000) / 1000));
   return isWriteRequest(config)
