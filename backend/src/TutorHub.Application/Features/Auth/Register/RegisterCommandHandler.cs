@@ -1,8 +1,8 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using TutorHub.Application.Features.Auth.Common;
 using TutorHub.Application.Features.Auth.DTOs;
 using TutorHub.Application.Features.Notifications;
-using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 
 namespace TutorHub.Application.Features.Auth.Register;
@@ -51,58 +51,15 @@ public class RegisterCommandHandler : IRequestHandler<RegisterCommand, RegisterR
             }
         }
 
-        var userId = Guid.NewGuid();
-        var user = new User
-        {
-            Id = userId,
-            Email = normalizedEmail,
-            PasswordHash = _passwordHasher.HashPassword(request.Password),
-            FullName = request.FullName.Trim(),
-            Phone = cleanPhone,
-            Role = request.Role,
-            Status = AccountStatus.Active,
-            CreatedAt = _clock.UtcNow
-        };
-
-        if (request.Role == UserRole.Student)
-        {
-            var studentProfileId = Guid.NewGuid();
-            var studentProfile = new StudentProfile
-            {
-                Id = studentProfileId,
-                UserId = userId
-            };
-
-            user.StudentProfile = studentProfile;
-            _context.StudentProfiles.Add(studentProfile);
-
-            var now = _clock.UtcNow;
-            _context.Wallets.Add(new Wallet
-            {
-                Id = Guid.NewGuid(),
-                UserId = userId,
-                StudentProfileId = studentProfileId,
-                CreatedAt = now,
-                UpdatedAt = now
-            });
-        }
-
-        _context.Users.Add(user);
-
-        // Welcome notification
-        var welcomeNotif = new Notification
-        {
-            Id = Guid.NewGuid(),
-            UserId = user.Id,
-            Title = "Chào mừng bạn đến với TutorHub — Đăng ký tài khoản thành công",
-            Message = $"Xin chào {user.FullName}! Tài khoản của bạn đã được khởi tạo thành công trên TutorHub với vai trò {user.Role}. Hãy đăng nhập để hoàn tất hồ sơ và trải nghiệm các khóa học chất lượng cao.",
-            Type = "Welcome",
-            DeepLink = "/auth/login",
-            IsCritical = true,
-            DeduplicationKey = $"account:welcome:{user.Id}",
-            CreatedAt = _clock.UtcNow
-        };
-        _context.Notifications.Add(welcomeNotif);
+        var now = _clock.UtcNow;
+        var (user, welcomeNotif) = AuthAccountInitializer.StageAccount(
+            _context,
+            normalizedEmail,
+            passwordHash: _passwordHasher.HashPassword(request.Password),
+            fullName: request.FullName.Trim(),
+            role: request.Role,
+            now: now,
+            phone: cleanPhone);
 
         try
         {

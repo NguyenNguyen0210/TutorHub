@@ -6,6 +6,7 @@ using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Common.Security;
+using TutorHub.Application.Features.Auth.Common;
 using TutorHub.Application.Features.Auth.Login;
 using TutorHub.Domain.Enums;
 using TutorHub.Domain.UnitTests.Common.Builders;
@@ -25,14 +26,19 @@ public class LoginCommandHandlerTests
 
     public LoginCommandHandlerTests()
     {
+        var authSessionService = new AuthSessionService(
+            _contextMock.Object,
+            _jwtServiceMock.Object,
+            new StubRefreshTokenHasher(),
+            Microsoft.Extensions.Options.Options.Create(new AuthTokenLifetimeOptions()));
+
         _handler = new LoginCommandHandler(
             _contextMock.Object,
             StubClock.Instance,
             _passwordHasherMock.Object,
-            _jwtServiceMock.Object,
-            new StubRefreshTokenHasher(),
-            Microsoft.Extensions.Options.Options.Create(new AuthTokenLifetimeOptions()),
-            Microsoft.Extensions.Options.Options.Create(new AuthLockoutOptions()), NoOpTransactionLock.Instance);
+            authSessionService,
+            Microsoft.Extensions.Options.Options.Create(new AuthLockoutOptions()),
+            NoOpTransactionLock.Instance);
     }
 
     [Fact]

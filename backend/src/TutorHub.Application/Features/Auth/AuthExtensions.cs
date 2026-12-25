@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using TutorHub.Application.Features.Auth.Common;
 using TutorHub.Application.Options;
 
 namespace TutorHub.Application.Features.Auth;
@@ -19,5 +20,7 @@ internal static class AuthUseCasesServiceCollectionExtensions
         // External sign-in is optional. Missing provider credentials keep it disabled.
         services.AddOptions<ExternalAuthOptions>()
             .BindConfiguration(ExternalAuthOptions.SectionName);
+
+        services.AddScoped<AuthSessionService>();
     }
 }
