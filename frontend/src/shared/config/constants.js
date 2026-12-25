@@ -26,3 +26,11 @@ export function resolveHubUrl(hubPath, explicitUrl = null, apiBaseUrl = API_BASE
 }
 
 export const REALTIME_HUB_URL = resolveHubUrl('/hubs/realtime', import.meta.env?.VITE_REALTIME_HUB_URL);
+
+export function resolveGoogleClientId(rawValue) {
+  if (typeof rawValue !== 'string') return null;
+  const trimmed = rawValue.trim();
+  return trimmed || null;
+}
+
+export const GOOGLE_CLIENT_ID = resolveGoogleClientId(import.meta.env?.VITE_GOOGLE_CLIENT_ID);

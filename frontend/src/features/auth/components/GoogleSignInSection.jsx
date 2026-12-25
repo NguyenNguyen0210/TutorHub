@@ -1,56 +1,36 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { GoogleLogin, GoogleOAuthProvider } from '@react-oauth/google';
-import { Lock } from 'lucide-react';
+import { GraduationCap, Lock, User } from 'lucide-react';
 import {
-  ACCOUNT_LINK_REQUIRED_CODE,
   externalAuthService,
+  getGoogleAuthConflictAction,
 } from '@/features/auth/api/externalAuth.service';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import { useToast } from '@/shared/components/ui/Toast';
+import { GOOGLE_CLIENT_ID } from '@/shared/config/constants';
 import { userFacingError } from '@/shared/utils/userFacingError';
-
-function isAccountLinkRequiredError(err) {
-  if (err?.status !== 409) return false;
-  const candidates = [err?.message, ...(Array.isArray(err?.errors) ? err.errors : [])];
-  return candidates.some(
-    (entry) => typeof entry === 'string' && entry.includes(ACCOUNT_LINK_REQUIRED_CODE)
-  );
-}
 
 export default function GoogleSignInSection({
   mode = 'login',
   role,
+  rememberMe = true,
   disabled = false,
+  disabledHint = '',
+  onDisabledClick,
   onError,
 }) {
   const toast = useToast();
   const { loginWithExternal } = useAuthStore();
-  const [config, setConfig] = useState({ loaded: false, enabled: false, clientId: null });
   const [submitting, setSubmitting] = useState(false);
-  const [pendingIdToken, setPendingIdToken] = useState('');
+  // null | { type: 'link' | 'register', idToken: string }
+  const [pendingAction, setPendingAction] = useState(null);
   const [linkPassword, setLinkPassword] = useState('');
-  const [linkError, setLinkError] = useState('');
+  const [registerRole, setRegisterRole] = useState('Student');
+  const [registerAgreeTerms, setRegisterAgreeTerms] = useState(false);
+  const [stepError, setStepError] = useState('');
 
-  useEffect(() => {
-    let active = true;
-    externalAuthService
-      .getGoogleConfig()
-      .then((res) => {
-        if (active) {
-          setConfig({ loaded: true, enabled: res.enabled, clientId: res.clientId });
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setConfig({ loaded: true, enabled: false, clientId: null });
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  if (!config.loaded || !config.enabled || !config.clientId) {
+  if (!GOOGLE_CLIENT_ID) {
     return null;
   }
 
@@ -59,7 +39,7 @@ export default function GoogleSignInSection({
     if (!idToken || disabled || submitting) return;
 
     setSubmitting(true);
-    setLinkError('');
+    setStepError('');
     onError?.('');
 
     try {
@@ -67,14 +47,22 @@ export default function GoogleSignInSection({
         idToken,
         mode === 'register' ? role : undefined
       );
-      const { user } = await loginWithExternal(authResponse);
+      const { user } = await loginWithExternal(authResponse, rememberMe);
       toast.success(`Đăng nhập thành công! Chào mừng ${user.fullName || user.email}.`);
     } catch (err) {
-      if (isAccountLinkRequiredError(err)) {
+      const conflictAction = getGoogleAuthConflictAction(err);
+      if (conflictAction === 'link') {
         // Keep the Google ID Token in memory only while the user verifies local ownership.
-        setPendingIdToken(idToken);
+        setPendingAction({ type: 'link', idToken });
         setLinkPassword('');
-        setLinkError('');
+        setStepError('');
+        return;
+      }
+      if (conflictAction === 'register') {
+        setPendingAction({ type: 'register', idToken });
+        setRegisterRole('Student');
+        setRegisterAgreeTerms(false);
+        setStepError('');
         return;
       }
       onError?.(
@@ -90,25 +78,25 @@ export default function GoogleSignInSection({
 
   const handleLinkSubmit = async (e) => {
     e.preventDefault();
-    if (!pendingIdToken || submitting) return;
+    if (pendingAction?.type !== 'link' || submitting) return;
     if (!linkPassword) {
-      setLinkError('Vui lòng nhập mật khẩu tài khoản TutorHub của bạn.');
+      setStepError('Vui lòng nhập mật khẩu tài khoản TutorHub của bạn.');
       return;
     }
 
     setSubmitting(true);
-    setLinkError('');
+    setStepError('');
     try {
       const authResponse = await externalAuthService.linkGoogleAccount(
-        pendingIdToken,
+        pendingAction.idToken,
         linkPassword
       );
-      setPendingIdToken('');
+      setPendingAction(null);
       setLinkPassword('');
-      const { user } = await loginWithExternal(authResponse);
+      const { user } = await loginWithExternal(authResponse, rememberMe);
       toast.success(`Đã liên kết Google thành công! Chào mừng ${user.fullName || user.email}.`);
     } catch (err) {
-      setLinkError(
+      setStepError(
         userFacingError(err, 'Không thể liên kết tài khoản Google. Vui lòng kiểm tra lại mật khẩu.')
       );
     } finally {
@@ -116,14 +104,50 @@ export default function GoogleSignInSection({
     }
   };
 
-  const handleCancelLink = () => {
-    setPendingIdToken('');
+  const handleCompleteRegisterSubmit = async (e) => {
+    e.preventDefault();
+    if (pendingAction?.type !== 'register' || submitting) return;
+    if (!registerAgreeTerms) {
+      setStepError('Vui lòng đồng ý với Điều khoản sử dụng và Chính sách bảo mật của TutorHub.');
+      return;
+    }
+
+    setSubmitting(true);
+    setStepError('');
+    try {
+      const authResponse = await externalAuthService.loginWithGoogle(
+        pendingAction.idToken,
+        registerRole
+      );
+      setPendingAction(null);
+      setRegisterAgreeTerms(false);
+      const { user } = await loginWithExternal(authResponse, rememberMe);
+      toast.success(`Đăng ký thành công! Chào mừng ${user.fullName || user.email}.`);
+    } catch (err) {
+      const conflictAction = getGoogleAuthConflictAction(err);
+      if (conflictAction === 'link') {
+        setPendingAction({ type: 'link', idToken: pendingAction.idToken });
+        setLinkPassword('');
+        setStepError('');
+        return;
+      }
+      setStepError(
+        userFacingError(err, 'Không thể hoàn tất đăng ký bằng Google. Vui lòng thử lại.')
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCancelPending = () => {
+    setPendingAction(null);
     setLinkPassword('');
-    setLinkError('');
+    setRegisterAgreeTerms(false);
+    setStepError('');
   };
 
   return (
-    <GoogleOAuthProvider clientId={config.clientId}>
+    <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>
       <div className="relative flex items-center justify-center mt-4">
         <div className="border-t border-border w-full" />
         <span className="absolute bg-white px-2.5 text-[11.5px] text-fg-muted">
@@ -131,7 +155,7 @@ export default function GoogleSignInSection({
         </span>
       </div>
 
-      {pendingIdToken ? (
+      {pendingAction?.type === 'link' ? (
         <form
           onSubmit={handleLinkSubmit}
           className="mt-3.5 p-3.5 rounded-brand-md border border-brand-primary-200 bg-brand-primary-50/40 space-y-2.5"
@@ -139,9 +163,9 @@ export default function GoogleSignInSection({
           <p className="text-[12.5px] text-fg leading-snug">
             Email Google này đã có tài khoản TutorHub. Nhập mật khẩu tài khoản hiện có để xác minh và liên kết với Google:
           </p>
-          {linkError && (
+          {stepError && (
             <p className="text-[12px] text-red-600 font-medium" role="alert">
-              {linkError}
+              {stepError}
             </p>
           )}
           <div className="relative">
@@ -166,7 +190,93 @@ export default function GoogleSignInSection({
             </button>
             <button
               type="button"
-              onClick={handleCancelLink}
+              onClick={handleCancelPending}
+              disabled={submitting}
+              className="h-9 px-3 rounded-brand-md border border-border bg-white hover:bg-neutral-50 text-[12.5px] font-medium text-fg-secondary cursor-pointer"
+            >
+              Hủy
+            </button>
+          </div>
+        </form>
+      ) : pendingAction?.type === 'register' ? (
+        <form
+          onSubmit={handleCompleteRegisterSubmit}
+          className="mt-3.5 p-3.5 rounded-brand-md border border-brand-primary-200 bg-brand-primary-50/40 space-y-3 text-left"
+        >
+          <p className="text-[12.5px] text-fg leading-snug">
+            Tài khoản Google này chưa có trên TutorHub. Chọn vai trò để tạo tài khoản mới:
+          </p>
+          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Chọn vai trò đăng ký">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={registerRole === 'Student'}
+              disabled={submitting}
+              onClick={() => setRegisterRole('Student')}
+              className={`flex items-center justify-center gap-1.5 h-9 rounded-brand-md border text-[12.5px] font-semibold transition-colors cursor-pointer ${
+                registerRole === 'Student'
+                  ? 'border-brand-primary-600 bg-brand-primary-50 text-brand-primary-700'
+                  : 'border-border bg-white text-fg-secondary hover:bg-neutral-50'
+              }`}
+            >
+              <User className="w-3.5 h-3.5" />
+              <span>Học viên</span>
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={registerRole === 'Tutor'}
+              disabled={submitting}
+              onClick={() => setRegisterRole('Tutor')}
+              className={`flex items-center justify-center gap-1.5 h-9 rounded-brand-md border text-[12.5px] font-semibold transition-colors cursor-pointer ${
+                registerRole === 'Tutor'
+                  ? 'border-brand-primary-600 bg-brand-primary-50 text-brand-primary-700'
+                  : 'border-border bg-white text-fg-secondary hover:bg-neutral-50'
+              }`}
+            >
+              <GraduationCap className="w-3.5 h-3.5" />
+              <span>Gia sư</span>
+            </button>
+          </div>
+          <label className="flex items-start gap-2 cursor-pointer select-none text-[12px] text-fg-secondary">
+            <input
+              type="checkbox"
+              checked={registerAgreeTerms}
+              disabled={submitting}
+              onChange={(e) => {
+                setRegisterAgreeTerms(e.target.checked);
+                if (e.target.checked) setStepError('');
+              }}
+              className="w-4 h-4 mt-0.5 rounded text-brand-primary-600 focus:ring-brand-primary-600 border-neutral-300 cursor-pointer shrink-0"
+            />
+            <span className="leading-relaxed">
+              Tôi đồng ý với{' '}
+              <Link to="/terms" className="text-brand-primary-600 font-medium hover:underline">
+                Điều khoản sử dụng
+              </Link>{' '}
+              và{' '}
+              <Link to="/privacy" className="text-brand-primary-600 font-medium hover:underline">
+                Chính sách bảo mật
+              </Link>{' '}
+              của TutorHub.
+            </span>
+          </label>
+          {stepError && (
+            <p className="text-[12px] text-red-600 font-medium" role="alert">
+              {stepError}
+            </p>
+          )}
+          <div className="flex items-center gap-2">
+            <button
+              type="submit"
+              disabled={submitting}
+              className="flex-1 h-9 rounded-brand-md bg-brand-primary-600 hover:bg-brand-primary-700 disabled:opacity-60 text-white text-[13px] font-semibold transition-colors cursor-pointer"
+            >
+              {submitting ? 'Đang tạo tài khoản…' : 'Hoàn tất đăng ký'}
+            </button>
+            <button
+              type="button"
+              onClick={handleCancelPending}
               disabled={submitting}
               className="h-9 px-3 rounded-brand-md border border-border bg-white hover:bg-neutral-50 text-[12.5px] font-medium text-fg-secondary cursor-pointer"
             >
@@ -175,22 +285,37 @@ export default function GoogleSignInSection({
           </div>
         </form>
       ) : (
-        <div className="mt-3.5 flex justify-center">
-          <div className={disabled || submitting ? 'opacity-60 pointer-events-none' : ''}>
-            <GoogleLogin
-              onSuccess={handleCredentialSuccess}
-              onError={() =>
-                onError?.(
-                  'Đăng nhập bằng Google không thành công. Vui lòng thử lại hoặc dùng email và mật khẩu.'
-                )
-              }
-              text={mode === 'register' ? 'signup_with' : 'signin_with'}
-              shape="rectangular"
-              size="large"
-              width="340"
-              locale="vi"
-            />
+        <div className="mt-3.5 flex flex-col items-center">
+          <div className="relative">
+            <div className={disabled || submitting ? 'opacity-60 pointer-events-none' : ''}>
+              <GoogleLogin
+                onSuccess={handleCredentialSuccess}
+                onError={() =>
+                  onError?.(
+                    'Đăng nhập bằng Google không thành công. Vui lòng thử lại hoặc dùng email và mật khẩu.'
+                  )
+                }
+                text={mode === 'register' ? 'signup_with' : 'signin_with'}
+                shape="rectangular"
+                size="large"
+                width="340"
+                locale="vi"
+              />
+            </div>
+            {disabled && !submitting && onDisabledClick && (
+              <button
+                type="button"
+                onClick={onDisabledClick}
+                aria-label={disabledHint || 'Vui lòng hoàn tất yêu cầu trước khi tiếp tục bằng Google'}
+                className="absolute inset-0 z-10 cursor-not-allowed bg-transparent"
+              />
+            )}
           </div>
+          {disabled && !submitting && disabledHint && (
+            <p className="mt-1.5 text-[11.5px] text-fg-muted text-center">
+              {disabledHint}
+            </p>
+          )}
         </div>
       )}
     </GoogleOAuthProvider>

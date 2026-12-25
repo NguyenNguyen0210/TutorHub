@@ -609,11 +609,20 @@ export default function Register() {
                 </div>
               </form>
 
-              {/* 7. Social Registration (Google Identity Services, preserves selected role) */}
+              {/* 7. Social Registration (Google Identity Services, preserves selected role & requires terms) */}
               <GoogleSignInSection
                 mode="register"
                 role={selectedRole}
-                disabled={loading}
+                disabled={loading || !agreeTerms}
+                disabledHint={!agreeTerms ? 'Tích chọn đồng ý điều khoản ở trên để đăng ký bằng Google.' : ''}
+                onDisabledClick={() => {
+                  if (!agreeTerms) {
+                    setFieldErrors((prev) => ({
+                      ...prev,
+                      agreeTerms: 'Bạn cần đồng ý với điều khoản để tiếp tục.',
+                    }));
+                  }
+                }}
                 onError={setSubmitError}
               />
 
