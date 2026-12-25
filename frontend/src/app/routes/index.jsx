@@ -65,6 +65,7 @@ const NotificationTarget = loadPage(() => import('../../features/notifications/p
 const DisputeDetail = loadPage(() => import('../../features/disputes/pages/DisputeDetail'));
 const Login = loadPage(() => import('../../features/auth/pages/Login'));
 const Register = loadPage(() => import('../../features/auth/pages/Register'));
+const GoogleAuthCallback = loadPage(() => import('../../features/auth/pages/GoogleAuthCallback'));
 const ForgotPassword = loadPage(() => import('../../features/auth/pages/ForgotPassword'));
 const TutorApplication = loadPage(() => import('../../features/tutor-applications/pages/TutorApplication'));
 const Marketplace = loadPage(() => import('../../features/discovery/pages/Marketplace'));
@@ -168,6 +169,7 @@ export default function AppRoutes() {
       <Route path="/auth/login" element={<GuestGuard><Login /></GuestGuard>} />
       <Route path="/login" element={<Navigate to="/auth/login" replace />} />
       <Route path="/auth/register" element={<GuestGuard><Register /></GuestGuard>} />
+      <Route path="/auth/google/callback" element={<GuestGuard><GoogleAuthCallback /></GuestGuard>} />
       <Route path="/auth/forgot-password" element={<GuestGuard><ForgotPassword /></GuestGuard>} />
       <Route path="/forgot-password" element={<Navigate to="/auth/forgot-password" replace />} />
       <Route path="/register" element={<Navigate to="/auth/register" replace />} />

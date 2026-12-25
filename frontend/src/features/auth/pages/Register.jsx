@@ -609,10 +609,11 @@ export default function Register() {
                 </div>
               </form>
 
-              {/* 7. Social Registration (Google Identity Services, preserves selected role & requires terms) */}
+              {/* 7. Social Registration (Google OIDC redirect, preserves selected role & requires terms) */}
               <GoogleSignInSection
                 mode="register"
                 role={selectedRole}
+                returnUrl={authLinkState.returnUrl}
                 disabled={loading || !agreeTerms}
                 disabledHint={!agreeTerms ? 'Tích chọn đồng ý điều khoản ở trên để đăng ký bằng Google.' : ''}
                 onDisabledClick={() => {
