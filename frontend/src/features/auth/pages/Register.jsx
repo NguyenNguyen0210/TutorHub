@@ -1,7 +1,6 @@
 import { userFacingError } from '@/shared/utils/userFacingError';
 import { newPasswordLengthError } from '@/shared/utils/passwordPolicy';
 import React, { useRef, useState } from 'react';
-import PendingLabel from '@/shared/components/ui/PendingLabel';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import {
   GraduationCap,
@@ -598,7 +597,7 @@ export default function Register() {
                     className="w-full h-12 rounded-brand-md bg-brand-primary-600 hover:bg-brand-primary-700 active:bg-brand-primary-800 disabled:opacity-60 text-white font-semibold text-[15px] shadow-brand-sm flex items-center justify-center gap-2 transition-colors cursor-pointer select-none"
                   >
                     {loading ? (
-                      <><span aria-hidden="true" className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" /><PendingLabel label="Đang tạo tài khoản…" /></>
+                      <><span aria-hidden="true" className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" /><span>Đang tạo tài khoản…</span></>
                     ) : (
                       <>
                         <span>Tạo tài khoản</span>

@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import axios from 'axios';
 import { sessionReportAction } from '../src/features/sessions/utils/sessionReportAction.js';
-import { elapsedSeconds } from '../src/shared/utils/requestFeedback.js';
 
 const storage = () => ({ getItem: () => null, setItem() {}, removeItem() {} });
 globalThis.localStorage = storage();
@@ -97,5 +96,4 @@ test('session reporting respects status, deadline, payout and existing reports',
     assert.ok(action.reason);
   }
   assert.equal(sessionReportAction({ ...session, hasIssueReport: true }, now).href, '#session-protection');
-  assert.equal(elapsedSeconds(now, now + 3500), 3);
 });
