@@ -8005,42 +8005,12 @@
         }
       }
     },
-    "/api/v1/auth/google/config": {
-      "get": {
-        "tags": [
-          "Auth"
-        ],
-        "summary": "Returns whether Sign in with Google is enabled and its public OAuth Client ID.\r\nNever exposes any secret.",
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.Auth.DTOs.GoogleAuthConfigDto]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.Auth.DTOs.GoogleAuthConfigDto]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.Auth.DTOs.GoogleAuthConfigDto]"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/auth/google": {
       "post": {
         "tags": [
           "Auth"
         ],
-        "summary": "Sign in or register using a Google Identity Services ID Token.\r\nReturns 409 Conflict with ACCOUNT_LINK_REQUIRED if a local account already owns the email.",
+        "summary": "Sign in or register using a Google Identity Services ID Token.\r\nReturns 409 Conflict with ACCOUNT_LINK_REQUIRED if a local account already owns the email,\r\nor GOOGLE_REGISTRATION_REQUIRED if the Google account is new and no Role was supplied.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -18845,41 +18815,6 @@
         },
         "additionalProperties": false
       },
-      "TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.Auth.DTOs.GoogleAuthConfigDto]": {
-        "type": "object",
-        "properties": {
-          "code": {
-            "type": "string",
-            "nullable": true
-          },
-          "success": {
-            "type": "boolean"
-          },
-          "message": {
-            "type": "string",
-            "nullable": true
-          },
-          "data": {
-            "$ref": "#/components/schemas/TutorHub.Application.Features.Auth.DTOs.GoogleAuthConfigDto"
-          },
-          "errors": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "nullable": true
-          },
-          "traceId": {
-            "type": "string",
-            "nullable": true
-          },
-          "timestamp": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "additionalProperties": false
-      },
       "TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.Auth.DTOs.RefreshTokenResponseDto]": {
         "type": "object",
         "properties": {
@@ -21763,19 +21698,6 @@
           "idProfile": {
             "type": "string",
             "format": "uuid",
-            "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
-      "TutorHub.Application.Features.Auth.DTOs.GoogleAuthConfigDto": {
-        "type": "object",
-        "properties": {
-          "enabled": {
-            "type": "boolean"
-          },
-          "clientId": {
-            "type": "string",
             "nullable": true
           }
         },

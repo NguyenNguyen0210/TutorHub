@@ -83,7 +83,7 @@ The [local environment template](../../.env.example) documents backend settings.
 | `PlatformFee__Rate` | Platform fee as a decimal fraction (default `0.10`). |
 | `Cors__AllowedOrigins` | Comma-separated list of frontend origins. For example, `http://localhost:5173,http://localhost:4173`. |
 | `Smtp__*` | Resend via MailKit SMTP; leaving the host empty enables log-only delivery in Development. |
-| `ExternalAuth__Google__*` | Optional Google sign-in; leave empty to disable. |
+| `ExternalAuth__Google__ClientId` | Optional Google sign-in Client ID used to verify ID token audience; leave empty to disable. Must match `VITE_GOOGLE_CLIENT_ID` on the frontend. |
 
 Keep credentials in local environment files or deployment secrets; `VITE_*` variables are exposed to the browser.
 
@@ -119,6 +119,8 @@ The frontend defaults to the API on port `5129` and derives `/hubs/realtime` fro
 VITE_API_BASE_URL=http://localhost:5129/api/v1
 # Optional override if the SignalR hub is served from a different origin:
 # VITE_REALTIME_HUB_URL=http://localhost:5129/hubs/realtime
+# Optional Sign in with Google (must match backend ExternalAuth__Google__ClientId; leave empty to hide):
+# VITE_GOOGLE_CLIENT_ID=
 ```
 
 Restart Vite after changing environment variables. When changing the frontend address, update CORS and the VNPay return URL as well.
