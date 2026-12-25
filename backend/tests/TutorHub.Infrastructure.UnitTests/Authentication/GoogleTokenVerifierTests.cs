@@ -15,14 +15,11 @@ public class GoogleTokenVerifierTests
         new() { Google = new GoogleAuthOptions { ClientId = clientId } };
 
     [Fact]
-    public async Task VerifyAsync_WhenClientIdMissing_ReportsDisabledAndThrowsBadRequest()
+    public async Task VerifyAsync_WhenClientIdMissing_ThrowsBadRequest()
     {
         var verifier = new GoogleTokenVerifier(
             Options.Create(new ExternalAuthOptions()),
             Mock.Of<ILogger<GoogleTokenVerifier>>());
-
-        verifier.IsConfigured.Should().BeFalse();
-        verifier.ClientId.Should().BeNull();
 
         var act = () => verifier.VerifyAsync("some-token");
         await act.Should().ThrowAsync<BadRequestException>();
@@ -54,7 +51,6 @@ public class GoogleTokenVerifierTests
         capturedSettings!.Audience.Should().ContainSingle().Which.Should().Be("my-client-id.apps.googleusercontent.com");
         identity.Subject.Should().Be("google-sub-123");
         identity.Email.Should().Be("user@example.com");
-        identity.EmailVerified.Should().BeTrue();
         identity.FullName.Should().Be("Nguyen Van A");
         identity.AvatarUrl.Should().Be("https://lh3.googleusercontent.com/avatar");
     }

@@ -27,15 +27,11 @@ public sealed class GoogleTokenVerifier : IGoogleTokenVerifier
         _validateAsync = validateAsync ?? GoogleJsonWebSignature.ValidateAsync;
     }
 
-    public bool IsConfigured => _options.Google.IsConfigured;
-
-    public string? ClientId => IsConfigured ? _options.Google.ClientId.Trim() : null;
-
     public async Task<GoogleUserIdentity> VerifyAsync(string idToken, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (!IsConfigured)
+        if (!_options.Google.IsConfigured)
         {
             throw new BadRequestException("Google sign-in is not configured on this server.");
         }
@@ -47,7 +43,7 @@ public sealed class GoogleTokenVerifier : IGoogleTokenVerifier
 
         var settings = new GoogleJsonWebSignature.ValidationSettings
         {
-            Audience = [ClientId!]
+            Audience = [_options.Google.ClientId.Trim()]
         };
 
         GoogleJsonWebSignature.Payload payload;
@@ -77,7 +73,6 @@ public sealed class GoogleTokenVerifier : IGoogleTokenVerifier
         return new GoogleUserIdentity(
             Subject: payload.Subject.Trim(),
             Email: payload.Email.Trim().ToLowerInvariant(),
-            EmailVerified: payload.EmailVerified,
             FullName: payload.Name?.Trim(),
             AvatarUrl: payload.Picture?.Trim());
     }

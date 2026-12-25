@@ -142,20 +142,9 @@ public class AuthController : ControllerBase
     }
 
     /// <summary>
-    /// Returns whether Sign in with Google is enabled and its public OAuth Client ID.
-    /// Never exposes any secret.
-    /// </summary>
-    [HttpGet("google/config")]
-    [ProducesResponseType(typeof(ApiResponse<GoogleAuthConfigDto>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetGoogleConfig(CancellationToken cancellationToken)
-    {
-        var result = await _sender.Send(new GetGoogleAuthConfigQuery(), cancellationToken);
-        return Ok(ApiResponse<GoogleAuthConfigDto>.SuccessResult(result, "Google sign-in configuration retrieved."));
-    }
-
-    /// <summary>
     /// Sign in or register using a Google Identity Services ID Token.
-    /// Returns 409 Conflict with ACCOUNT_LINK_REQUIRED if a local account already owns the email.
+    /// Returns 409 Conflict with ACCOUNT_LINK_REQUIRED if a local account already owns the email,
+    /// or GOOGLE_REGISTRATION_REQUIRED if the Google account is new and no Role was supplied.
     /// </summary>
     [HttpPost("google")]
     [ProducesResponseType(typeof(ApiResponse<AuthResponseDto>), StatusCodes.Status200OK)]

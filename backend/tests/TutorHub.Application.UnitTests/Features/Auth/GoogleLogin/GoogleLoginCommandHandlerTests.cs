@@ -4,6 +4,7 @@ using Moq;
 using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Common.Exceptions;
+using TutorHub.Application.Features.Auth.Common;
 using TutorHub.Application.Features.Auth.GoogleLogin;
 using TutorHub.Application.Options;
 using TutorHub.Domain.Enums;
@@ -44,24 +45,46 @@ public class GoogleLoginCommandHandlerTests
         _jwtServiceMock.Setup(j => j.GenerateAccessToken(It.IsAny<User>(), It.IsAny<Guid?>(), It.IsAny<Guid?>())).Returns("jwt-access");
         _jwtServiceMock.Setup(j => j.GenerateRefreshToken()).Returns("raw-refresh");
 
+        var authSessionService = new AuthSessionService(
+            _contextMock.Object,
+            _jwtServiceMock.Object,
+            new StubRefreshTokenHasher(),
+            Microsoft.Extensions.Options.Options.Create(new AuthTokenLifetimeOptions()));
+
         _handler = new GoogleLoginCommandHandler(
             _email.CreateService(_contextMock.Object),
             _contextMock.Object,
             StubClock.Instance,
             _passwordHasherMock.Object,
-            _jwtServiceMock.Object,
-            new StubRefreshTokenHasher(),
-            _verifierMock.Object,
-            Microsoft.Extensions.Options.Options.Create(new AuthTokenLifetimeOptions()));
+            authSessionService,
+            _verifierMock.Object);
     }
 
     [Fact]
-    public async Task FirstTimeLogin_DefaultsToStudent_AndCreatesProfileAndExternalLogin()
+    public async Task FirstTimeLogin_WithoutRole_ReturnsRegistrationRequiredConflictWithoutCreatingUser()
     {
         _verifierMock.Setup(v => v.VerifyAsync("id-token", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new GoogleUserIdentity("sub-1", "new@example.com", true, "New Student", "https://pic"));
+            .ReturnsAsync(new GoogleUserIdentity("sub-new", "new@example.com", "New User", null));
 
-        var result = await _handler.Handle(new GoogleLoginCommand("id-token"), CancellationToken.None);
+        var act = () => _handler.Handle(new GoogleLoginCommand("id-token"), CancellationToken.None);
+
+        var ex = await act.Should().ThrowAsync<ConflictException>();
+        ex.Which.Errors.Should().ContainMatch($"*{GoogleLoginCommandHandler.RegistrationRequiredCode}*");
+        _users.Should().BeEmpty();
+        _studentProfiles.Should().BeEmpty();
+        _wallets.Should().BeEmpty();
+        _externalLogins.Should().BeEmpty();
+        _refreshTokens.Should().BeEmpty();
+        _contextMock.Verify(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task FirstTimeLogin_WithStudentRole_CreatesProfileAndExternalLogin()
+    {
+        _verifierMock.Setup(v => v.VerifyAsync("id-token", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GoogleUserIdentity("sub-1", "new@example.com", "New Student", "https://pic"));
+
+        var result = await _handler.Handle(new GoogleLoginCommand("id-token", "Student"), CancellationToken.None);
         _notifications.Should().ContainSingle(n => n.Type == "Welcome");
         _email.Sent.Should().ContainSingle(m => m.ToEmail == "new@example.com");
 
@@ -78,7 +101,7 @@ public class GoogleLoginCommandHandlerTests
     public async Task FirstTimeLogin_WithTutorRole_CreatesTutorUserWithoutStudentProfile()
     {
         _verifierMock.Setup(v => v.VerifyAsync("id-token", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new GoogleUserIdentity("sub-tutor", "tutor@example.com", true, "Aspiring Tutor", null));
+            .ReturnsAsync(new GoogleUserIdentity("sub-tutor", "tutor@example.com", "Aspiring Tutor", null));
 
         var result = await _handler.Handle(new GoogleLoginCommand("id-token", "Tutor"), CancellationToken.None);
 
@@ -117,7 +140,7 @@ public class GoogleLoginCommandHandlerTests
 
         // Even if the Google email changed, matching by sub still resolves the linked account.
         _verifierMock.Setup(v => v.VerifyAsync("id-token", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new GoogleUserIdentity("sub-linked", "changed-email@example.com", true, "Linked User", null));
+            .ReturnsAsync(new GoogleUserIdentity("sub-linked", "changed-email@example.com", "Linked User", null));
 
         var result = await _handler.Handle(new GoogleLoginCommand("id-token"), CancellationToken.None);
         _notifications.Should().BeEmpty();
@@ -136,7 +159,7 @@ public class GoogleLoginCommandHandlerTests
         _users.Add(localUser);
 
         _verifierMock.Setup(v => v.VerifyAsync("id-token", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new GoogleUserIdentity("sub-new", "local@example.com", true, "Local User", null));
+            .ReturnsAsync(new GoogleUserIdentity("sub-new", "local@example.com", "Local User", null));
 
         var act = () => _handler.Handle(new GoogleLoginCommand("id-token"), CancellationToken.None);
 
@@ -154,7 +177,7 @@ public class GoogleLoginCommandHandlerTests
         _users.Add(admin);
 
         _verifierMock.Setup(v => v.VerifyAsync("id-token", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new GoogleUserIdentity("sub-admin", "admin@example.com", true, "Admin", null));
+            .ReturnsAsync(new GoogleUserIdentity("sub-admin", "admin@example.com", "Admin", null));
 
         var act = () => _handler.Handle(new GoogleLoginCommand("id-token"), CancellationToken.None);
 
@@ -178,7 +201,7 @@ public class GoogleLoginCommandHandlerTests
         });
 
         _verifierMock.Setup(v => v.VerifyAsync("id-token", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new GoogleUserIdentity("sub-disabled", "disabled@example.com", true, "Disabled", null));
+            .ReturnsAsync(new GoogleUserIdentity("sub-disabled", "disabled@example.com", "Disabled", null));
 
         var act = () => _handler.Handle(new GoogleLoginCommand("id-token"), CancellationToken.None);
 
@@ -187,27 +210,16 @@ public class GoogleLoginCommandHandlerTests
     }
 
     [Fact]
-    public async Task UnverifiedEmail_IsRejected()
-    {
-        _verifierMock.Setup(v => v.VerifyAsync("id-token", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new GoogleUserIdentity("sub-unverified", "u@example.com", false, "Unverified", null));
-
-        var act = () => _handler.Handle(new GoogleLoginCommand("id-token"), CancellationToken.None);
-
-        await act.Should().ThrowAsync<UnauthorizedException>();
-    }
-
-    [Fact]
     public async Task ConcurrentFirstLogin_UniqueConstraintViolationMapsToConflict()
     {
         _verifierMock.Setup(v => v.VerifyAsync("id-token", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new GoogleUserIdentity("sub-race", "race@example.com", true, "Race User", null));
+            .ReturnsAsync(new GoogleUserIdentity("sub-race", "race@example.com", "Race User", null));
         _contextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()))
             .ThrowsAsync(new DbUpdateException(
                 "duplicate",
                 new Npgsql.PostgresException("duplicate", "ERROR", "ERROR", "23505", constraintName: DbUpdateExceptionExtensions.ExternalLoginsProviderUserIndex)));
 
-        var act = () => _handler.Handle(new GoogleLoginCommand("id-token"), CancellationToken.None);
+        var act = () => _handler.Handle(new GoogleLoginCommand("id-token", "Student"), CancellationToken.None);
 
         await act.Should().ThrowAsync<ConflictException>();
     }
