@@ -32,10 +32,28 @@ public sealed class AuthSessionService
 
     public AuthResponseDto CreateSession(User user, DateTime now)
     {
-        var tutorProfileId = user.TutorProfile?.Id;
-        var studentProfileId = user.StudentProfile?.Id;
+        var tokens = IssueTokens(user, now);
+        var idProfile = user.Role == UserRole.Tutor ? user.TutorProfile?.Id : user.StudentProfile?.Id;
+        var userDto = new UserDto(
+            user.Id,
+            user.Email,
+            user.FullName,
+            user.Phone,
+            user.Role.ToString(),
+            user.AvatarUrl,
+            idProfile);
 
-        var accessToken = _jwtService.GenerateAccessToken(user, tutorProfileId, studentProfileId);
+        return new AuthResponseDto(
+            AccessToken: tokens.AccessToken,
+            RefreshToken: tokens.RefreshToken,
+            TokenType: "Bearer",
+            ExpiresIn: _lifetimes.AccessTokenExpirationMinutes * 60,
+            User: userDto);
+    }
+
+    public RefreshTokenResponseDto IssueTokens(User user, DateTime now)
+    {
+        var accessToken = _jwtService.GenerateAccessToken(user, user.TutorProfile?.Id, user.StudentProfile?.Id);
         var rawRefreshToken = _jwtService.GenerateRefreshToken();
 
         _context.RefreshTokens.Add(new Domain.Entities.RefreshToken
@@ -47,21 +65,9 @@ public sealed class AuthSessionService
             CreatedAt = now
         });
 
-        var idProfile = user.Role == UserRole.Tutor ? tutorProfileId : studentProfileId;
-        var userDto = new UserDto(
-            user.Id,
-            user.Email,
-            user.FullName,
-            user.Phone,
-            user.Role.ToString(),
-            user.AvatarUrl,
-            idProfile);
-
-        return new AuthResponseDto(
+        return new RefreshTokenResponseDto(
             AccessToken: accessToken,
             RefreshToken: rawRefreshToken,
-            TokenType: "Bearer",
-            ExpiresIn: _lifetimes.AccessTokenExpirationMinutes * 60,
-            User: userDto);
+            ExpiresAt: now.AddMinutes(_lifetimes.AccessTokenExpirationMinutes));
     }
 }

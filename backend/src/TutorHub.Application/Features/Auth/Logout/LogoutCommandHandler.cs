@@ -39,7 +39,16 @@ public class LogoutCommandHandler : IRequestHandler<LogoutCommand, bool>
 
         token.Revoke(now, RevocationReason.LoggedOut);
 
-        await _context.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // Token was already revoked concurrently (e.g., double logout or concurrent rotation).
+            return true;
+        }
+
         return true;
     }
 }

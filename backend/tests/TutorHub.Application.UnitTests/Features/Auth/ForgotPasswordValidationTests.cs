@@ -6,6 +6,7 @@ using TutorHub.Application.Abstractions.Email;
 using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Features.Auth.ForgotPassword;
+using TutorHub.Application.Options;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 
@@ -105,44 +106,7 @@ public class ForgotPasswordValidationTests
     }
 
     [Fact]
-    public async Task TransientSmtpFailure_RetriesAndSucceeds()
-    {
-        var user = new User { Id = Guid.NewGuid(), Email = "owner@example.com", FullName = "Owner" };
-        var db = new Mock<IAppDbContext>();
-        db.SetupGet(d => d.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { user }).Object);
-
-        var store = new Mock<IPasswordResetOtpStore>();
-        store.Setup(s => s.TryAcquireOtpCooldownAsync(It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(true);
-
-        var attempts = 0;
-        var email = new Mock<IEmailSender>();
-        email.Setup(e => e.SendEmailAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns(() =>
-            {
-                attempts++;
-                if (attempts < 3)
-                {
-                    return Task.FromException(new InvalidOperationException("SMTP transient timeout"));
-                }
-                return Task.CompletedTask;
-            });
-
-        var handler = new ForgotPasswordCommandHandler(
-            db.Object,
-            store.Object,
-            NullLogger<ForgotPasswordCommandHandler>.Instance,
-            email.Object,
-            (_, _) => Task.CompletedTask);
-
-        var result = await handler.Handle(new ForgotPasswordCommand(user.Email), CancellationToken.None);
-
-        Assert.True(result);
-        Assert.Equal(3, attempts);
-    }
-
-    [Fact]
-    public async Task PersistentSmtpFailure_LogsErrorWithoutLeakingAccountStatus()
+    public async Task SmtpFailure_LogsErrorWithoutLeakingAccountStatus()
     {
         var user = new User { Id = Guid.NewGuid(), Email = "owner@example.com", FullName = "Owner" };
         var db = new Mock<IAppDbContext>();
@@ -160,14 +124,15 @@ public class ForgotPasswordValidationTests
         var handler = new ForgotPasswordCommandHandler(
             db.Object,
             store.Object,
-            logger.Object,
             email.Object,
-            (_, _) => Task.CompletedTask);
+            StubClock.Instance,
+            Microsoft.Extensions.Options.Options.Create(new EmailOptions { SiteUrl = "http://localhost:5173" }),
+            logger.Object);
 
         var result = await handler.Handle(new ForgotPasswordCommand(user.Email), CancellationToken.None);
 
         Assert.True(result);
-        email.Verify(e => e.SendEmailAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Exactly(3));
+        email.Verify(e => e.SendEmailAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
         logger.Verify(
             l => l.Log(
                 LogLevel.Error,
@@ -191,8 +156,9 @@ public class ForgotPasswordValidationTests
         return (new ForgotPasswordCommandHandler(
             db.Object,
             store.Object,
-            NullLogger<ForgotPasswordCommandHandler>.Instance,
             email.Object,
-            (_, _) => Task.CompletedTask), store, email);
+            StubClock.Instance,
+            Microsoft.Extensions.Options.Options.Create(new EmailOptions { SiteUrl = "http://localhost:5173" }),
+            NullLogger<ForgotPasswordCommandHandler>.Instance), store, email);
     }
 }
