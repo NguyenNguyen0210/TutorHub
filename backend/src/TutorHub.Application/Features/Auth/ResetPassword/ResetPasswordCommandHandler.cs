@@ -1,8 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
 using TutorHub.Application.Features.Notifications;
-using TutorHub.Application.Options;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 
@@ -15,19 +13,22 @@ public class ResetPasswordCommandHandler : IRequestHandler<ResetPasswordCommand,
     private readonly IClock _clock;
     private readonly IPasswordHasher _passwordHasher;
     private readonly IPasswordResetOtpStore _otpStore;
+    private readonly ILoginLockoutStore _lockoutStore;
 
     public ResetPasswordCommandHandler(
         NotificationService notifications,
         IAppDbContext context,
         IClock clock,
         IPasswordHasher passwordHasher,
-        IPasswordResetOtpStore otpStore)
+        IPasswordResetOtpStore otpStore,
+        ILoginLockoutStore lockoutStore)
     {
         _notifications = notifications;
         _context = context;
         _clock = clock;
         _passwordHasher = passwordHasher;
         _otpStore = otpStore;
+        _lockoutStore = lockoutStore;
     }
 
     public async Task<bool> Handle(ResetPasswordCommand request, CancellationToken cancellationToken)
@@ -55,13 +56,8 @@ public class ResetPasswordCommandHandler : IRequestHandler<ResetPasswordCommand,
             throw new ForbiddenException("Tài khoản này hiện chưa thể đặt lại mật khẩu. Vui lòng liên hệ hỗ trợ.");
         }
 
-        // 3. Update password, reset failed-login lockout counters, and invalidate old sessions
+        // 3. Update password and invalidate old sessions
         user.PasswordHash = _passwordHasher.HashPassword(request.NewPassword);
-
-        if (user.AccessFailedCount > 0 || user.LockoutEndAt.HasValue)
-        {
-            user.ResetFailedLogin();
-        }
 
         // Revoke all existing refresh tokens
         var now = _clock.UtcNow;
@@ -90,6 +86,7 @@ public class ResetPasswordCommandHandler : IRequestHandler<ResetPasswordCommand,
         _context.Notifications.Add(securityNotif);
 
         await _context.SaveChangesAsync(cancellationToken);
+        await _lockoutStore.ResetAsync(user.Id, cancellationToken);
         await _notifications.SendAccountEmailAsync(user, securityNotif, cancellationToken);
 
         return true;

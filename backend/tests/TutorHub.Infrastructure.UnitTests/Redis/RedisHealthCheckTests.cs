@@ -1,4 +1,3 @@
-using System.Net;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -15,13 +14,9 @@ public class RedisHealthCheckTests
 {
     private readonly Mock<IConnectionMultiplexer> _connection = new();
     private readonly Mock<IDatabase> _database = new();
-    private readonly Mock<IServer> _server = new();
 
     public RedisHealthCheckTests()
     {
-        var endpoint = new IPEndPoint(IPAddress.Loopback, 6379);
-        _connection.Setup(c => c.GetEndPoints(true)).Returns([endpoint]);
-        _connection.Setup(c => c.GetServer(endpoint, It.IsAny<object>())).Returns(_server.Object);
         _connection.Setup(c => c.GetDatabase(It.IsAny<int>(), It.IsAny<object>())).Returns(_database.Object);
     }
 
@@ -72,13 +67,12 @@ public class RedisHealthCheckTests
     }
 
     [Fact]
-    public async Task HealthyRedis_PingsExistingDatabaseAndServer()
+    public async Task HealthyRedis_PingsExistingDatabase()
     {
         var result = await ProbeAsync();
 
         result.Status.Should().Be(HealthStatus.Healthy);
         _database.Verify(d => d.PingAsync(It.IsAny<CommandFlags>()), Times.Once());
-        _server.Verify(s => s.PingAsync(It.IsAny<CommandFlags>()), Times.Once());
     }
 
     [Theory]

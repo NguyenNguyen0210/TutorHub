@@ -1,5 +1,5 @@
 import { userFacingError } from '@/shared/utils/userFacingError';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useFinancialRequest } from '@/shared/hooks/useIdempotencyKey';
 import { requirePaymentRedirect } from '@/shared/api/financialRecovery';
 import { Link } from 'react-router-dom';
@@ -28,6 +28,7 @@ export default function StudentWalletTopUp() {
   const [topUpAmount, setTopUpAmount] = useState(200000);
   const [customTopUpInput, setCustomTopUpInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     document.title = 'Nạp tiền ví';
@@ -37,12 +38,13 @@ export default function StudentWalletTopUp() {
   const invalidAmount = !isValidTopUp(finalAmount);
 
   const handleRequestTopUp = async () => {
-    if (submitting) return;
+    if (submittingRef.current || submitting) return;
     if (invalidAmount) {
       toast.error(TOP_UP_ERROR);
       return;
     }
 
+    submittingRef.current = true;
     try {
       setSubmitting(true);
       const res = await runFinancial('student-top-up', finalAmount,
@@ -52,6 +54,7 @@ export default function StudentWalletTopUp() {
     } catch (err) {
       toast.error(userFacingError(err, 'Chưa tạo được yêu cầu nạp tiền. Vui lòng thử lại.'));
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };

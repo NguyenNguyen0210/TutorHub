@@ -152,7 +152,8 @@ public class PasswordValidationAndResetTests
     {
         var user = new UserBuilder().WithEmail("blocked@example.com").WithStatus(status).Build();
         user.PasswordHash = "$2a$12$originalhash";
-        user.AccessFailedCount = 4;
+        var lockoutStore = new InMemoryLoginLockoutStore();
+        lockoutStore.SetState(user.Id, 4);
 
         var db = new Mock<IAppDbContext>();
         db.SetupGet(d => d.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { user }).Object);
@@ -162,13 +163,13 @@ public class PasswordValidationAndResetTests
             .ReturnsAsync(true);
 
         var hasher = new Mock<IPasswordHasher>();
-        var handler = new ResetPasswordCommandHandler(_email.CreateService(db.Object), db.Object, StubClock.Instance, hasher.Object, store.Object);
+        var handler = new ResetPasswordCommandHandler(_email.CreateService(db.Object), db.Object, StubClock.Instance, hasher.Object, store.Object, lockoutStore);
 
         var act = () => handler.Handle(new ResetPasswordCommand("blocked@example.com", "valid-token", "NewPass123!"), CancellationToken.None);
 
         await act.Should().ThrowAsync<ForbiddenException>();
         user.PasswordHash.Should().Be("$2a$12$originalhash");
-        user.AccessFailedCount.Should().Be(4);
+        (await lockoutStore.GetStateAsync(user.Id)).AccessFailedCount.Should().Be(4);
         db.Verify(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -179,8 +180,8 @@ public class PasswordValidationAndResetTests
         var clock = new StubClock(now);
 
         var user = new UserBuilder().WithEmail("locked@example.com").WithStatus(AccountStatus.Active).Build();
-        user.AccessFailedCount = 4;
-        user.LockoutEndAt = now.AddMinutes(10);
+        var lockoutStore = new InMemoryLoginLockoutStore(clock);
+        lockoutStore.SetState(user.Id, 4, now.AddMinutes(10));
 
         var activeToken = new Domain.Entities.RefreshToken
         {
@@ -205,13 +206,14 @@ public class PasswordValidationAndResetTests
         var hasher = new Mock<IPasswordHasher>();
         hasher.Setup(h => h.HashPassword("NewStrongPass1!")).Returns("$2a$12$newhash");
 
-        var handler = new ResetPasswordCommandHandler(_email.CreateService(db.Object), db.Object, clock, hasher.Object, store.Object);
+        var handler = new ResetPasswordCommandHandler(_email.CreateService(db.Object), db.Object, clock, hasher.Object, store.Object, lockoutStore);
         var result = await handler.Handle(new ResetPasswordCommand("LOCKED@example.com", "valid-token", "NewStrongPass1!"), CancellationToken.None);
 
         result.Should().BeTrue();
         user.PasswordHash.Should().Be("$2a$12$newhash");
-        user.AccessFailedCount.Should().Be(0);
-        user.LockoutEndAt.Should().BeNull();
+        var lockout = await lockoutStore.GetStateAsync(user.Id);
+        lockout.AccessFailedCount.Should().Be(0);
+        lockout.LockoutEndAt.Should().BeNull();
         activeToken.RevokedAt.Should().Be(now);
         notifications.Should().ContainSingle(n => n.Type == "PasswordReset");
         _email.Sent.Should().ContainSingle(e => e.ToEmail == user.Email);

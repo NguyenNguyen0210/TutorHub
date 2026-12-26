@@ -37,6 +37,7 @@ if (!globalThis.CustomEvent) {
 
 const { api, generateCorrelationId } = await import('../src/shared/api/api.js');
 const { useAuthStore } = await import('../src/features/auth/store/authStore.js');
+const { USER_KEY, TOKEN_KEY, REFRESH_KEY } = await import('../src/features/auth/store/authPersistence.js');
 const { REQUEST_FEEDBACK_EVENT } = await import('../src/shared/utils/requestFeedback.js');
 
 const originalApiAdapter = api.defaults.adapter;
@@ -274,4 +275,89 @@ test('logout offline uses errorPresentation local so no global error feedback is
   } finally {
     globalThis.window.removeEventListener(REQUEST_FEEDBACK_EVENT, listener);
   }
+});
+
+function dispatchStorageEvent(key, storageArea = globalThis.localStorage) {
+  const event = new globalThis.Event('storage');
+  event.key = key;
+  event.storageArea = storageArea;
+  globalThis.window.dispatchEvent(event);
+}
+
+test('cross-tab storage event syncs rotated tokens, preserves user identity, and replays 401 without refreshing', async () => {
+  resetSession({ id: 'user-1', role: 'Student', fullName: 'User 1' }, 'old-access', 'refresh-1');
+  const originalUserRef = useAuthStore.getState().user;
+  let refreshCalls = 0;
+  let releaseInFlight;
+  let entered;
+  const gate = new Promise((resolve) => { releaseInFlight = resolve; });
+  const enteredPromise = new Promise((resolve) => { entered = resolve; });
+
+  setAdapters({
+    onRefresh: async (config) => {
+      refreshCalls++;
+      return makeResponse(config, 200, { success: true, data: { accessToken: 'unexpected', refreshToken: 'unexpected' } });
+    },
+    onApi: async (config) => {
+      if (config.headers.Authorization === 'Bearer old-access') {
+        entered();
+        await gate;
+        throw makeAxiosError(config, 401, { message: 'Expired' });
+      }
+      assert.equal(config.headers.Authorization, 'Bearer tab1-access');
+      return makeResponse(config, 200, { success: true, data: { synced: true } });
+    },
+  });
+
+  const inFlight = api.get('/student/wallet');
+  await enteredPromise;
+
+  // Simulate Tab 1 rotating tokens into localStorage while Tab 2's request is in flight.
+  globalThis.localStorage.setItem(REFRESH_KEY, 'tab1-refresh');
+  dispatchStorageEvent(REFRESH_KEY);
+  globalThis.localStorage.setItem(TOKEN_KEY, 'tab1-access');
+  dispatchStorageEvent(TOKEN_KEY);
+
+  assert.equal(useAuthStore.getState().accessToken, 'tab1-access');
+  assert.equal(useAuthStore.getState().refreshToken, 'tab1-refresh');
+  assert.equal(useAuthStore.getState().user, originalUserRef);
+
+  releaseInFlight();
+  const result = await inFlight;
+  assert.deepEqual(result, { synced: true });
+  assert.equal(refreshCalls, 0);
+});
+
+test('cross-tab storage event logs out on auth removal and ignores unrelated keys or sessionStorage-only tabs', () => {
+  resetSession({ id: 'user-1', role: 'Student', fullName: 'User 1' }, 'acc-1', 'ref-1');
+
+  // Unrelated key does not disturb auth state.
+  globalThis.localStorage.setItem('tutorhub_theme', 'dark');
+  dispatchStorageEvent('tutorhub_theme');
+  assert.equal(useAuthStore.getState().isAuthenticated, true);
+
+  // Another tab logs out (clears auth keys from localStorage).
+  globalThis.localStorage.removeItem(USER_KEY);
+  globalThis.localStorage.removeItem(TOKEN_KEY);
+  globalThis.localStorage.removeItem(REFRESH_KEY);
+  dispatchStorageEvent(USER_KEY);
+  assert.equal(useAuthStore.getState().isAuthenticated, false);
+  assert.equal(useAuthStore.getState().user, null);
+  assert.equal(useAuthStore.getState().accessToken, null);
+  assert.equal(useAuthStore.getState().refreshToken, null);
+
+  // A tab logged in with rememberMe=false (sessionStorage) is not overwritten by localStorage events.
+  useAuthStore.getState().login(
+    { id: 'session-user', role: 'Tutor', fullName: 'Session Tutor' },
+    { accessToken: 'session-acc', refreshToken: 'session-ref' },
+    false
+  );
+  globalThis.localStorage.setItem(USER_KEY, JSON.stringify({ id: 'other', role: 'Student' }));
+  globalThis.localStorage.setItem(TOKEN_KEY, 'other-acc');
+  globalThis.localStorage.setItem(REFRESH_KEY, 'other-ref');
+  dispatchStorageEvent(TOKEN_KEY);
+
+  assert.equal(useAuthStore.getState().user?.id, 'session-user');
+  assert.equal(useAuthStore.getState().accessToken, 'session-acc');
+  assert.equal(useAuthStore.getState().rememberMe, false);
 });

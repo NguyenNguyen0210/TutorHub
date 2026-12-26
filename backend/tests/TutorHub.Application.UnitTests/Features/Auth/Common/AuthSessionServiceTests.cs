@@ -90,4 +90,28 @@ public class AuthSessionServiceTests
         response.User.Role.Should().Be("Admin");
         response.User.IdProfile.Should().BeNull();
     }
+
+    [Fact]
+    public void IssueTokens_StagesHashedRefreshToken_ReturnsAccessExpiry_AndDoesNotSave()
+    {
+        var user = new UserBuilder().WithEmail("tutor@example.com").WithRole(UserRole.Tutor).Build();
+        var tutorProfileId = Guid.NewGuid();
+        user.TutorProfile = new TutorProfile { Id = tutorProfileId, UserId = user.Id };
+        var now = new DateTime(2026, 12, 25, 4, 0, 0, DateTimeKind.Utc);
+
+        var response = _service.IssueTokens(user, now);
+
+        response.AccessToken.Should().Be("jwt-access-token");
+        response.RefreshToken.Should().Be("raw-refresh-token");
+        response.ExpiresAt.Should().Be(now.AddMinutes(15));
+
+        _refreshTokens.Should().ContainSingle(t =>
+            t.UserId == user.Id &&
+            t.TokenHash == "hash:raw-refresh-token" &&
+            t.CreatedAt == now &&
+            t.ExpiresAt == now.AddDays(10));
+
+        _jwtServiceMock.Verify(j => j.GenerateAccessToken(user, tutorProfileId, null), Times.Once);
+        _contextMock.Verify(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
 }

@@ -1,5 +1,7 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using TutorHub.Application.Abstractions.Caching;
+using TutorHub.Application.Features.Categories;
 using TutorHub.Application.Features.Subjects.DTOs;
 
 namespace TutorHub.Application.Features.Subjects.UpdateSubject;
@@ -7,10 +9,12 @@ namespace TutorHub.Application.Features.Subjects.UpdateSubject;
 public class UpdateSubjectCommandHandler : IRequestHandler<UpdateSubjectCommand, AdminSubjectDto>
 {
     private readonly IAppDbContext _context;
+    private readonly IRedisCache _cache;
 
-    public UpdateSubjectCommandHandler(IAppDbContext context)
+    public UpdateSubjectCommandHandler(IAppDbContext context, IRedisCache cache)
     {
         _context = context;
+        _cache = cache;
     }
 
     public async Task<AdminSubjectDto> Handle(UpdateSubjectCommand request, CancellationToken cancellationToken)
@@ -62,6 +66,8 @@ public class UpdateSubjectCommandHandler : IRequestHandler<UpdateSubjectCommand,
         {
             throw new ConflictException("Subject name already exists in this category.");
         }
+
+        await _cache.RemoveAsync(CatalogCacheKeys.All);
 
         var bookingsCount = await _context.Bookings.CountAsync(b => b.SubjectId == subject.Id, cancellationToken);
 

@@ -1,8 +1,7 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
+using TutorHub.Application.Features.Auth.Common;
 using TutorHub.Application.Features.Auth.DTOs;
-using TutorHub.Application.Options;
 using TutorHub.Domain.Enums;
 
 namespace TutorHub.Application.Features.Auth.RefreshToken;
@@ -11,21 +10,19 @@ public class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCommand, R
 {
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
-    private readonly IJwtService _jwtService;
     private readonly IRefreshTokenHasher _refreshTokenHasher;
-    private readonly AuthTokenLifetimeOptions _lifetimes;
+    private readonly AuthSessionService _authSessionService;
 
     public RefreshTokenCommandHandler(
-        IAppDbContext context, IClock clock,
-        IJwtService jwtService,
+        IAppDbContext context,
+        IClock clock,
         IRefreshTokenHasher refreshTokenHasher,
-        IOptions<AuthTokenLifetimeOptions> lifetimeOptions)
+        AuthSessionService authSessionService)
     {
         _context = context;
         _clock = clock;
-        _jwtService = jwtService;
         _refreshTokenHasher = refreshTokenHasher;
-        _lifetimes = lifetimeOptions.Value;
+        _authSessionService = authSessionService;
     }
 
     public async Task<RefreshTokenResponseDto> Handle(RefreshTokenCommand request, CancellationToken cancellationToken)
@@ -90,27 +87,11 @@ public class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCommand, R
             throw new UnauthorizedException("Your account has been banned.");
         }
 
-        var newAccessToken = _jwtService.GenerateAccessToken(
-            existingToken.User,
-            existingToken.User.TutorProfile?.Id,
-            existingToken.User.StudentProfile?.Id
-        );
-
-        var newRawRefreshToken = _jwtService.GenerateRefreshToken();
-
         // Rotate: revoke the current token (guarded by RevokedAt optimistic concurrency token).
         existingToken.Revoke(now, RevocationReason.Rotated);
 
-        var newRefreshTokenEntity = new Domain.Entities.RefreshToken
-        {
-            Id = Guid.NewGuid(),
-            UserId = existingToken.UserId,
-            TokenHash = _refreshTokenHasher.Hash(newRawRefreshToken),
-            ExpiresAt = now.AddDays(_lifetimes.RefreshTokenExpirationDays),
-            CreatedAt = now
-        };
+        var response = _authSessionService.IssueTokens(existingToken.User, now);
 
-        _context.RefreshTokens.Add(newRefreshTokenEntity);
         try
         {
             await _context.SaveChangesAsync(cancellationToken);
@@ -120,12 +101,6 @@ public class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCommand, R
             throw new UnauthorizedException("Refresh token has already been used. Please log in again.");
         }
 
-        var expiresAt = now.AddMinutes(_lifetimes.AccessTokenExpirationMinutes);
-
-        return new RefreshTokenResponseDto(
-            AccessToken: newAccessToken,
-            RefreshToken: newRawRefreshToken,
-            ExpiresAt: expiresAt
-        );
+        return response;
     }
 }

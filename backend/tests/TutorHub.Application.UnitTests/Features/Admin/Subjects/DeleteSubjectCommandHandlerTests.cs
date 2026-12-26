@@ -32,7 +32,7 @@ public class DeleteSubjectCommandHandlerTests
     public async Task Handle_WhenSubjectNotFound_ThrowsNotFoundException()
     {
         var (context, currentUser, auditLogMock) = CreateTestEnv();
-        var handler = new DeleteSubjectCommandHandler(context, currentUser, auditLogMock.Object, StubClock.Instance);
+        var handler = new DeleteSubjectCommandHandler(context, currentUser, auditLogMock.Object, StubClock.Instance, NoOpRedisCache.Instance);
 
         var act = () => handler.Handle(new DeleteSubjectCommand(Guid.NewGuid()), CancellationToken.None);
 
@@ -50,7 +50,7 @@ public class DeleteSubjectCommandHandlerTests
         context.TutorSubjects.Add(tutorSubject);
         await context.SaveChangesAsync();
 
-        var handler = new DeleteSubjectCommandHandler(context, currentUser, auditLogMock.Object, StubClock.Instance);
+        var handler = new DeleteSubjectCommandHandler(context, currentUser, auditLogMock.Object, StubClock.Instance, NoOpRedisCache.Instance);
         var act = () => handler.Handle(new DeleteSubjectCommand(subject.Id), CancellationToken.None);
 
         await act.Should().ThrowAsync<ConflictException>()
@@ -75,7 +75,7 @@ public class DeleteSubjectCommandHandlerTests
         context.Bookings.Add(activeBooking);
         await context.SaveChangesAsync();
 
-        var handler = new DeleteSubjectCommandHandler(context, currentUser, auditLogMock.Object, StubClock.Instance);
+        var handler = new DeleteSubjectCommandHandler(context, currentUser, auditLogMock.Object, StubClock.Instance, NoOpRedisCache.Instance);
         var act = () => handler.Handle(new DeleteSubjectCommand(subject.Id), CancellationToken.None);
 
         await act.Should().ThrowAsync<ConflictException>()
@@ -104,7 +104,7 @@ public class DeleteSubjectCommandHandlerTests
         await context.SaveChangesAsync();
 
         var fixedNow = new DateTime(2030, 7, 1, 10, 0, 0, DateTimeKind.Utc);
-        var handler = new DeleteSubjectCommandHandler(context, currentUser, auditLogMock.Object, new StubClock(fixedNow));
+        var handler = new DeleteSubjectCommandHandler(context, currentUser, auditLogMock.Object, new StubClock(fixedNow), NoOpRedisCache.Instance);
         var command = new DeleteSubjectCommand(subject.Id);
 
         // Act

@@ -1,5 +1,7 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using TutorHub.Application.Abstractions.Caching;
+using TutorHub.Application.Features.Categories;
 using TutorHub.Application.Features.Subjects.DTOs;
 using TutorHub.Domain.Entities;
 
@@ -8,10 +10,12 @@ namespace TutorHub.Application.Features.Subjects.CreateSubject;
 public class CreateSubjectCommandHandler : IRequestHandler<CreateSubjectCommand, AdminSubjectDto>
 {
     private readonly IAppDbContext _context;
+    private readonly IRedisCache _cache;
 
-    public CreateSubjectCommandHandler(IAppDbContext context)
+    public CreateSubjectCommandHandler(IAppDbContext context, IRedisCache cache)
     {
         _context = context;
+        _cache = cache;
     }
 
     public async Task<AdminSubjectDto> Handle(CreateSubjectCommand request, CancellationToken cancellationToken)
@@ -59,6 +63,8 @@ public class CreateSubjectCommandHandler : IRequestHandler<CreateSubjectCommand,
         {
             throw new ConflictException("Subject name already exists in this category.");
         }
+
+        await _cache.RemoveAsync(CatalogCacheKeys.All);
 
         return new AdminSubjectDto(
             subject.Id,

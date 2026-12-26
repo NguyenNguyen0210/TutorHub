@@ -49,7 +49,6 @@ erDiagram
 * `CK_Withdrawal_PositiveAmount` & `CK_TopUpRequest_PositiveAmount`: `Amount > 0`.
 * `CK_Session_Schedule`: `StartAt < EndAt`.
 * `CK_Review_RatingRange`: `Rating BETWEEN 1 AND 5`.
-* `CK_User_NonNegativeFailedLogins`: `AccessFailedCount >= 0`.
 
 ### Key Partial Unique Indexes
 * `Reminders` allows one pending row per session and reminder type. A second partial index on `(DueAt, Id)` supports ordered scans of pending work.

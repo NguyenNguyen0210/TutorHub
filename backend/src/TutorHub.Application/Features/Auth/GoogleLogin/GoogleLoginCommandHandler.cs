@@ -21,6 +21,7 @@ public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginComma
     private readonly IPasswordHasher _passwordHasher;
     private readonly AuthSessionService _authSessionService;
     private readonly IGoogleTokenVerifier _googleTokenVerifier;
+    private readonly ILoginLockoutStore _lockoutStore;
 
     public GoogleLoginCommandHandler(
         NotificationService notifications,
@@ -28,7 +29,8 @@ public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginComma
         IClock clock,
         IPasswordHasher passwordHasher,
         AuthSessionService authSessionService,
-        IGoogleTokenVerifier googleTokenVerifier)
+        IGoogleTokenVerifier googleTokenVerifier,
+        ILoginLockoutStore lockoutStore)
     {
         _notifications = notifications;
         _context = context;
@@ -36,6 +38,7 @@ public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginComma
         _passwordHasher = passwordHasher;
         _authSessionService = authSessionService;
         _googleTokenVerifier = googleTokenVerifier;
+        _lockoutStore = lockoutStore;
     }
 
     public async Task<AuthResponseDto> Handle(GoogleLoginCommand request, CancellationToken cancellationToken)
@@ -60,7 +63,7 @@ public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginComma
                 .FirstOrDefaultAsync(u => u.Id == externalLogin.UserId, cancellationToken)
                 ?? throw new UnauthorizedException("The account linked to this Google sign-in no longer exists.");
 
-            EnsureAccountCanSignIn(user, now);
+            await EnsureAccountCanSignInAsync(user, now, cancellationToken);
             externalLogin.LastLoginAt = now;
         }
         else
@@ -130,11 +133,6 @@ public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginComma
             });
         }
 
-        if (user.AccessFailedCount > 0 || user.LockoutEndAt.HasValue)
-        {
-            user.ResetFailedLogin();
-        }
-
         var response = _authSessionService.CreateSession(user, now);
 
         try
@@ -149,13 +147,15 @@ public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginComma
             throw new ConflictException("Tài khoản Google hoặc email này vừa được đăng ký. Vui lòng thử đăng nhập lại.");
         }
 
+        await _lockoutStore.ResetAsync(user.Id, cancellationToken);
+
         if (welcome != null)
             await _notifications.SendAccountEmailAsync(user, welcome, cancellationToken);
 
         return response;
     }
 
-    private static void EnsureAccountCanSignIn(User user, DateTime now)
+    private async Task EnsureAccountCanSignInAsync(User user, DateTime now, CancellationToken cancellationToken)
     {
         if (user.Role == UserRole.Admin)
         {
@@ -172,7 +172,8 @@ public sealed class GoogleLoginCommandHandler : IRequestHandler<GoogleLoginComma
             throw new UnauthorizedException("Your account has been banned.");
         }
 
-        if (user.IsLockedOut(now))
+        var lockoutState = await _lockoutStore.GetStateAsync(user.Id, cancellationToken);
+        if (lockoutState.IsLockedOut(now))
         {
             throw new UnauthorizedException("This account is temporarily locked. Please try again later.");
         }

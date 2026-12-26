@@ -81,6 +81,8 @@ function EnrollmentDetailPage({ id }) {
   const client = useQueryClient();
   const [cancelling, setCancelling] = useState(false);
   const cancellingRef = useRef(false);
+  const scheduleSubmittingRef = useRef(false);
+  const reviewSubmittingRef = useRef(false);
   const navigate = useNavigate();
   const [sessionFilter, setSessionFilter] = useState('all');
   const [visibleCount, setVisibleCount] = useState(5);
@@ -228,6 +230,7 @@ function EnrollmentDetailPage({ id }) {
 
   const handleScheduleInline = async (e, session) => {
     e.preventDefault();
+    if (scheduleSubmittingRef.current || submittingSchedule) return;
     if (!scheduleDatetime) {
       toast.error('Vui lòng chọn thời gian bắt đầu buổi học.');
       return;
@@ -244,6 +247,7 @@ function EnrollmentDetailPage({ id }) {
     const endAtDate = startAtDate.add(durationMinutes, 'minute');
     const ownerId = userId;
 
+    scheduleSubmittingRef.current = true;
     try {
       setSubmittingSchedule(true);
       await sessionService.scheduleSession(
@@ -265,18 +269,21 @@ function EnrollmentDetailPage({ id }) {
       if (!active.current) return;
       toast.error(userFacingError(err, 'Chưa xếp được lịch. Vui lòng kiểm tra ngày giờ và thử lại.'));
     } finally {
+      scheduleSubmittingRef.current = false;
       setSubmittingSchedule(false);
     }
   };
 
   const handleSubmitReview = async (e) => {
     e.preventDefault();
+    if (reviewSubmittingRef.current || submittingReview) return;
     if (rating < 1 || rating > 5) {
       toast.error('Vui lòng chọn số sao đánh giá từ 1 đến 5.');
       return;
     }
 
     const ownerId = userId;
+    reviewSubmittingRef.current = true;
     try {
       setSubmittingReview(true);
       const res = await enrollmentService.createReview(id, rating, comment.trim());
@@ -290,6 +297,7 @@ function EnrollmentDetailPage({ id }) {
       if (!active.current) return;
       toast.error(userFacingError(err, 'Không thể gửi đánh giá. Vui lòng thử lại.'));
     } finally {
+      reviewSubmittingRef.current = false;
       setSubmittingReview(false);
     }
   };

@@ -8,7 +8,6 @@
     <!-- Pin patched transitive versions used by IdentityModel and MimeKit. -->
     <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
-    <PackageVersion Include="AspNetCore.HealthChecks.Redis" Version="9.0.0" />
     <PackageVersion Include="AWSSDK.S3" Version="3.7.400" />
     <PackageVersion Include="BCrypt.Net-Next" Version="4.0.3" />
     <PackageVersion Include="coverlet.collector" Version="6.0.4" />

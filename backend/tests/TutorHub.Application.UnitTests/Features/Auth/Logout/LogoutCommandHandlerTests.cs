@@ -1,5 +1,6 @@
 using System.Net;
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using Moq;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Abstractions.Persistence;
@@ -129,5 +130,28 @@ public class LogoutCommandHandlerTests
         expiredRelativeToClock.RevokedAt.Should().BeNull();
         otherDeviceActive.RevokedAt.Should().BeNull();
         _contextMock.Verify(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Handle_ShouldReturnTrue_WhenTokenWasRevokedConcurrently()
+    {
+        var token = new Domain.Entities.RefreshToken
+        {
+            Id = Guid.NewGuid(),
+            UserId = Guid.NewGuid(),
+            TokenHash = "hash:concurrent-logout-token",
+            ExpiresAt = DateTime.UtcNow.AddDays(5),
+            CreatedAt = DateTime.UtcNow.AddDays(-1),
+            RevokedAt = null
+        };
+
+        _contextMock.Setup(c => c.RefreshTokens)
+            .Returns(MockDbSetHelper.CreateMockDbSet(new List<Domain.Entities.RefreshToken> { token }).Object);
+        _contextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new DbUpdateConcurrencyException("Concurrent revocation"));
+
+        var result = await _handler.Handle(new LogoutCommand("concurrent-logout-token"), CancellationToken.None);
+
+        result.Should().BeTrue();
     }
 }

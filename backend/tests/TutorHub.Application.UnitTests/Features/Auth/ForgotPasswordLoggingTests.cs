@@ -4,6 +4,7 @@ using TutorHub.Application.Abstractions.Authentication;
 using TutorHub.Application.Abstractions.Email;
 using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Features.Auth.ForgotPassword;
+using TutorHub.Application.Options;
 using TutorHub.Domain.Entities;
 
 namespace TutorHub.Application.UnitTests.Features.Auth;
@@ -24,7 +25,8 @@ public class ForgotPasswordLoggingTests
             .Callback<string, string, TimeSpan, CancellationToken>((_, code, _, _) => otp = code).Returns(Task.CompletedTask);
         var sender = new Mock<IEmailSender>();
         var logger = new Mock<ILogger<ForgotPasswordCommandHandler>>();
-        var handler = new ForgotPasswordCommandHandler(db.Object, store.Object, logger.Object, sender.Object);
+        var emailOptions = Microsoft.Extensions.Options.Options.Create(new EmailOptions { SiteUrl = "http://localhost:5173" });
+        var handler = new ForgotPasswordCommandHandler(db.Object, store.Object, sender.Object, StubClock.Instance, emailOptions, logger.Object);
         Assert.True(await handler.Handle(new ForgotPasswordCommand(user.Email), CancellationToken.None));
         Assert.NotNull(otp);
         sender.Verify(s => s.SendEmailAsync(user.Email, It.IsAny<string>(), It.Is<string>(body => body.Contains(otp!)), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);

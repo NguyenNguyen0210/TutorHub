@@ -31,13 +31,13 @@ public class BcryptPasswordHasherTests
     }
 
     [Fact]
-    public void DummyBcryptHash_IsValidWorkFactor12HashAndRejectsArbitraryInput()
+    public void HashPassword_ProducesWorkFactor12HashAndRejectsWrongPassword()
     {
-        // Ensures LoginCommandHandler.DummyPasswordHash performs full workFactor-12 verification.
-        const string dummyHash = "$2a$12$R9h/cIPz0gi.URNNX3kh2OPST9/PgBkqquzi.Ss7KIUgO2t0jWMUW";
+        var hash = _hasher.HashPassword("CorrectPassword123!");
 
-        _hasher.VerifyPassword("RandomLoginAttempt123!", dummyHash).Should().BeFalse();
-        BCrypt.Net.BCrypt.InterrogateHash(dummyHash).WorkFactor.Should().Be("12");
+        _hasher.VerifyPassword("CorrectPassword123!", hash).Should().BeTrue();
+        _hasher.VerifyPassword("RandomLoginAttempt123!", hash).Should().BeFalse();
+        BCrypt.Net.BCrypt.InterrogateHash(hash).WorkFactor.Should().Be("12");
     }
 
     [Fact]

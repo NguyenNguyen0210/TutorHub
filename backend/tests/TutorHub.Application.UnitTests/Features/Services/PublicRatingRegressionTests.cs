@@ -212,7 +212,7 @@ public class PublicRatingRegressionTests
         var listing = await new GetPublicServicesQueryHandler(db.Object).Handle(new GetPublicServicesQuery(), default);
         var tutors = await new GetTutorsQueryHandler(db.Object).Handle(new GetTutorsQuery(), default);
         var adminTutors = await new GetAdminTutorsQueryHandler(db.Object).Handle(new GetAdminTutorsQuery(), default);
-        var adminUser = await new GetAdminUserByIdQueryHandler(db.Object).Handle(new GetAdminUserByIdQuery(tutorUser.Id), default);
+        var adminUser = await new GetAdminUserByIdQueryHandler(db.Object, new InMemoryLoginLockoutStore()).Handle(new GetAdminUserByIdQuery(tutorUser.Id), default);
 
         var tutorCurrentUser = new StubCurrentUserService();
         tutorCurrentUser.Set(tutorUser.Id, UserRole.Tutor);

@@ -21,11 +21,6 @@ public class User
     public AccountStatus Status { get; set; } = AccountStatus.Active;
     public DateTime CreatedAt { get; set; }
 
-    // Brute-force lockout. Counted per ACCOUNT rather than per IP so a
-    // distributed credential-stuffing attempt cannot sidestep account security.
-    public int AccessFailedCount { get; set; }
-    public DateTime? LockoutEndAt { get; set; }
-
     // Profiles
     public TutorProfile? TutorProfile { get; set; }
     public StudentProfile? StudentProfile { get; set; }
@@ -91,45 +86,5 @@ public class User
             throw new InvalidOperationException(
                 $"Cannot unban account with status '{Status}'. Only Banned accounts can be unbanned.");
         Status = AccountStatus.Active;
-    }
-
-    /// <summary>
-    /// True while the account is temporarily locked out after too many failed
-    /// password checks. Once the window passes the account is usable again.
-    /// </summary>
-    public bool IsLockedOut(DateTime now) => LockoutEndAt.HasValue && LockoutEndAt.Value > now;
-
-    /// <summary>
-    /// Records one failed password check. On reaching
-    /// <paramref name="maxFailedAttempts"/> consecutive failures the account is locked
-    /// until <paramref name="now"/> + <paramref name="lockoutDuration"/> and the
-    /// counter restarts, so the user gets a fresh allowance once the lockout expires.
-    /// </summary>
-    public void RegisterFailedLogin(DateTime now, int maxFailedAttempts, TimeSpan lockoutDuration)
-    {
-        if (maxFailedAttempts <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(maxFailedAttempts), "Threshold must be positive.");
-        }
-
-        if (lockoutDuration <= TimeSpan.Zero)
-        {
-            throw new ArgumentOutOfRangeException(nameof(lockoutDuration), "Lockout duration must be positive.");
-        }
-
-        AccessFailedCount++;
-
-        if (AccessFailedCount >= maxFailedAttempts)
-        {
-            LockoutEndAt = now.Add(lockoutDuration);
-            AccessFailedCount = 0;
-        }
-    }
-
-    /// <summary>Clears the failed-attempt counter and any expired lockout (on success).</summary>
-    public void ResetFailedLogin()
-    {
-        AccessFailedCount = 0;
-        LockoutEndAt = null;
     }
 }

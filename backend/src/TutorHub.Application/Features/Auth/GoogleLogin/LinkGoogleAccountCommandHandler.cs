@@ -22,6 +22,7 @@ public sealed class LinkGoogleAccountCommandHandler : IRequestHandler<LinkGoogle
     private readonly IPasswordHasher _passwordHasher;
     private readonly AuthSessionService _authSessionService;
     private readonly IGoogleTokenVerifier _googleTokenVerifier;
+    private readonly ILoginLockoutStore _lockoutStore;
     private readonly AuthLockoutOptions _lockout;
 
     public LinkGoogleAccountCommandHandler(
@@ -30,6 +31,7 @@ public sealed class LinkGoogleAccountCommandHandler : IRequestHandler<LinkGoogle
         IPasswordHasher passwordHasher,
         AuthSessionService authSessionService,
         IGoogleTokenVerifier googleTokenVerifier,
+        ILoginLockoutStore lockoutStore,
         IOptions<AuthLockoutOptions> lockoutOptions)
     {
         _context = context;
@@ -37,6 +39,7 @@ public sealed class LinkGoogleAccountCommandHandler : IRequestHandler<LinkGoogle
         _passwordHasher = passwordHasher;
         _authSessionService = authSessionService;
         _googleTokenVerifier = googleTokenVerifier;
+        _lockoutStore = lockoutStore;
         _lockout = lockoutOptions.Value;
     }
 
@@ -55,15 +58,24 @@ public sealed class LinkGoogleAccountCommandHandler : IRequestHandler<LinkGoogle
             throw new ForbiddenException("Tài khoản quản trị viên không hỗ trợ liên kết Google.");
         }
 
-        if (user is null || user.IsLockedOut(now))
+        if (user is null)
+        {
+            throw new UnauthorizedException("Email hoặc mật khẩu không chính xác.");
+        }
+
+        var lockoutState = await _lockoutStore.GetStateAsync(user.Id, cancellationToken);
+        if (lockoutState.IsLockedOut(now))
         {
             throw new UnauthorizedException("Email hoặc mật khẩu không chính xác.");
         }
 
         if (!_passwordHasher.VerifyPassword(request.Password, user.PasswordHash))
         {
-            user.RegisterFailedLogin(now, _lockout.MaxFailedAttempts, TimeSpan.FromMinutes(_lockout.LockoutMinutes));
-            await _context.SaveChangesAsync(cancellationToken);
+            await _lockoutStore.RecordFailureAsync(
+                user.Id,
+                _lockout.MaxFailedAttempts,
+                TimeSpan.FromMinutes(_lockout.LockoutMinutes),
+                cancellationToken);
             throw new UnauthorizedException("Mật khẩu không chính xác. Vui lòng thử lại.");
         }
 
@@ -105,11 +117,6 @@ public sealed class LinkGoogleAccountCommandHandler : IRequestHandler<LinkGoogle
             existingLink.LastLoginAt = now;
         }
 
-        if (user.AccessFailedCount > 0 || user.LockoutEndAt.HasValue)
-        {
-            user.ResetFailedLogin();
-        }
-
         var response = _authSessionService.CreateSession(user, now);
 
         try
@@ -120,6 +127,8 @@ public sealed class LinkGoogleAccountCommandHandler : IRequestHandler<LinkGoogle
         {
             throw new ConflictException("Tài khoản Google này đã được liên kết với một tài khoản TutorHub khác.");
         }
+
+        await _lockoutStore.ResetAsync(user.Id, cancellationToken);
 
         return response;
     }

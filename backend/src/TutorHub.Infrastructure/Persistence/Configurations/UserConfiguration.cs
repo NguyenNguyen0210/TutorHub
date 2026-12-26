@@ -44,15 +44,5 @@ public class UserConfiguration : IEntityTypeConfiguration<User>
 
         builder.Property(u => u.CreatedAt)
             .IsRequired();
-
-        // brute-force lockout counters.
-        builder.Property(u => u.AccessFailedCount)
-            .IsRequired()
-            .HasDefaultValue(0);
-
-        builder.ToTable(t =>
-        {
-            t.HasCheckConstraint("CK_User_NonNegativeFailedLogins", "\"AccessFailedCount\" >= 0");
-        });
     }
 }

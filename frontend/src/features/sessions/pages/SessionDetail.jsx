@@ -87,6 +87,7 @@ function SessionDetailPage({ id }) {
   const [recordSaveError, setRecordSaveError] = useState('');
   const recordSubmitting = useRef(false);
   const rescheduleSubmitting = useRef(false);
+  const cancelSubmitting = useRef(false);
   const reschedulePanel = useRef(null);
 
   // Reschedule Modal State (for Tutor)
@@ -276,45 +277,46 @@ function SessionDetailPage({ id }) {
 
   // Handle Cancel Session (Student or Tutor)
   const handleCancelSession = async () => {
-    if (actionLoading) return;
+    if (cancelSubmitting.current || actionLoading) return;
     const ownerId = userId;
     const enrollmentId = session?.enrollmentId ?? null;
     let cancelReason = '';
-    const ok = await confirm({
-      title: 'Hủy buổi học này?',
-      content: (
-        <div className="space-y-3 text-caption text-fg-secondary">
-          <p>
-            Bạn có chắc chắn muốn hủy <strong>Buổi học #{session.sessionNumber}</strong>?
-          </p>
-          <div className="bg-holding-subtle text-holding-strong p-3 rounded-brand-md text-caption space-y-1">
-            <strong className="block font-semibold">Quy định hoàn tiền học phí:</strong>
-            <p className="text-xs m-0">
-              Khi hủy thành công, học phí buổi học (
-              <strong className="tabular-nums">{(session.sessionPrice ?? session.earningAmount)?.toLocaleString('vi-VN')} ₫</strong>
-              ) được hoàn vào Ví học viên.
+    cancelSubmitting.current = true;
+    try {
+      const ok = await confirm({
+        title: 'Hủy buổi học này?',
+        content: (
+          <div className="space-y-3 text-caption text-fg-secondary">
+            <p>
+              Bạn có chắc chắn muốn hủy <strong>Buổi học #{session.sessionNumber}</strong>?
+            </p>
+            <div className="bg-holding-subtle text-holding-strong p-3 rounded-brand-md text-caption space-y-1">
+              <strong className="block font-semibold">Quy định hoàn tiền học phí:</strong>
+              <p className="text-xs m-0">
+                Khi hủy thành công, học phí buổi học (
+                <strong className="tabular-nums">{(session.sessionPrice ?? session.earningAmount)?.toLocaleString('vi-VN')} ₫</strong>
+                ) được hoàn vào Ví học viên.
+              </p>
+            </div>
+            <p className="text-[11px] text-danger-strong font-medium">
+              Thao tác hủy buổi học không thể hoàn tác sau khi đã xác nhận.
             </p>
           </div>
-          <p className="text-[11px] text-danger-strong font-medium">
-            Thao tác hủy buổi học không thể hoàn tác sau khi đã xác nhận.
-          </p>
-        </div>
-      ),
-      confirmText: 'Xác nhận hủy buổi học',
-      cancelText: 'Quay lại',
-      danger: true,
-      requireReason: true,
-      reasonLabel: 'Lý do hủy buổi học',
-      reasonPlaceholder: 'Ví dụ: Có việc bận đột xuất không thể sắp xếp lại lịch...',
-      minReasonLength: 5,
-      onConfirmReason: (val) => {
-        cancelReason = val;
-      },
-    });
+        ),
+        confirmText: 'Xác nhận hủy buổi học',
+        cancelText: 'Quay lại',
+        danger: true,
+        requireReason: true,
+        reasonLabel: 'Lý do hủy buổi học',
+        reasonPlaceholder: 'Ví dụ: Có việc bận đột xuất không thể sắp xếp lại lịch...',
+        minReasonLength: 5,
+        onConfirmReason: (val) => {
+          cancelReason = val;
+        },
+      });
 
-    if (!active.current || !ok || !cancelReason) return;
+      if (!active.current || !ok || !cancelReason) return;
 
-    try {
       setActionLoading(true);
       await sessionService.cancelSession(id, cancelReason);
       const stillActive = active.current;
@@ -348,6 +350,7 @@ function SessionDetailPage({ id }) {
       if (!active.current) return;
       toast.error(userFacingError(err, 'Chưa hủy được buổi học. Vui lòng tải lại lịch học rồi thử lại.'));
     } finally {
+      cancelSubmitting.current = false;
       setActionLoading(false);
     }
   };

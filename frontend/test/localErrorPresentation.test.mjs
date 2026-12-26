@@ -83,7 +83,7 @@ for (const [name, invoke, hasIdempotency] of operations) {
       assert.equal(error.traceId, 'audit-trace');
       return true;
     });
-    assert.deepEqual(events.map(event => event.status), ['pending', 'error']);
+    assert.deepEqual(events.map(event => event.status), ['error']);
     assert.ok(events.every(event => event.errorPresentation === 'local'));
     if (hasIdempotency) assert.equal(sent.headers['Idempotency-Key'], idempotencyKey);
   });

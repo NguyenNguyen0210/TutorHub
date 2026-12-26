@@ -52,6 +52,7 @@ export default function Messages() {
   const scrollToBottomRef = useRef(true);
   const currentConversationRef = useRef(activeConversationId);
   const sendIdempotencyKeysRef = useRef(new Map());
+  const sendingRef = useRef(false);
   const triggeredContactRef = useRef(null);
 
   const inboxFilters = useMemo(
@@ -228,6 +229,9 @@ export default function Messages() {
         [conversationId]: userFacingError(err, 'Chưa gửi được tin nhắn. Vui lòng thử lại.'),
       }));
     },
+    onSettled: () => {
+      sendingRef.current = false;
+    },
   });
 
   const draft = drafts[activeConversationId] || '';
@@ -237,7 +241,8 @@ export default function Messages() {
 
   const handleSend = (event) => {
     event?.preventDefault();
-    if (!draft.trim() || !activeConv || sendMutation.isPending || composerDisabled) return;
+    if (sendingRef.current || !draft.trim() || !activeConv || sendMutation.isPending || composerDisabled) return;
+    sendingRef.current = true;
     scrollToBottomRef.current = true;
     const trimmedContent = draft.trim();
     const idempotencyKey = getOrCreateDraftIdempotencyKey(sendIdempotencyKeysRef.current, {

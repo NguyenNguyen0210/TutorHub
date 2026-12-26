@@ -16,6 +16,7 @@ export default function CheckoutTopUpDialog({ open, onClose, shortfall, suggeste
   const [paymentUrl, setPaymentUrl] = useState(null);
   const [error, setError] = useState(null);
   const wasOpenRef = useRef(false);
+  const submittingRef = useRef(false);
   const runFinancial = useFinancialRequest();
 
   useEffect(() => {
@@ -29,12 +30,13 @@ export default function CheckoutTopUpDialog({ open, onClose, shortfall, suggeste
 
   const handleSubmit = async (event) => {
     event.preventDefault();
-    if (submitting || expired || !shortfall) return;
+    if (submittingRef.current || submitting || expired || !shortfall) return;
     const value = Number(amount);
     if (!isValidTopUp(value)) {
       setError(TOP_UP_ERROR);
       return;
     }
+    submittingRef.current = true;
     // Open during the user gesture so a bank redirect is not blocked as an async popup.
     const paymentTab = window.open('', '_blank');
     if (paymentTab) paymentTab.opener = null;
@@ -50,6 +52,7 @@ export default function CheckoutTopUpDialog({ open, onClose, shortfall, suggeste
       paymentTab?.close();
       setError(userFacingError(err, 'Không thể tạo yêu cầu nạp tiền. Vui lòng thử lại.'));
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };

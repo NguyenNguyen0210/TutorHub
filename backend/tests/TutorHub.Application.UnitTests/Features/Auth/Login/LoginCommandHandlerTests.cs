@@ -22,6 +22,7 @@ public class LoginCommandHandlerTests
     private readonly Mock<IAppDbContext> _contextMock = new();
     private readonly Mock<IPasswordHasher> _passwordHasherMock = new();
     private readonly Mock<IJwtService> _jwtServiceMock = new();
+    private readonly InMemoryLoginLockoutStore _lockoutStore = new(StubClock.Instance);
     private readonly LoginCommandHandler _handler;
 
     public LoginCommandHandlerTests()
@@ -37,8 +38,8 @@ public class LoginCommandHandlerTests
             StubClock.Instance,
             _passwordHasherMock.Object,
             authSessionService,
-            Microsoft.Extensions.Options.Options.Create(new AuthLockoutOptions()),
-            NoOpTransactionLock.Instance);
+            _lockoutStore,
+            Microsoft.Extensions.Options.Options.Create(new AuthLockoutOptions()));
     }
 
     [Fact]
@@ -109,8 +110,7 @@ public class LoginCommandHandlerTests
         ex.Which.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         ex.Which.Errors.Should().Contain("Invalid email or password.");
 
-        // Timing equalization: unknown emails still run a dummy hash check, without touching DB writes.
-        _passwordHasherMock.Verify(h => h.VerifyPassword("Password123!", LoginCommandHandler.DummyPasswordHash), Times.Once);
+        _passwordHasherMock.Verify(h => h.VerifyPassword(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
         _contextMock.Verify(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -140,11 +140,11 @@ public class LoginCommandHandlerTests
 
         _jwtServiceMock.Verify(j => j.GenerateAccessToken(It.IsAny<User>(), It.IsAny<Guid?>(), It.IsAny<Guid?>()), Times.Never);
 
-        // the failed attempt must be persisted before the exception is thrown,
-        // otherwise the lockout threshold could never be reached.
-        user.AccessFailedCount.Should().Be(1);
-        user.LockoutEndAt.Should().BeNull();
-        _contextMock.Verify(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+        // Failed attempts are tracked in Redis lockout store without writing to PostgreSQL Users.
+        var lockout = await _lockoutStore.GetStateAsync(user.Id);
+        lockout.AccessFailedCount.Should().Be(1);
+        lockout.LockoutEndAt.Should().BeNull();
+        _contextMock.Verify(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -215,7 +215,7 @@ public class LoginCommandHandlerTests
     {
         // Arrange
         var lockedUser = new UserBuilder().WithEmail("locked@example.com").Build();
-        lockedUser.LockoutEndAt = StubClock.Instance.UtcNow.AddMinutes(10);
+        _lockoutStore.SetState(lockedUser.Id, 0, StubClock.Instance.UtcNow.AddMinutes(10));
 
         _contextMock.Setup(c => c.Users)
             .Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { lockedUser }).Object);
@@ -228,9 +228,7 @@ public class LoginCommandHandlerTests
         var ex = await act.Should().ThrowAsync<UnauthorizedException>();
         ex.Which.Errors.Should().Contain("Invalid email or password.");
 
-        // Timing equalization: locked accounts verify against the dummy hash (never the real hash).
-        _passwordHasherMock.Verify(h => h.VerifyPassword("Password123!", LoginCommandHandler.DummyPasswordHash), Times.Once);
-        _passwordHasherMock.Verify(h => h.VerifyPassword(It.IsAny<string>(), lockedUser.PasswordHash), Times.Never);
+        _passwordHasherMock.Verify(h => h.VerifyPassword(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
         _jwtServiceMock.Verify(j => j.GenerateAccessToken(It.IsAny<User>(), It.IsAny<Guid?>(), It.IsAny<Guid?>()), Times.Never);
         _contextMock.Verify(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -241,8 +239,7 @@ public class LoginCommandHandlerTests
         // Arrange
         const string rawPassword = "SecurePassword123!";
         var user = new UserBuilder().WithEmail("expired-lockout@example.com").Build();
-        user.LockoutEndAt = StubClock.Instance.UtcNow.AddMinutes(-1);
-        user.AccessFailedCount = 2;
+        _lockoutStore.SetState(user.Id, 2, StubClock.Instance.UtcNow.AddMinutes(-1));
 
         var refreshTokensList = new List<RefreshToken>();
 
@@ -270,7 +267,8 @@ public class LoginCommandHandlerTests
 
         // Assert
         result.AccessToken.Should().Be("mocked-jwt-access-token");
-        user.AccessFailedCount.Should().Be(0);
-        user.LockoutEndAt.Should().BeNull();
+        var lockout = await _lockoutStore.GetStateAsync(user.Id);
+        lockout.AccessFailedCount.Should().Be(0);
+        lockout.LockoutEndAt.Should().BeNull();
     }
 }
