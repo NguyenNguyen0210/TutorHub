@@ -1,6 +1,12 @@
 import { create } from 'zustand';
 import api from '../../../shared/api/api.js';
-import { clearAuthStorage, loadPersistedAuth, persistLogin, updatePersistedUser } from './authPersistence.js';
+import {
+  AUTH_STORAGE_KEYS,
+  clearAuthStorage,
+  loadPersistedAuth,
+  persistLogin,
+  updatePersistedUser,
+} from './authPersistence.js';
 import { resolveSessionRevalidation } from './authSession.js';
 
 const {
@@ -125,4 +131,70 @@ export const useAuthStore = create((set, get) => ({
 
     throw new Error('Phản hồi đăng ký không hợp lệ từ máy chủ.');
   },
+
+  // Đồng bộ phiên đăng nhập & token vừa xoay từ các tab khác qua localStorage `storage` event.
+  syncFromStorage: (event) => {
+    if (event) {
+      if (event.storageArea && typeof localStorage !== 'undefined' && event.storageArea !== localStorage) {
+        return;
+      }
+      if (event.key !== null && !AUTH_STORAGE_KEYS.includes(event.key)) {
+        return;
+      }
+    }
+
+    const current = get();
+    // Tab đang dùng phiên riêng theo sessionStorage (không chọn ghi nhớ): không ghi đè từ localStorage.
+    if (current.isAuthenticated && !current.rememberMe) {
+      return;
+    }
+
+    const next = loadPersistedAuth({
+      local: typeof localStorage !== 'undefined' ? localStorage : null,
+      session: null,
+    });
+
+    if (!next.user || !next.accessToken) {
+      if (!current.isAuthenticated && !current.user && !current.accessToken && !current.refreshToken) {
+        return;
+      }
+      set({
+        user: null,
+        accessToken: null,
+        refreshToken: null,
+        rememberMe: false,
+        role: null,
+        isAuthenticated: false,
+      });
+      return;
+    }
+
+    const sameUser = current.user && JSON.stringify(current.user) === JSON.stringify(next.user);
+    const nextUser = sameUser ? current.user : next.user;
+
+    if (
+      nextUser === current.user &&
+      next.accessToken === current.accessToken &&
+      next.refreshToken === current.refreshToken &&
+      next.rememberMe === current.rememberMe &&
+      current.isAuthenticated
+    ) {
+      return;
+    }
+
+    set({
+      user: nextUser,
+      accessToken: next.accessToken,
+      refreshToken: next.refreshToken,
+      rememberMe: next.rememberMe,
+      role: nextUser.role,
+      isAuthenticated: true,
+    });
+  },
 }));
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (event) => {
+    useAuthStore.getState().syncFromStorage(event);
+  });
+}

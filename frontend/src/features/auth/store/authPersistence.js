@@ -89,8 +89,8 @@ export function persistLogin(userData, tokens, rememberMe, storages = defaultSto
   }
 
   safeSet(targetStorage, USER_KEY, JSON.stringify(userData));
-  safeSet(targetStorage, TOKEN_KEY, tokens.accessToken);
   if (tokens.refreshToken) {
     safeSet(targetStorage, REFRESH_KEY, tokens.refreshToken);
   }
+  safeSet(targetStorage, TOKEN_KEY, tokens.accessToken);
 }

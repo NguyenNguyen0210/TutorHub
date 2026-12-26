@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { API_BASE_URL } from '../config/constants.js';
 import { useAuthStore } from '../../features/auth/store/authStore.js';
-import { startRequestFeedback, finishRequestFeedback, timeoutMessage } from '../utils/requestFeedback.js';
+import { reportWriteError, timeoutMessage } from '../utils/requestFeedback.js';
 
 export function generateCorrelationId() {
   return `corr-${crypto.randomUUID()}`;
@@ -35,6 +35,21 @@ function kindForStatus(status) {
   return 'validation';
 }
 
+const GENERIC_ERROR_PATTERNS = [
+  'A business conflict or duplicate resource was detected',
+  'Validation failed',
+  'The requested resource could not be found',
+  'Request failed with status code',
+];
+
+function pickErrorMessage(message, errorsList) {
+  const isGeneric = !message || GENERIC_ERROR_PATTERNS.some((pattern) => message.includes(pattern));
+  if (isGeneric && errorsList.length > 0 && typeof errorsList[0] === 'string') {
+    return errorsList[0];
+  }
+  return message;
+}
+
 /** Chuẩn hoá lỗi axios/envelope thành ApiError (giữ errors[] + traceId của backend). */
 export function toApiError(error) {
   if (error instanceof ApiError) return error;
@@ -48,16 +63,7 @@ export function toApiError(error) {
   if (timedOut) msg = timeoutMessage(error.config);
   else if (!response && error?.code === 'ERR_NETWORK') msg = 'Kết nối bị gián đoạn. Chưa nhận được kết quả; hãy kiểm tra trạng thái trước khi gửi lại.';
 
-  const isGeneric =
-    !msg ||
-    msg.includes('A business conflict or duplicate resource was detected') ||
-    msg.includes('Validation failed') ||
-    msg.includes('The requested resource could not be found') ||
-    msg.includes('Request failed with status code');
-
-  if (isGeneric && errorsList.length > 0 && typeof errorsList[0] === 'string') {
-    msg = errorsList[0];
-  }
+  msg = pickErrorMessage(msg, errorsList);
 
   return new ApiError(msg, {
     status,
@@ -154,7 +160,6 @@ export async function refreshSessionToken() {
 api.interceptors.request.use(
   (config) => {
     const authState = useAuthStore.getState();
-    startRequestFeedback(config, authState.user?.id);
     if (!config._retry) {
       config._sessionUserId = getSessionUserId(authState);
       config._requestToken = authState.accessToken ?? null;
@@ -177,15 +182,11 @@ api.interceptors.response.use(
 
     if (resData && typeof resData.success === 'boolean') {
       if (resData.success) {
-        finishRequestFeedback(response.config);
         // Caller nhận thẳng payload; KHÔNG đọc thêm `.data` ở tầng service/page.
         return resData.data;
       }
       const errorsList = Array.isArray(resData.errors) ? resData.errors : [];
-      let msg = resData.message || 'Lỗi xử lý nghiệp vụ';
-      if ((!msg || msg.includes('Validation failed') || msg.includes('A business conflict')) && errorsList.length > 0) {
-        msg = errorsList[0];
-      }
+      const msg = pickErrorMessage(resData.message || 'Lỗi xử lý nghiệp vụ', errorsList);
       const error = new ApiError(msg, {
         status: response.status,
         errors: errorsList,
@@ -193,18 +194,17 @@ api.interceptors.response.use(
         traceId: resData.traceId ?? null,
         kind: 'business',
       });
-      finishRequestFeedback(response.config, error);
+      reportWriteError(response.config, error, response.config?._sessionUserId);
       return Promise.reject(error);
     }
 
-    finishRequestFeedback(response.config);
     return resData;
   },
   async (error) => {
     const originalRequest = error.config ?? {};
     const rejectWithFeedback = (failure) => {
       const publicError = toApiError(failure);
-      finishRequestFeedback(originalRequest, publicError);
+      reportWriteError(originalRequest, publicError, originalRequest._sessionUserId);
       return Promise.reject(publicError);
     };
 
