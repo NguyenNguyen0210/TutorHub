@@ -9,10 +9,12 @@ namespace TutorHub.Application.Features.Users.GetAdminUserById;
 public class GetAdminUserByIdQueryHandler : IRequestHandler<GetAdminUserByIdQuery, AdminUserDetailDto>
 {
     private readonly IAppDbContext _context;
+    private readonly ILoginLockoutStore _lockoutStore;
 
-    public GetAdminUserByIdQueryHandler(IAppDbContext context)
+    public GetAdminUserByIdQueryHandler(IAppDbContext context, ILoginLockoutStore lockoutStore)
     {
         _context = context;
+        _lockoutStore = lockoutStore;
     }
 
     public async Task<AdminUserDetailDto> Handle(GetAdminUserByIdQuery request, CancellationToken cancellationToken)
@@ -133,6 +135,8 @@ public class GetAdminUserByIdQueryHandler : IRequestHandler<GetAdminUserByIdQuer
             return new AdminUserDisciplineDto(a.Action, reason, a.AdminName, a.CreatedAt);
         }).ToList();
 
+        var lockout = await _lockoutStore.GetStateAsync(user.Id, cancellationToken);
+
         return new AdminUserDetailDto(
             Id: user.Id,
             Email: user.Email,
@@ -145,6 +149,6 @@ public class GetAdminUserByIdQueryHandler : IRequestHandler<GetAdminUserByIdQuer
             TutorProfile: tutorProfileDto,
             StudentProfile: studentProfileDto,
             RecentBookings: recentBookings
-        ) { AccessFailedCount = user.AccessFailedCount, LockoutEndAt = user.LockoutEndAt, DisciplineHistory = history };
+        ) { AccessFailedCount = lockout.AccessFailedCount, LockoutEndAt = lockout.LockoutEndAt, DisciplineHistory = history };
     }
 }

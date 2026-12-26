@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using TutorHub.Application.Abstractions.Auditing;
 using TutorHub.Application.Abstractions.Authentication;
+using TutorHub.Application.Abstractions.Caching;
 using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Abstractions.Idempotency;
 using TutorHub.Application.Abstractions.Time;
@@ -16,6 +17,7 @@ using TutorHub.Infrastructure.Email;
 using TutorHub.Infrastructure.Idempotency;
 using TutorHub.Infrastructure.Persistence;
 using TutorHub.Infrastructure.Persistence.Concurrency;
+using TutorHub.Infrastructure.Redis;
 using TutorHub.Infrastructure.Auditing;
 using TutorHub.Infrastructure.Time;
 using TutorHub.Infrastructure.Storage.CloudflareR2;
@@ -37,6 +39,8 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddSingleton<IClock, SystemClock>();
         services.AddSingleton<IPasswordHasher, BcryptPasswordHasher>();
         services.AddSingleton<IPasswordResetOtpStore, PasswordResetOtpStore>();
+        services.AddSingleton<ILoginLockoutStore, RedisLoginLockoutStore>();
+        services.AddSingleton<IRedisCache, RedisCache>();
 
         services.AddVnPayPayments();
         services.AddR2Storage();

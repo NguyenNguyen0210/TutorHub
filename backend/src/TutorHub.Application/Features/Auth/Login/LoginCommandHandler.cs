@@ -1,7 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Features.Auth.Common;
 using TutorHub.Application.Features.Auth.DTOs;
 using TutorHub.Application.Options;
@@ -11,15 +10,11 @@ namespace TutorHub.Application.Features.Auth.Login;
 
 public class LoginCommandHandler : IRequestHandler<LoginCommand, AuthResponseDto>
 {
-    // Valid BCrypt workFactor-12 hash used to equalize verification timing for
-    // unknown or already-locked accounts without acquiring a database lock.
-    public const string DummyPasswordHash = "$2a$12$R9h/cIPz0gi.URNNX3kh2OPST9/PgBkqquzi.Ss7KIUgO2t0jWMUW";
-
-    private readonly ITransactionLock _transactionLock;
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly IPasswordHasher _passwordHasher;
     private readonly AuthSessionService _authSessionService;
+    private readonly ILoginLockoutStore _lockoutStore;
     private readonly AuthLockoutOptions _lockout;
 
     public LoginCommandHandler(
@@ -27,14 +22,14 @@ public class LoginCommandHandler : IRequestHandler<LoginCommand, AuthResponseDto
         IClock clock,
         IPasswordHasher passwordHasher,
         AuthSessionService authSessionService,
-        IOptions<AuthLockoutOptions> lockoutOptions,
-        ITransactionLock transactionLock)
+        ILoginLockoutStore lockoutStore,
+        IOptions<AuthLockoutOptions> lockoutOptions)
     {
-        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
         _context = context;
         _clock = clock;
         _passwordHasher = passwordHasher;
         _authSessionService = authSessionService;
+        _lockoutStore = lockoutStore;
         _lockout = lockoutOptions.Value;
     }
 
@@ -43,57 +38,29 @@ public class LoginCommandHandler : IRequestHandler<LoginCommand, AuthResponseDto
         var normalizedEmail = request.Email.Trim().ToLowerInvariant();
         var now = _clock.UtcNow;
 
-        // 1. Read-only lookup and CPU-bound BCrypt verification OUTSIDE the DB transaction
-        // so PostgreSQL row locks are never held for ~250ms while hashing passwords.
-        var snapshot = await _context.Users
-            .AsNoTracking()
-            .Where(u => u.Email.ToLower() == normalizedEmail)
-            .Select(u => new { u.Id, u.PasswordHash, u.LockoutEndAt })
-            .FirstOrDefaultAsync(cancellationToken);
-
-        if (snapshot == null || (snapshot.LockoutEndAt.HasValue && snapshot.LockoutEndAt.Value > now))
-        {
-            _passwordHasher.VerifyPassword(request.Password, DummyPasswordHash);
-            throw new UnauthorizedException("Invalid email or password.");
-        }
-
-        var isPasswordValid = _passwordHasher.VerifyPassword(request.Password, snapshot.PasswordHash);
-
-        // 2. Short critical section: lock the user row only for lockout accounting / token persistence.
-        await using var transaction = await _transactionLock.BeginTransactionAsync(_context, cancellationToken);
-
-        await _transactionLock.LockRowAsync(
-            _context,
-            $"SELECT 1 FROM \"Users\" WHERE \"Id\" = {snapshot.Id} FOR UPDATE",
-            cancellationToken);
-
         var user = await _context.Users
             .Include(u => u.TutorProfile)
             .Include(u => u.StudentProfile)
-            .FirstOrDefaultAsync(u => u.Id == snapshot.Id, cancellationToken);
+            .FirstOrDefaultAsync(u => u.Email.ToLower() == normalizedEmail, cancellationToken);
 
-        now = _clock.UtcNow;
-
-        if (user == null || user.IsLockedOut(now))
+        if (user is null)
         {
             throw new UnauthorizedException("Invalid email or password.");
         }
 
-        // Re-verify if password changed concurrently while hashing outside the lock.
-        if (!string.Equals(user.PasswordHash, snapshot.PasswordHash, StringComparison.Ordinal))
+        var lockoutState = await _lockoutStore.GetStateAsync(user.Id, cancellationToken);
+        if (lockoutState.IsLockedOut(now))
         {
-            isPasswordValid = _passwordHasher.VerifyPassword(request.Password, user.PasswordHash);
+            throw new UnauthorizedException("Invalid email or password.");
         }
 
-        if (!isPasswordValid)
+        if (!_passwordHasher.VerifyPassword(request.Password, user.PasswordHash))
         {
-            user.RegisterFailedLogin(now, _lockout.MaxFailedAttempts, TimeSpan.FromMinutes(_lockout.LockoutMinutes));
-
-            // Persist BEFORE throwing: otherwise the failed attempt is silently lost
-            // and the lockout threshold could never be reached.
-            await _context.SaveChangesAsync(cancellationToken);
-            if (transaction != null)
-                await transaction.CommitAsync(cancellationToken);
+            await _lockoutStore.RecordFailureAsync(
+                user.Id,
+                _lockout.MaxFailedAttempts,
+                TimeSpan.FromMinutes(_lockout.LockoutMinutes),
+                cancellationToken);
 
             throw new UnauthorizedException("Invalid email or password.");
         }
@@ -108,18 +75,10 @@ public class LoginCommandHandler : IRequestHandler<LoginCommand, AuthResponseDto
             throw new UnauthorizedException("Your account has been banned.");
         }
 
-        // Successful authentication clears the brute-force counters. It is
-        // persisted by the same SaveChangesAsync that stores the new refresh token.
-        if (user.AccessFailedCount > 0 || user.LockoutEndAt.HasValue)
-        {
-            user.ResetFailedLogin();
-        }
-
         var response = _authSessionService.CreateSession(user, now);
 
         await _context.SaveChangesAsync(cancellationToken);
-        if (transaction != null)
-            await transaction.CommitAsync(cancellationToken);
+        await _lockoutStore.ResetAsync(user.Id, cancellationToken);
 
         return response;
     }

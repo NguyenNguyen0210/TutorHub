@@ -31,7 +31,7 @@ public class RestoreCategoryCommandHandlerTests
     public async Task Handle_WhenCategoryNotFound_ThrowsNotFoundException()
     {
         var (context, currentUser, auditLogMock) = CreateTestEnv();
-        var handler = new RestoreCategoryCommandHandler(context, currentUser, auditLogMock.Object);
+        var handler = new RestoreCategoryCommandHandler(context, currentUser, auditLogMock.Object, NoOpRedisCache.Instance);
 
         var act = () => handler.Handle(new RestoreCategoryCommand(Guid.NewGuid()), CancellationToken.None);
 
@@ -46,7 +46,7 @@ public class RestoreCategoryCommandHandlerTests
         context.Categories.Add(activeCategory);
         await context.SaveChangesAsync();
 
-        var handler = new RestoreCategoryCommandHandler(context, currentUser, auditLogMock.Object);
+        var handler = new RestoreCategoryCommandHandler(context, currentUser, auditLogMock.Object, NoOpRedisCache.Instance);
         var act = () => handler.Handle(new RestoreCategoryCommand(activeCategory.Id), CancellationToken.None);
 
         await act.Should().ThrowAsync<ConflictException>()
@@ -78,7 +78,7 @@ public class RestoreCategoryCommandHandlerTests
         context.Categories.AddRange(deletedCategory, activeCategory);
         await context.SaveChangesAsync();
 
-        var handler = new RestoreCategoryCommandHandler(context, currentUser, auditLogMock.Object);
+        var handler = new RestoreCategoryCommandHandler(context, currentUser, auditLogMock.Object, NoOpRedisCache.Instance);
         var act = () => handler.Handle(new RestoreCategoryCommand(deletedCategory.Id), CancellationToken.None);
 
         await act.Should().ThrowAsync<ConflictException>()
@@ -121,7 +121,7 @@ public class RestoreCategoryCommandHandlerTests
         context.Categories.Add(deletedCategory);
         await context.SaveChangesAsync();
 
-        var handler = new RestoreCategoryCommandHandler(context, currentUser, auditLogMock.Object);
+        var handler = new RestoreCategoryCommandHandler(context, currentUser, auditLogMock.Object, NoOpRedisCache.Instance);
 
         // Act
         var result = await handler.Handle(new RestoreCategoryCommand(deletedCategory.Id), CancellationToken.None);
@@ -169,7 +169,7 @@ public class RestoreCategoryCommandHandlerTests
         context.Categories.AddRange(deletedCategory, activeCategory);
         await context.SaveChangesAsync();
 
-        var handler = new RestoreCategoryCommandHandler(context, currentUser, auditLogMock.Object);
+        var handler = new RestoreCategoryCommandHandler(context, currentUser, auditLogMock.Object, NoOpRedisCache.Instance);
         var act = () => handler.Handle(new RestoreCategoryCommand(deletedCategory.Id), CancellationToken.None);
 
         await act.Should().ThrowAsync<ConflictException>()

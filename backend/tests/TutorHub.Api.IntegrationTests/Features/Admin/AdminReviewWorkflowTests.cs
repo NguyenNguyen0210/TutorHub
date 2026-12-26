@@ -303,9 +303,9 @@ public class AdminUserReviewTests(IntegrationWebApplicationFactory factory) : In
     {
         var (_, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
         var (student, _, _) = await SeedHelper.SeedMarketplaceAsync(Db, tutor, admin.Id);
-        student.AccessFailedCount = 2;
-        student.LockoutEndAt = DateTime.UtcNow.AddMinutes(10);
-        await Db.SaveChangesAsync();
+        var lockoutStore = Scope.ServiceProvider.GetRequiredService<TutorHub.Application.Abstractions.Authentication.ILoginLockoutStore>();
+        await lockoutStore.RecordFailureAsync(student.Id, maxFailedAttempts: 5, lockoutDuration: TimeSpan.FromMinutes(15));
+        await lockoutStore.RecordFailureAsync(student.Id, maxFailedAttempts: 5, lockoutDuration: TimeSpan.FromMinutes(15));
         SetCurrentUser(admin.Id, UserRole.Admin);
         var counts = await SendAsync(new GetAdminUserSummaryQuery());
         counts.Total.Should().Be(counts.Active + counts.Suspended + counts.Banned);
@@ -313,7 +313,7 @@ public class AdminUserReviewTests(IntegrationWebApplicationFactory factory) : In
         found.Items.Should().ContainSingle(u => u.Id == student.Id);
         var before = await SendAsync(new GetAdminUserByIdQuery(student.Id));
         before.AccessFailedCount.Should().Be(2);
-        before.LockoutEndAt.Should().NotBeNull();
+        before.LockoutEndAt.Should().BeNull();
         before.DisciplineHistory.Should().BeEmpty();
         await SendAsync(new SuspendUserCommand(student.Id, "Reviewed inappropriate conduct with supporting evidence."));
         var detail = await SendAsync(new GetAdminUserByIdQuery(student.Id));

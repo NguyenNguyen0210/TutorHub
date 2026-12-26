@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Abstractions.Auditing;
+using TutorHub.Application.Abstractions.Caching;
 using TutorHub.Application.Features.Categories.DTOs;
 
 namespace TutorHub.Application.Features.Categories.RestoreCategory;
@@ -10,15 +11,18 @@ public class RestoreCategoryCommandHandler : IRequestHandler<RestoreCategoryComm
     private readonly IAppDbContext _context;
     private readonly ICurrentUserService _currentUserService;
     private readonly IAuditLogService _auditLogService;
+    private readonly IRedisCache _cache;
 
     public RestoreCategoryCommandHandler(
         IAppDbContext context,
         ICurrentUserService currentUserService,
-        IAuditLogService auditLogService)
+        IAuditLogService auditLogService,
+        IRedisCache cache)
     {
         _context = context;
         _currentUserService = currentUserService;
         _auditLogService = auditLogService;
+        _cache = cache;
     }
 
     public async Task<AdminCategoryDto> Handle(RestoreCategoryCommand request, CancellationToken cancellationToken)
@@ -68,6 +72,8 @@ public class RestoreCategoryCommandHandler : IRequestHandler<RestoreCategoryComm
         {
             throw new ConflictException($"An active category with the name '{category.Name}' already exists. Please resolve the naming conflict before restoring.");
         }
+
+        await _cache.RemoveAsync(CatalogCacheKeys.All);
 
         return new AdminCategoryDto(
             category.Id,

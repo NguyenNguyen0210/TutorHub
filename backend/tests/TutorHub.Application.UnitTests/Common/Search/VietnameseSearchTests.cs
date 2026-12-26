@@ -84,7 +84,7 @@ public class VietnameseSearchTests
         context.Subjects.Add(new Subject { Id = Guid.NewGuid(), Name = "Vật lý", CategoryId = category.Id });
         await context.SaveChangesAsync();
 
-        var handler = new GetPublicSubjectsQueryHandler(context);
+        var handler = new GetPublicSubjectsQueryHandler(context, NoOpRedisCache.Instance);
         var result = await handler.Handle(new GetPublicSubjectsQuery(Search: "toan"), CancellationToken.None);
 
         result.Items.Select(i => i.Name).Should().Contain("Toán học");
@@ -100,7 +100,7 @@ public class VietnameseSearchTests
         context.Subjects.Add(new Subject { Id = Guid.NewGuid(), Name = "Toán học", CategoryId = category.Id });
         await context.SaveChangesAsync();
 
-        var handler = new GetPublicSubjectsQueryHandler(context);
+        var handler = new GetPublicSubjectsQueryHandler(context, NoOpRedisCache.Instance);
         var result = await handler.Handle(new GetPublicSubjectsQuery(Search: "TOÁN"), CancellationToken.None);
 
         result.Items.Should().ContainSingle().Which.Name.Should().Be("Toán học");
@@ -116,7 +116,7 @@ public class VietnameseSearchTests
         context.Subjects.Add(new Subject { Id = Guid.NewGuid(), Name = "Vật lý", CategoryId = category.Id });
         await context.SaveChangesAsync();
 
-        var handler = new GetPublicSubjectsQueryHandler(context);
+        var handler = new GetPublicSubjectsQueryHandler(context, NoOpRedisCache.Instance);
         var result = await handler.Handle(new GetPublicSubjectsQuery(Search: "   "), CancellationToken.None);
 
         result.Items.Should().HaveCount(2);
@@ -237,7 +237,7 @@ public class VietnameseSearchTests
         context.Subjects.Add(new Subject { Id = Guid.NewGuid(), Name = "100% chính hãng", CategoryId = category.Id });
         await context.SaveChangesAsync();
 
-        var handler = new GetPublicSubjectsQueryHandler(context);
+        var handler = new GetPublicSubjectsQueryHandler(context, NoOpRedisCache.Instance);
         var result = await handler.Handle(new GetPublicSubjectsQuery(Search: "100%"), CancellationToken.None);
 
         result.Items.Select(i => i.Name).Should().Contain("100% chính hãng");
@@ -254,7 +254,7 @@ public class VietnameseSearchTests
         context.Subjects.Add(new Subject { Id = Guid.NewGuid(), Name = "axb", CategoryId = category.Id });
         await context.SaveChangesAsync();
 
-        var handler = new GetPublicSubjectsQueryHandler(context);
+        var handler = new GetPublicSubjectsQueryHandler(context, NoOpRedisCache.Instance);
         var result = await handler.Handle(new GetPublicSubjectsQuery(Search: "a_b"), CancellationToken.None);
 
         result.Items.Should().ContainSingle().Which.Name.Should().Be("a_b");

@@ -1,6 +1,8 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Abstractions.Auditing;
+using TutorHub.Application.Abstractions.Caching;
+using TutorHub.Application.Features.Categories;
 using TutorHub.Domain.Enums;
 
 namespace TutorHub.Application.Features.Subjects.DeleteSubject;
@@ -11,17 +13,20 @@ public class DeleteSubjectCommandHandler : IRequestHandler<DeleteSubjectCommand,
     private readonly ICurrentUserService _currentUserService;
     private readonly IAuditLogService _auditLogService;
     private readonly IClock _clock;
+    private readonly IRedisCache _cache;
 
     public DeleteSubjectCommandHandler(
         IAppDbContext context,
         ICurrentUserService currentUserService,
         IAuditLogService auditLogService,
-        IClock clock)
+        IClock clock,
+        IRedisCache cache)
     {
         _context = context;
         _currentUserService = currentUserService;
         _auditLogService = auditLogService;
         _clock = clock;
+        _cache = cache;
     }
 
     public async Task<Unit> Handle(DeleteSubjectCommand request, CancellationToken cancellationToken)
@@ -67,6 +72,7 @@ public class DeleteSubjectCommandHandler : IRequestHandler<DeleteSubjectCommand,
             cancellationToken: cancellationToken);
 
         await _context.SaveChangesAsync(cancellationToken);
+        await _cache.RemoveAsync(CatalogCacheKeys.All);
 
         return Unit.Value;
     }

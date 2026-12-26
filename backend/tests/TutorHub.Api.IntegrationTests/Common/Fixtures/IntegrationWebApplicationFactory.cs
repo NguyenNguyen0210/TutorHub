@@ -100,6 +100,7 @@ public class IntegrationWebApplicationFactory : WebApplicationFactory<Program>
             {
                 ["ConnectionStrings:DefaultConnection"] = IntegrationConnectionString,
                 ["ConnectionStrings:Redis"] = Environment.GetEnvironmentVariable("ConnectionStrings__Redis") ?? "localhost:6379",
+                ["Redis:InstanceName"] = $"tutorhub-it-{Guid.NewGuid():N}:",
                 ["Cors:AllowedOrigins"] = "http://localhost:5173",
                 ["PlatformFee:Rate"] = "0.10",
                 ["Jwt:Secret"] = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),

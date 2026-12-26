@@ -1,5 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using TutorHub.Application.Abstractions.Caching;
 using TutorHub.Application.Features.Categories.DTOs;
 
 namespace TutorHub.Application.Features.Categories.UpdateCategory;
@@ -7,10 +8,12 @@ namespace TutorHub.Application.Features.Categories.UpdateCategory;
 public class UpdateCategoryCommandHandler : IRequestHandler<UpdateCategoryCommand, AdminCategoryDto>
 {
     private readonly IAppDbContext _context;
+    private readonly IRedisCache _cache;
 
-    public UpdateCategoryCommandHandler(IAppDbContext context)
+    public UpdateCategoryCommandHandler(IAppDbContext context, IRedisCache cache)
     {
         _context = context;
+        _cache = cache;
     }
 
     public async Task<AdminCategoryDto> Handle(UpdateCategoryCommand request, CancellationToken cancellationToken)
@@ -46,6 +49,8 @@ public class UpdateCategoryCommandHandler : IRequestHandler<UpdateCategoryComman
         {
             throw new ConflictException("Category name already exists.");
         }
+
+        await _cache.RemoveAsync(CatalogCacheKeys.All);
 
         return new AdminCategoryDto(
             category.Id,

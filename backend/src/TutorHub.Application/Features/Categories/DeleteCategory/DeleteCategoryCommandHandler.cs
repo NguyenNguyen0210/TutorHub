@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Abstractions.Auditing;
+using TutorHub.Application.Abstractions.Caching;
 
 namespace TutorHub.Application.Features.Categories.DeleteCategory;
 
@@ -10,17 +11,20 @@ public class DeleteCategoryCommandHandler : IRequestHandler<DeleteCategoryComman
     private readonly ICurrentUserService _currentUserService;
     private readonly IAuditLogService _auditLogService;
     private readonly IClock _clock;
+    private readonly IRedisCache _cache;
 
     public DeleteCategoryCommandHandler(
         IAppDbContext context,
         ICurrentUserService currentUserService,
         IAuditLogService auditLogService,
-        IClock clock)
+        IClock clock,
+        IRedisCache cache)
     {
         _context = context;
         _currentUserService = currentUserService;
         _auditLogService = auditLogService;
         _clock = clock;
+        _cache = cache;
     }
 
     public async Task<Unit> Handle(DeleteCategoryCommand request, CancellationToken cancellationToken)
@@ -53,6 +57,7 @@ public class DeleteCategoryCommandHandler : IRequestHandler<DeleteCategoryComman
             cancellationToken: cancellationToken);
 
         await _context.SaveChangesAsync(cancellationToken);
+        await _cache.RemoveAsync(CatalogCacheKeys.All);
 
         return Unit.Value;
     }

@@ -31,7 +31,7 @@ public class RestoreSubjectCommandHandlerTests
     public async Task Handle_WhenSubjectNotFound_ThrowsNotFoundException()
     {
         var (context, currentUser, auditLogMock) = CreateTestEnv();
-        var handler = new RestoreSubjectCommandHandler(context, currentUser, auditLogMock.Object);
+        var handler = new RestoreSubjectCommandHandler(context, currentUser, auditLogMock.Object, NoOpRedisCache.Instance);
 
         var act = () => handler.Handle(new RestoreSubjectCommand(Guid.NewGuid()), CancellationToken.None);
 
@@ -49,7 +49,7 @@ public class RestoreSubjectCommandHandlerTests
         context.Subjects.Add(activeSubject);
         await context.SaveChangesAsync();
 
-        var handler = new RestoreSubjectCommandHandler(context, currentUser, auditLogMock.Object);
+        var handler = new RestoreSubjectCommandHandler(context, currentUser, auditLogMock.Object, NoOpRedisCache.Instance);
         var act = () => handler.Handle(new RestoreSubjectCommand(activeSubject.Id), CancellationToken.None);
 
         await act.Should().ThrowAsync<ConflictException>()
@@ -81,7 +81,7 @@ public class RestoreSubjectCommandHandlerTests
         context.Subjects.Add(deletedSubject);
         await context.SaveChangesAsync();
 
-        var handler = new RestoreSubjectCommandHandler(context, currentUser, auditLogMock.Object);
+        var handler = new RestoreSubjectCommandHandler(context, currentUser, auditLogMock.Object, NoOpRedisCache.Instance);
         var act = () => handler.Handle(new RestoreSubjectCommand(deletedSubject.Id), CancellationToken.None);
 
         await act.Should().ThrowAsync<ConflictException>()
@@ -114,7 +114,7 @@ public class RestoreSubjectCommandHandlerTests
         context.Subjects.AddRange(deletedSubject, activeDuplicateSubject);
         await context.SaveChangesAsync();
 
-        var handler = new RestoreSubjectCommandHandler(context, currentUser, auditLogMock.Object);
+        var handler = new RestoreSubjectCommandHandler(context, currentUser, auditLogMock.Object, NoOpRedisCache.Instance);
         var act = () => handler.Handle(new RestoreSubjectCommand(deletedSubject.Id), CancellationToken.None);
 
         await act.Should().ThrowAsync<ConflictException>()
@@ -161,7 +161,7 @@ public class RestoreSubjectCommandHandlerTests
         context.Subjects.Add(deletedSubject);
         await context.SaveChangesAsync();
 
-        var handler = new RestoreSubjectCommandHandler(context, currentUser, auditLogMock.Object);
+        var handler = new RestoreSubjectCommandHandler(context, currentUser, auditLogMock.Object, NoOpRedisCache.Instance);
 
         // Act
         var result = await handler.Handle(new RestoreSubjectCommand(deletedSubject.Id), CancellationToken.None);
@@ -213,7 +213,7 @@ public class RestoreSubjectCommandHandlerTests
         context.Subjects.AddRange(deletedSubject, activeDuplicateSubject);
         await context.SaveChangesAsync();
 
-        var handler = new RestoreSubjectCommandHandler(context, currentUser, auditLogMock.Object);
+        var handler = new RestoreSubjectCommandHandler(context, currentUser, auditLogMock.Object, NoOpRedisCache.Instance);
         var act = () => handler.Handle(new RestoreSubjectCommand(deletedSubject.Id), CancellationToken.None);
 
         await act.Should().ThrowAsync<ConflictException>()

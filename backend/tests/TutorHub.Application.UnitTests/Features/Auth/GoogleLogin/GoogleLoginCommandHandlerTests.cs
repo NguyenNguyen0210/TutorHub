@@ -21,6 +21,7 @@ public class GoogleLoginCommandHandlerTests
     private readonly Mock<IPasswordHasher> _passwordHasherMock = new();
     private readonly Mock<IJwtService> _jwtServiceMock = new();
     private readonly Mock<IGoogleTokenVerifier> _verifierMock = new();
+    private readonly InMemoryLoginLockoutStore _lockoutStore = new(StubClock.Instance);
 
     private readonly List<User> _users = [];
     private readonly List<StudentProfile> _studentProfiles = [];
@@ -57,7 +58,8 @@ public class GoogleLoginCommandHandlerTests
             StubClock.Instance,
             _passwordHasherMock.Object,
             authSessionService,
-            _verifierMock.Object);
+            _verifierMock.Object,
+            _lockoutStore);
     }
 
     [Fact]
@@ -123,7 +125,7 @@ public class GoogleLoginCommandHandlerTests
     public async Task ReturningLinkedUser_AuthenticatesBySubAndResetsFailedLogin()
     {
         var user = new UserBuilder().WithEmail("linked@example.com").WithRole(UserRole.Student).Build();
-        user.AccessFailedCount = 2;
+        _lockoutStore.SetState(user.Id, 2);
         _users.Add(user);
 
         var link = new ExternalLogin
@@ -147,7 +149,7 @@ public class GoogleLoginCommandHandlerTests
         _email.Sent.Should().BeEmpty();
 
         result.User.Id.Should().Be(user.Id);
-        user.AccessFailedCount.Should().Be(0);
+        (await _lockoutStore.GetStateAsync(user.Id)).AccessFailedCount.Should().Be(0);
         _users.Should().HaveCount(1);
         _externalLogins.Should().HaveCount(1);
     }

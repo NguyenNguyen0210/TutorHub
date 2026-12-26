@@ -20,6 +20,7 @@ public class LinkGoogleAccountCommandHandlerTests
     private readonly Mock<IPasswordHasher> _passwordHasherMock = new();
     private readonly Mock<IJwtService> _jwtServiceMock = new();
     private readonly Mock<IGoogleTokenVerifier> _verifierMock = new();
+    private readonly InMemoryLoginLockoutStore _lockoutStore = new(StubClock.Instance);
 
     private readonly List<User> _users = [];
     private readonly List<ExternalLogin> _externalLogins = [];
@@ -49,6 +50,7 @@ public class LinkGoogleAccountCommandHandlerTests
             _passwordHasherMock.Object,
             authSessionService,
             _verifierMock.Object,
+            _lockoutStore,
             Microsoft.Extensions.Options.Options.Create(new AuthLockoutOptions()));
     }
 
@@ -57,7 +59,7 @@ public class LinkGoogleAccountCommandHandlerTests
     {
         var user = new UserBuilder().WithEmail("local@example.com").WithRole(UserRole.Student).Build();
         user.PasswordHash = "$2a$12$existing-password-hash";
-        user.AccessFailedCount = 2;
+        _lockoutStore.SetState(user.Id, 2);
         _users.Add(user);
 
         _verifierMock.Setup(v => v.VerifyAsync("id-token", It.IsAny<CancellationToken>()))
@@ -68,7 +70,7 @@ public class LinkGoogleAccountCommandHandlerTests
 
         result.AccessToken.Should().Be("jwt-access");
         user.PasswordHash.Should().Be("$2a$12$existing-password-hash");
-        user.AccessFailedCount.Should().Be(0);
+        (await _lockoutStore.GetStateAsync(user.Id)).AccessFailedCount.Should().Be(0);
         _externalLogins.Should().ContainSingle(l => l.UserId == user.Id && l.ProviderUserId == "sub-123");
         _refreshTokens.Should().ContainSingle();
     }
@@ -86,9 +88,10 @@ public class LinkGoogleAccountCommandHandlerTests
         var act = () => _handler.Handle(new LinkGoogleAccountCommand("id-token", "WrongPass"), CancellationToken.None);
 
         await act.Should().ThrowAsync<UnauthorizedException>();
-        user.AccessFailedCount.Should().Be(1);
+        (await _lockoutStore.GetStateAsync(user.Id)).AccessFailedCount.Should().Be(1);
         _externalLogins.Should().BeEmpty();
         _refreshTokens.Should().BeEmpty();
+        _contextMock.Verify(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

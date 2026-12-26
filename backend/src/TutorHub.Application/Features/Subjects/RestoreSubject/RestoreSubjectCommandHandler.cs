@@ -1,6 +1,8 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Abstractions.Auditing;
+using TutorHub.Application.Abstractions.Caching;
+using TutorHub.Application.Features.Categories;
 using TutorHub.Application.Features.Subjects.DTOs;
 
 namespace TutorHub.Application.Features.Subjects.RestoreSubject;
@@ -10,15 +12,18 @@ public class RestoreSubjectCommandHandler : IRequestHandler<RestoreSubjectComman
     private readonly IAppDbContext _context;
     private readonly ICurrentUserService _currentUserService;
     private readonly IAuditLogService _auditLogService;
+    private readonly IRedisCache _cache;
 
     public RestoreSubjectCommandHandler(
         IAppDbContext context,
         ICurrentUserService currentUserService,
-        IAuditLogService auditLogService)
+        IAuditLogService auditLogService,
+        IRedisCache cache)
     {
         _context = context;
         _currentUserService = currentUserService;
         _auditLogService = auditLogService;
+        _cache = cache;
     }
 
     public async Task<AdminSubjectDto> Handle(RestoreSubjectCommand request, CancellationToken cancellationToken)
@@ -86,6 +91,8 @@ public class RestoreSubjectCommandHandler : IRequestHandler<RestoreSubjectComman
         {
             throw new ConflictException($"An active subject with the name '{subject.Name}' already exists in this category.");
         }
+
+        await _cache.RemoveAsync(CatalogCacheKeys.All);
 
         var tutorsCount = await _context.TutorSubjects
             .CountAsync(ts => ts.SubjectId == subject.Id, cancellationToken);

@@ -32,7 +32,7 @@ public class DeleteCategoryCommandHandlerTests
     {
         // Arrange
         var (context, currentUser, auditLogMock) = CreateTestEnv();
-        var handler = new DeleteCategoryCommandHandler(context, currentUser, auditLogMock.Object, StubClock.Instance);
+        var handler = new DeleteCategoryCommandHandler(context, currentUser, auditLogMock.Object, StubClock.Instance, NoOpRedisCache.Instance);
         var command = new DeleteCategoryCommand(Guid.NewGuid());
 
         // Act
@@ -55,7 +55,7 @@ public class DeleteCategoryCommandHandlerTests
         context.Subjects.Add(activeSubject);
         await context.SaveChangesAsync();
 
-        var handler = new DeleteCategoryCommandHandler(context, currentUser, auditLogMock.Object, StubClock.Instance);
+        var handler = new DeleteCategoryCommandHandler(context, currentUser, auditLogMock.Object, StubClock.Instance, NoOpRedisCache.Instance);
         var command = new DeleteCategoryCommand(category.Id);
 
         // Act
@@ -88,7 +88,7 @@ public class DeleteCategoryCommandHandlerTests
         await context.SaveChangesAsync();
 
         var fixedNow = new DateTime(2030, 7, 1, 10, 0, 0, DateTimeKind.Utc);
-        var handler = new DeleteCategoryCommandHandler(context, currentUser, auditLogMock.Object, new StubClock(fixedNow));
+        var handler = new DeleteCategoryCommandHandler(context, currentUser, auditLogMock.Object, new StubClock(fixedNow), NoOpRedisCache.Instance);
         var command = new DeleteCategoryCommand(category.Id);
 
         // Act

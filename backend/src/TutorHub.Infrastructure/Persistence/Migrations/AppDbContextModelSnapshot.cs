@@ -205,12 +205,12 @@ namespace TutorHub.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("StudentProfileId", "Id")
+                        .HasDatabaseName("IX_Conversations_Student");
+
                     b.HasIndex("StudentProfileId", "TutorProfileId")
                         .IsUnique()
                         .HasDatabaseName("IX_Conversations_Participants");
-
-                    b.HasIndex("StudentProfileId", "Id")
-                        .HasDatabaseName("IX_Conversations_Student");
 
                     b.HasIndex("TutorProfileId", "Id")
                         .HasDatabaseName("IX_Conversations_Tutor");
@@ -1446,6 +1446,7 @@ namespace TutorHub.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<string>("Status")
+                        .IsConcurrencyToken()
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
@@ -1730,11 +1731,6 @@ namespace TutorHub.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
-                    b.Property<int>("AccessFailedCount")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer")
-                        .HasDefaultValue(0);
-
                     b.Property<string>("AvatarUrl")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
@@ -1751,9 +1747,6 @@ namespace TutorHub.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
-
-                    b.Property<DateTime?>("LockoutEndAt")
-                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("PasswordHash")
                         .IsRequired()
@@ -1778,10 +1771,7 @@ namespace TutorHub.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("Users", t =>
-                        {
-                            t.HasCheckConstraint("CK_User_NonNegativeFailedLogins", "\"AccessFailedCount\" >= 0");
-                        });
+                    b.ToTable("Users");
                 });
 
             modelBuilder.Entity("TutorHub.Domain.Entities.Wallet", b =>
@@ -1998,6 +1988,7 @@ namespace TutorHub.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Status")
+                        .IsConcurrencyToken()
                         .IsRequired()
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
