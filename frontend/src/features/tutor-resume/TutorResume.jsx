@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import api from '@/shared/api/api';
@@ -18,6 +18,7 @@ export default function TutorResume() {
   const [edit, setEdit] = useState(null);
   const [study, setStudy] = useState('Studying');
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const toast = useToast();
   const work = kind === 'experiences';
   const education = kind === 'educations';
@@ -34,7 +35,8 @@ export default function TutorResume() {
     </label>;
   }
   async function mutate(fn, message) {
-    if (busy) return;
+    if (busyRef.current || busy) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       await fn();
@@ -43,10 +45,14 @@ export default function TutorResume() {
       await query.refetch();
     } catch (e) {
       toast.error(e.message || 'Chưa thể lưu thay đổi.');
-    } finally { setBusy(false); }
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
   }
   function submit(event) {
     event.preventDefault();
+    if (busyRef.current || busy) return;
     const values = Object.fromEntries(new FormData(event.currentTarget));
     if (work && values.endDate && values.endDate < values.startDate) return toast.error('Ngày kết thúc phải sau ngày bắt đầu.');
     if (education && study !== 'Studying' && Number(values.endYear) < Number(values.startYear)) return toast.error('Năm kết thúc không hợp lệ.');
@@ -60,6 +66,7 @@ export default function TutorResume() {
     }, work ? 'Đã lưu kinh nghiệm.' : 'Đã gửi yêu cầu xét duyệt.');
   }
   function remove(item) {
+    if (busyRef.current || busy) return;
     if (!window.confirm('Gỡ mục này khỏi hồ sơ của bạn?')) return;
     const path = work ? 'experiences' : 'qualifications/' + kind;
     mutate(() => api.delete(base + '/' + path + '/' + item.id), 'Đã gỡ mục.');

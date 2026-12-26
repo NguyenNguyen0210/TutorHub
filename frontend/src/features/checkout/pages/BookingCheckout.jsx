@@ -39,6 +39,7 @@ export default function BookingCheckout() {
   const [isExpired, setIsExpired] = useState(false);
   const [topUpOpen, setTopUpOpen] = useState(false);
   const handledPaidRef = useRef(false);
+  const paymentLockRef = useRef(false);
 
   const bookingQuery = useQuery({
     queryKey: bookingKeys.detail(userId, id),
@@ -163,6 +164,7 @@ export default function BookingCheckout() {
   };
 
   const handlePayWallet = async () => {
+    if (paymentLockRef.current || loading) return;
     if (isExpired || hasBookingExpired(booking)) {
       setIsExpired(true);
       toast.error('Đơn giữ chỗ đã hết hạn. Vui lòng tạo lại đơn hàng mới.');
@@ -173,6 +175,7 @@ export default function BookingCheckout() {
       return;
     }
     const ownerId = userId;
+    paymentLockRef.current = true;
     try {
       setPaymentError(null);
 
@@ -184,15 +187,19 @@ export default function BookingCheckout() {
       navigate('/student/dashboard');
     } catch (err) {
       setPaymentError(userFacingError(err, "Không thể thanh toán từ Ví học viên."));
+    } finally {
+      paymentLockRef.current = false;
     }
   };
 
   const handlePayVNPay = async () => {
+    if (paymentLockRef.current || loading) return;
     if (isExpired || hasBookingExpired(booking)) {
       setIsExpired(true);
       toast.error('Đơn giữ chỗ đã hết hạn. Vui lòng tạo lại đơn hàng mới.');
       return;
     }
+    paymentLockRef.current = true;
     try {
       setPaymentError(null);
 
@@ -201,6 +208,8 @@ export default function BookingCheckout() {
       window.location.href = redirect.paymentUrl;
     } catch (err) {
       setPaymentError(userFacingError(err, "Không tạo được đường dẫn thanh toán VNPAY."));
+    } finally {
+      paymentLockRef.current = false;
     }
   };
 

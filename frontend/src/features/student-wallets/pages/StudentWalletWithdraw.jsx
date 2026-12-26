@@ -1,6 +1,6 @@
 import WithdrawalRecovery from '@/shared/components/common/WithdrawalRecovery';
 import { userFacingError } from '@/shared/utils/userFacingError';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useFinancialRequest } from '@/shared/hooks/useIdempotencyKey';
 import { Link, useNavigate } from 'react-router-dom';
@@ -43,6 +43,7 @@ export default function StudentWalletWithdraw() {
   const [accountHolderName, setAccountHolderName] = useState('');
   const [withdrawNote, setWithdrawNote] = useState("Rút tiền từ Ví học viên");
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [withdrawalResult, setWithdrawalResult] = useState(null);
   const [amountTouched, setAmountTouched] = useState(false);
   const [submissionError, setSubmissionError] = useState(null);
@@ -59,7 +60,7 @@ export default function StudentWalletWithdraw() {
 
   const handleRequestWithdrawal = async (e) => {
     e.preventDefault();
-    if (submitting || withdrawalResult) return;
+    if (submittingRef.current || submitting || withdrawalResult) return;
     if (blocker) {
       toast.error(blocker);
       return;
@@ -67,22 +68,23 @@ export default function StudentWalletWithdraw() {
 
     const bankObj = VIETNAM_BANKS.find((b) => b.code === selectedBank) || VIETNAM_BANKS[0];
 
-    const confirmed = await confirm({
-      title: 'Xác nhận yêu cầu rút tiền',
-      content: <div className="space-y-3 text-body-reg text-fg-secondary">
-        <p>Số tiền: <strong className="text-fg"><Money value={amount} /></strong></p>
-        <p>Ngân hàng: <strong className="text-fg">{bankObj.name}</strong></p>
-        <p>Số tài khoản: <strong className="break-all text-fg">{accountNumber.trim()}</strong></p>
-        <p>Chủ tài khoản: <strong className="break-words text-fg">{accountHolderName.trim().toUpperCase()}</strong></p>
-        <p className="text-caption">Số tiền được tạm giữ trong thời gian xét duyệt và chuyển khoản.</p>
-      </div>,
-      confirmText: 'Gửi yêu cầu',
-      cancelText: 'Kiểm tra lại',
-    });
-    if (!confirmed) return;
-
-    const ownerId = userId;
+    submittingRef.current = true;
     try {
+      const confirmed = await confirm({
+        title: 'Xác nhận yêu cầu rút tiền',
+        content: <div className="space-y-3 text-body-reg text-fg-secondary">
+          <p>Số tiền: <strong className="text-fg"><Money value={amount} /></strong></p>
+          <p>Ngân hàng: <strong className="text-fg">{bankObj.name}</strong></p>
+          <p>Số tài khoản: <strong className="break-all text-fg">{accountNumber.trim()}</strong></p>
+          <p>Chủ tài khoản: <strong className="break-words text-fg">{accountHolderName.trim().toUpperCase()}</strong></p>
+          <p className="text-caption">Số tiền được tạm giữ trong thời gian xét duyệt và chuyển khoản.</p>
+        </div>,
+        confirmText: 'Gửi yêu cầu',
+        cancelText: 'Kiểm tra lại',
+      });
+      if (!confirmed) return;
+
+      const ownerId = userId;
       setSubmitting(true);
       setSubmissionError(null);
       const payload = {
@@ -102,6 +104,7 @@ export default function StudentWalletWithdraw() {
     } catch (err) {
       setSubmissionError(userFacingError(err, 'Không thể gửi yêu cầu rút tiền. Vui lòng kiểm tra thông tin và thử lại.'));
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
