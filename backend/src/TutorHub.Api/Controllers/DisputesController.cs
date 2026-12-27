@@ -2,6 +2,7 @@ using TutorHub.Application.Features.Disputes.SubmitDisputeResponse;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using TutorHub.Api.Contracts.Disputes;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Common.Files;
 using TutorHub.Application.Common.Models;
@@ -90,5 +91,3 @@ public class DisputesController : ControllerBase
         return Ok(ApiResponse<IReadOnlyList<DisputeDto>>.SuccessResult(result, "User disputes retrieved successfully."));
     }
 }
-
-public record SubmitResponseRequest(Guid SubmissionId, string Content);

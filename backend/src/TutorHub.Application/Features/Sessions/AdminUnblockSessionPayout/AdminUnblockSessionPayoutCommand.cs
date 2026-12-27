@@ -7,5 +7,3 @@ public record AdminUnblockSessionPayoutCommand(
     Guid SessionId,
     string Reason
 ) : IRequest<SessionDto>;
-
-public record AdminUnblockSessionPayoutRequest(string Reason);

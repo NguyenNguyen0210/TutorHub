@@ -1,6 +1,8 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using TutorHub.Api.Contracts.StudentWallets;
+using TutorHub.Api.Contracts.Wallets;
 using TutorHub.Application.Common.Models;
 using TutorHub.Application.Features.StudentWallets.AdminAdjustWallet;
 using TutorHub.Application.Features.StudentWallets.AdminConfirmTopUp;
@@ -66,7 +68,7 @@ public class AdminStudentWalletController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ConfirmTopUp(
         [FromRoute] Guid id,
-        [FromBody] AdminConfirmTopUpApiRequest? request,
+        [FromBody] AdminConfirmTopUpRequest? request,
         CancellationToken cancellationToken)
     {
         var command = new AdminConfirmTopUpCommand(id, request?.AdminNote);
@@ -83,7 +85,7 @@ public class AdminStudentWalletController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> RejectTopUp(
         [FromRoute] Guid id,
-        [FromBody] AdminRejectTopUpApiRequest request,
+        [FromBody] AdminRejectTopUpRequest request,
         CancellationToken cancellationToken)
     {
         var command = new AdminRejectTopUpCommand(id, request.Reason);
@@ -136,7 +138,7 @@ public class AdminStudentWalletController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> CompleteWithdrawal(
         [FromRoute] Guid id,
-        [FromBody] CompleteWithdrawalApiRequest request,
+        [FromBody] CompleteWithdrawalRequest request,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(request.BankTransferReference))
@@ -161,7 +163,7 @@ public class AdminStudentWalletController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> FailWithdrawal(
         [FromRoute] Guid id,
-        [FromBody] AdminFailWithdrawalApiRequest request,
+        [FromBody] AdminFailWithdrawalRequest request,
         CancellationToken cancellationToken)
     {
         var command = new FailWithdrawalCommand(id, request.Reason, ExpectedOwnerRole: UserRole.Student);

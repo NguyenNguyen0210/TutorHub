@@ -1,3 +1,4 @@
+using TutorHub.Api.Contracts.StudentWallets;
 using TutorHub.Api.Idempotency;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
@@ -147,7 +148,7 @@ public class WalletsController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> CreateVnPayTopUp(
-        [FromBody] StudentTopUpApiRequest request,
+        [FromBody] StudentTopUpRequest request,
         CancellationToken cancellationToken)
     {
         var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "127.0.0.1";

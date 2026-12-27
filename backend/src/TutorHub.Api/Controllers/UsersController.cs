@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using TutorHub.Api.Contracts.Users;
 using TutorHub.Application.Common.Models;
 using TutorHub.Application.Features.Users.DTOs;
 using TutorHub.Application.Features.Users.GetMyProfile;
@@ -80,8 +81,3 @@ public class UsersController : ControllerBase
         );
     }
 }
-
-public record ReportUserRequest(
-    string Reason,
-    string? EvidenceUrl = null
-);

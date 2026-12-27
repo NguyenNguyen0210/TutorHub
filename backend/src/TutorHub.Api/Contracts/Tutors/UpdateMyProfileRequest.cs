@@ -1,0 +1,10 @@
+namespace TutorHub.Api.Contracts.Tutors;
+
+public record UpdateMyProfileRequest(
+    string? FullName = null,
+    string? Phone = null,
+    string? AvatarUrl = null,
+    string? Bio = null,
+    string? Education = null,
+    int? ExperienceYears = null
+);
