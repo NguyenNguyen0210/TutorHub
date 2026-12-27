@@ -75,4 +75,40 @@ public class DependencyRulesTests
                 because: $"{controller.Name} must dispatch through MediatR/ISender rather than injecting IAppDbContext directly");
         }
     }
+
+    [Fact]
+    public void ControllersNamespace_ShouldContainOnlyControllers()
+    {
+        var nonControllerTypes = ApiAssembly.GetTypes()
+            .Where(t => (t.IsPublic || t.IsNestedPublic)
+                && t.Namespace is not null
+                && (t.Namespace == "TutorHub.Api.Controllers"
+                    || t.Namespace.StartsWith("TutorHub.Api.Controllers.", StringComparison.Ordinal))
+                && !typeof(ControllerBase).IsAssignableFrom(t))
+            .Select(t => t.FullName)
+            .ToList();
+
+        nonControllerTypes.Should().BeEmpty(
+            because: "HTTP request/response contracts belong in TutorHub.Api.Contracts.<Feature>, never inside Controllers.");
+    }
+
+    [Fact]
+    public void ApiRequestContracts_ShouldResideInContractsNamespace()
+    {
+        var requestTypes = ApiAssembly.GetTypes()
+            .Where(t => (t.IsPublic || t.IsNestedPublic)
+                && t.Name.EndsWith("Request", StringComparison.Ordinal))
+            .ToList();
+
+        requestTypes.Should().NotBeEmpty();
+
+        foreach (var requestType in requestTypes)
+        {
+            requestType.Namespace.Should().StartWith("TutorHub.Api.Contracts.",
+                because: $"{requestType.Name} is an HTTP request contract and must live under TutorHub.Api/Contracts/<Feature>.");
+
+            requestType.Name.Should().NotEndWith("ApiRequest",
+                because: $"{requestType.Name} already lives under TutorHub.Api.Contracts and should use the standard *Request suffix.");
+        }
+    }
 }

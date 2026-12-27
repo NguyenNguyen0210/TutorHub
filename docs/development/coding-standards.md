@@ -15,7 +15,8 @@
   * `<UseCase>Command.cs` / `<UseCase>Query.cs`
   * `<UseCase>CommandHandler.cs` / `<UseCase>QueryHandler.cs`
   * `<UseCase>CommandValidator.cs` / `<UseCase>QueryValidator.cs` (when validation is needed)
-* Keep slice-only DTOs/requests inside the slice folder; place shared feature models in `Features/<Capability>/DTOs/` or `Shared/`.
+* Place HTTP request body models in `TutorHub.Api/Contracts/<Feature>/` (namespace `TutorHub.Api.Contracts.<Feature>`, one `record` per file, standard `*Request` suffix). Never declare request/DTO types inside `Controllers/`. Endpoints whose JSON body matches a MediatR `Command` 1:1 may bind the command directly.
+* Keep one public type per file in `TutorHub.Application/Features/` (DTOs in `Features/<Capability>/DTOs/` or slice folders, commands/queries/validators/handlers in separate files).
 * Register straightforward options and application services directly in `ApplicationServiceCollectionExtensions.cs`; keep separate feature DI extension files only when options require custom binding or legacy compatibility (`AuthExtensions.cs`, `ReviewExtensions.cs`, `StudentWalletExtensions.cs`).
 
 ### Concurrency & Logging Rules
