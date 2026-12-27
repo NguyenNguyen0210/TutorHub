@@ -32,9 +32,10 @@ public sealed class ApiBootFactory : WebApplicationFactory<Program>
                 ["PasswordReset:HmacSecret"] = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),
                 ["VnPay:TmnCode"] = "TESTTMN1",
                 ["VnPay:HashSecret"] = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),
-                ["CloudflareR2:AccountId"] = "test-account-id",
-                ["CloudflareR2:AccessKeyId"] = "test-access-key-id",
-                ["CloudflareR2:SecretAccessKey"] = Convert.ToHexString(RandomNumberGenerator.GetBytes(32))
+                ["ObjectStorage:BucketName"] = "tutorhub-test",
+                ["ObjectStorage:Region"] = "ap-southeast-1",
+                ["ObjectStorage:AccessKeyId"] = "test-access-key-id",
+                ["ObjectStorage:SecretAccessKey"] = Convert.ToHexString(RandomNumberGenerator.GetBytes(32))
             });
         });
 

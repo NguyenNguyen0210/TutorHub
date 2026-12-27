@@ -202,15 +202,15 @@ public class DisputeEvidenceUploadTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task UploadWhileDisputeClosesConcurrently_DoesNotDeadlock_Returns409_AndCleansUpR2Object()
+    public async Task UploadWhileDisputeClosesConcurrently_DoesNotDeadlock_Returns409_AndCleansUpStorageObject()
     {
         var (dispute, student, _, admin) = await ArrangeCase();
         using var client = Factory.CreateClient();
         var storage = (TestObjectStorageService)Scope.ServiceProvider.GetRequiredService<IObjectStorageService>();
         var countBefore = storage.ObjectCount;
 
-        // While R2 upload is in flight, close the dispute on an independent DB scope.
-        // If UploadDisputeEvidence held a DB row lock during R2 upload, AdminResolveDispute would deadlock here!
+        // While object storage upload is in flight, close the dispute on an independent DB scope.
+        // If UploadDisputeEvidence held a DB row lock during upload, AdminResolveDispute would deadlock here!
         storage.OnBeforeUploadReturnAsync = async _ =>
         {
             using var adminScope = Factory.Services.CreateScope();

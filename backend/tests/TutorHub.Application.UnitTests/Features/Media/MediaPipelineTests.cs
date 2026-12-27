@@ -36,7 +36,7 @@ public class MediaPipelineTests
         string? uploadedKey = null;
 
         var storage = new Mock<IObjectStorageService>();
-        storage.SetupGet(s => s.Provider).Returns(StorageProvider.CloudflareR2);
+        storage.SetupGet(s => s.Provider).Returns(StorageProvider.AwsS3);
         storage.Setup(s => s.UploadAsync(It.IsAny<Stream>(), It.IsAny<string>(), "image/png", It.IsAny<CancellationToken>()))
             .Callback<Stream, string, string, CancellationToken>((_, key, _, _) => uploadedKey = key)
             .ReturnsAsync((Stream s, string key, string ct, CancellationToken _) => new StoredFileResult(key, s.Length, ct, "\"etag\""));
@@ -77,11 +77,11 @@ public class MediaPipelineTests
 
         var storage = new Mock<IObjectStorageService>();
         storage.Setup(s => s.GenerateUploadUrlAsync(It.IsAny<string>(), "video/mp4", 1024, TimeSpan.FromMinutes(25), It.IsAny<CancellationToken>()))
-            .ReturnsAsync("https://r2.test/put");
+            .ReturnsAsync("https://storage.test/put");
         storage.Setup(s => s.GenerateDownloadUrlAsync("tutors/demo.mp4", TimeSpan.FromMinutes(90), It.IsAny<CancellationToken>()))
-            .ReturnsAsync("https://r2.test/get-video");
+            .ReturnsAsync("https://storage.test/get-video");
         storage.Setup(s => s.GenerateDownloadUrlAsync("tutors/cert.pdf", TimeSpan.FromMinutes(25), It.IsAny<CancellationToken>()))
-            .ReturnsAsync("https://r2.test/get-cert");
+            .ReturnsAsync("https://storage.test/get-cert");
 
         var tutor = new StubCurrentUserService().Set(Guid.NewGuid(), UserRole.Tutor);
         var genHandler = new GenerateUploadUrlCommandHandler(storage.Object, tutor, options);
@@ -107,11 +107,11 @@ public class MediaPipelineTests
 
         var publicVideoUrl = await new GetPublicDemoVideoQueryHandler(db, storage.Object, options)
             .Handle(new GetPublicDemoVideoQuery(video.Id), CancellationToken.None);
-        publicVideoUrl.Should().Be("https://r2.test/get-video");
+        publicVideoUrl.Should().Be("https://storage.test/get-video");
 
         var certDto = await new GetMediaUrlQueryHandler(db, storage.Object, tutor, options)
             .Handle(new GetMediaUrlQuery(cert.Id), CancellationToken.None);
-        certDto.AccessUrl.Should().Be("https://r2.test/get-cert");
+        certDto.AccessUrl.Should().Be("https://storage.test/get-cert");
 
         // Another user cannot access private certificate
         var stranger = new StubCurrentUserService().Set(Guid.NewGuid(), UserRole.Student);
