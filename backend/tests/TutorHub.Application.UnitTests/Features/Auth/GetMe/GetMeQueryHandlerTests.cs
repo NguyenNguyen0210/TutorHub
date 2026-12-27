@@ -50,7 +50,6 @@ public class GetMeQueryHandlerTests
         // Assert
         result.Should().NotBeNull();
         result.Id.Should().Be(user.Id);
-        result.UserId.Should().Be(user.Id);
         result.Email.Should().Be("owner@example.com");
         result.FullName.Should().Be("Profile Owner");
         result.Phone.Should().Be("0123456789");

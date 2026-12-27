@@ -2,7 +2,6 @@ namespace TutorHub.Application.Features.Auth.DTOs;
 
 public record GetMeResponseDto(
     Guid Id,
-    Guid UserId,
     string Email,
     string FullName,
     string? Phone,
