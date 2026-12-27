@@ -10482,7 +10482,7 @@
         "tags": [
           "Media"
         ],
-        "summary": "Generate a Presigned PUT URL for Frontend to upload binary directly to Cloudflare R2.",
+        "summary": "Generate a Presigned PUT URL for Frontend to upload binary directly to object storage.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -10591,7 +10591,7 @@
         "tags": [
           "Media"
         ],
-        "summary": "Confirm direct upload completion: Verifies file existence on R2 (HEAD check) and persists metadata record in Database.",
+        "summary": "Confirm direct upload completion: Verifies file existence in object storage (HEAD check) and persists metadata record in Database.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -10700,7 +10700,7 @@
         "tags": [
           "Media"
         ],
-        "summary": "Direct API proxy upload to Cloudflare R2 for small files (up to 5 MB: Avatar, Cover, Certificate, General).\r\nDemo videos (up to 100 MB) use /presigned-upload-url and /complete-upload.",
+        "summary": "Direct API proxy upload to object storage for small files (up to 5 MB: Avatar, Cover, Certificate, General).\r\nDemo videos (up to 100 MB) use /presigned-upload-url and /complete-upload.",
         "requestBody": {
           "content": {
             "multipart/form-data": {
@@ -10917,7 +10917,7 @@
         "tags": [
           "Media"
         ],
-        "summary": "Soft delete media record in database and delete physical object from Cloudflare R2 storage.",
+        "summary": "Soft delete media record in database and delete physical object from object storage.",
         "parameters": [
           {
             "name": "id",

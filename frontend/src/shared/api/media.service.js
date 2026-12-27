@@ -23,9 +23,9 @@ export function createMediaService({ apiClient = api, putDirect = axios.put, api
     },
 
     /**
-     * Direct-to-R2 3-step upload for MP4 demo videos (<= 100 MB):
+     * Direct-to-object-storage 3-step upload for MP4 demo videos (<= 100 MB):
      * 1) POST /media/presigned-upload-url -> staging PUT URL
-     * 2) PUT directly to Cloudflare R2 (raw axios without TutorHub auth headers)
+     * 2) PUT directly to object storage (raw axios without TutorHub auth headers)
      * 3) POST /media/complete-upload -> backend validates signature & promotes object
      */
     async uploadServiceDemoVideo(file, onProgress) {

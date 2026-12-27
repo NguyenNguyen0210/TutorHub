@@ -49,7 +49,7 @@ flowchart LR
     Infrastructure --> PostgreSQL[(PostgreSQL)]
     Infrastructure --> Redis[(Redis)]
     Infrastructure --> VNPay[VNPay]
-    Infrastructure --> R2[Cloudflare R2]
+    Infrastructure --> S3[AWS S3]
     Infrastructure --> SMTP[SMTP]
 ```
 
@@ -68,13 +68,13 @@ flowchart LR
 | API | C#, .NET 10, ASP.NET Core, MediatR, FluentValidation |
 | Data | PostgreSQL 16, EF Core 10, Redis 7 |
 | Web | React 18, Vite 7, Tailwind CSS, TanStack Query, Zustand |
-| Integrations | VNPay, SignalR, Cloudflare R2, MailKit SMTP |
+| Integrations | VNPay, SignalR, AWS S3, MailKit SMTP |
 | Quality | xUnit, FluentAssertions, Moq, ArchitectureTests, Node.js test runner |
 | Operations | Docker Compose, GitHub Actions, Serilog, health checks |
 
 ## Quick start
 
-**Requires VNPay sandbox and Cloudflare R2 configuration**, plus the [.NET 10 SDK specified in global.json](global.json), Node.js 24 LTS, and Docker Compose. Follow the [setup and environment guide](docs/development/setup.md) to fill in `.env` before starting the API.
+**Requires VNPay sandbox and AWS S3 configuration**, plus the [.NET 10 SDK specified in global.json](global.json), Node.js 24 LTS, and Docker Compose. Follow the [setup and environment guide](docs/development/setup.md) to fill in `.env` before starting the API.
 
 ```powershell
 git clone https://github.com/NguyenNguyen0210/TutorHub.git

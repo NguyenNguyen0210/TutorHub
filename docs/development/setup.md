@@ -9,7 +9,7 @@
 - .NET SDK 10.0.116 or a compatible 10.0.1xx patch as specified in [global.json](../../global.json).
 - Node.js 24 LTS and npm for Vite 7. Use `npm ci` from `frontend/` to match the lockfile.
 - Docker Compose, or an existing local PostgreSQL 16 and Redis 7 instance.
-- Valid VNPay and Cloudflare R2 configuration for API startup; use VNPay sandbox for development payments.
+- Valid VNPay and AWS S3 object storage configuration for API startup (optional `ObjectStorage__ServiceUrl` supports MinIO/LocalStack); use VNPay sandbox for development payments.
 
 The commands below use **PowerShell**. Run them from the repository root unless another directory is specified.
 
@@ -78,14 +78,25 @@ The [local environment template](../../.env.example) documents backend settings.
 | `Jwt__Secret`, `RefreshToken__Pepper` | Separate random values of at least 32 characters each. |
 | `VnPay__TmnCode`, `VnPay__HashSecret`, `VnPay__BaseUrl` | VNPay merchant credentials and sandbox gateway URL. |
 | `VnPay__ReturnUrl` | Use `http://localhost:5173/payment/return` for the frontend payment result page. |
-| `CloudflareR2__AccountId`, `CloudflareR2__AccessKeyId`, `CloudflareR2__SecretAccessKey` | Object storage credentials. |
-| `CloudflareR2__BucketName` | R2 bucket for both host and Compose deployments. |
+| `ObjectStorage__Provider`, `ObjectStorage__BucketName`, `ObjectStorage__Region` | Object storage provider (default `AwsS3`), S3 bucket name, and AWS region (default `ap-southeast-1`). |
+| `ObjectStorage__AccessKeyId`, `ObjectStorage__SecretAccessKey` | IAM user credentials for S3. Leave both empty on AWS EC2/ECS/EKS to authenticate via IAM Role (default credentials chain). |
+| `ObjectStorage__ServiceUrl` | Optional custom endpoint for local S3 emulators (e.g., MinIO `http://localhost:9000`); leave empty for standard AWS S3. |
 | `PlatformFee__Rate` | Platform fee as a decimal fraction (default `0.10`). |
 | `Cors__AllowedOrigins` | Comma-separated list of frontend origins. For example, `http://localhost:5173,http://localhost:4173`. |
 | `Smtp__*` | Resend via MailKit SMTP; leaving the host empty enables log-only delivery in Development. |
 | `ExternalAuth__Google__ClientId` | Optional Google sign-in Client ID used to verify ID token audience; leave empty to disable. Must match `VITE_GOOGLE_CLIENT_ID` on the frontend. |
 
 Keep credentials in local environment files or deployment secrets; `VITE_*` variables are exposed to the browser.
+
+### Object storage: AWS S3 bucket setup
+
+Keep **Block all public access** enabled (TutorHub serves files via short-lived presigned URLs). On your S3 bucket:
+
+1. **CORS** (required for browser direct uploads via presigned `PUT` URLs): allow your frontend origins (`http://localhost:5173` and production domain) with methods `GET`, `PUT`, `HEAD`, allowed headers `["*"]`, and exposed header `ETag`.
+2. **Lifecycle rule**: expire objects under prefix `staging/` after `1` day to clean up abandoned direct uploads.
+3. **IAM least-privilege policy**: grant `s3:ListBucket` on `arn:aws:s3:::<bucket>` (required so missing keys return `404 NotFound` instead of `403 Forbidden`) and `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` on `arn:aws:s3:::<bucket>/*`.
+
+To copy existing objects from Cloudflare R2 to AWS S3 with full key/size verification, run `scripts/migrate-r2-to-s3.ps1 -DryRun` first and then `scripts/migrate-r2-to-s3.ps1`.
 
 CORS requires at least one explicit HTTP or HTTPS origin at startup. Use the `Cors:AllowedOrigins` array in appsettings or a comma-separated value in `Cors__AllowedOrigins`. The environment variable replaces the appsettings array. Use origins without a trailing slash, such as `http://localhost:5173`. Development origins are defined in `appsettings.Development.json`.
 
