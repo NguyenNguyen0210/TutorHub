@@ -29,7 +29,7 @@ public class DownloadDisputeEvidenceQueryHandler(IAppDbContext context, ICurrent
         if (key == null || !Regex.IsMatch(key, $"^reports/evidence/{request.DisputeId:N}/[a-f0-9]{{32}}\\.(?:jpg|jpeg|png|webp|pdf|txt)$", RegexOptions.CultureInvariant))
             throw new NotFoundException("Evidence file is unavailable in managed storage.");
 
-        // Single GET round-trip: Infrastructure maps S3/R2 NoSuchKey (404) to FileNotFoundException.
+        // Single GET round-trip: Infrastructure maps object storage NoSuchKey (404) to FileNotFoundException.
         try { return new DisputeEvidenceFile(await storage.DownloadAsync(key, cancellationToken), evidence.FileName); }
         catch (FileNotFoundException) { throw new NotFoundException("Evidence file is unavailable in managed storage."); }
     }

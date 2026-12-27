@@ -48,7 +48,7 @@ public class DeleteMediaCommandHandler : IRequestHandler<DeleteMediaCommand, boo
         }
 
         // 2. Soft-delete in Database (only check active references on initial delete;
-        // an already-tombstoned record remains retryable when R2 deletion previously failed).
+        // an already-tombstoned record remains retryable when object storage deletion previously failed).
         if (media.Status != MediaStatus.Deleted)
         {
             await EnsureNotReferencedAsync(media, cancellationToken);

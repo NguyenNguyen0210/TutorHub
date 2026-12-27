@@ -20,7 +20,7 @@ using TutorHub.Infrastructure.Persistence.Concurrency;
 using TutorHub.Infrastructure.Redis;
 using TutorHub.Infrastructure.Auditing;
 using TutorHub.Infrastructure.Time;
-using TutorHub.Infrastructure.Storage.CloudflareR2;
+using TutorHub.Infrastructure.Storage.ObjectStorage;
 using TutorHub.Infrastructure.Payments.VnPay;
 
 namespace TutorHub.Infrastructure;
@@ -43,7 +43,7 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddSingleton<IRedisCache, RedisCache>();
 
         services.AddVnPayPayments();
-        services.AddR2Storage();
+        services.AddObjectStorage();
         services.AddEmailSender(configuration, environment);
 
         services.AddScoped<IAuditLogService, AuditLogService>();

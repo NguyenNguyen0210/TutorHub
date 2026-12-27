@@ -7,25 +7,25 @@ using TutorHub.Application.Abstractions.Storage;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Domain.Enums;
 
-namespace TutorHub.Infrastructure.Storage.CloudflareR2;
+namespace TutorHub.Infrastructure.Storage.ObjectStorage;
 
-public sealed class CloudflareR2ObjectStorageService : IObjectStorageService
+public sealed class ObjectStorageService : IObjectStorageService
 {
     private readonly IAmazonS3 _s3Client;
-    private readonly CloudflareR2Options _options;
-    private readonly ILogger<CloudflareR2ObjectStorageService> _logger;
+    private readonly ObjectStorageOptions _options;
+    private readonly ILogger<ObjectStorageService> _logger;
 
-    public CloudflareR2ObjectStorageService(
+    public ObjectStorageService(
         IAmazonS3 s3Client,
-        IOptions<CloudflareR2Options> options,
-        ILogger<CloudflareR2ObjectStorageService> logger)
+        IOptions<ObjectStorageOptions> options,
+        ILogger<ObjectStorageService> logger)
     {
         _s3Client = s3Client;
         _options = options.Value;
         _logger = logger;
     }
 
-    public StorageProvider Provider => StorageProvider.CloudflareR2;
+    public StorageProvider Provider => _options.Provider;
 
     public async Task<StoredFileResult> UploadAsync(
         Stream stream,
@@ -39,13 +39,12 @@ public sealed class CloudflareR2ObjectStorageService : IObjectStorageService
             Key = objectKey,
             InputStream = stream,
             ContentType = contentType,
-            AutoCloseStream = false,
-            DisablePayloadSigning = true // Recommended for Cloudflare R2
+            AutoCloseStream = false
         };
 
         var response = await _s3Client.PutObjectAsync(putRequest, cancellationToken);
 
-        _logger.LogInformation("File uploaded to Cloudflare R2: Bucket={Bucket}, Key={Key}, ETag={ETag}",
+        _logger.LogInformation("File uploaded to object storage: Bucket={Bucket}, Key={Key}, ETag={ETag}",
             _options.BucketName, objectKey, response.ETag);
 
         return new StoredFileResult(
@@ -74,7 +73,7 @@ public sealed class CloudflareR2ObjectStorageService : IObjectStorageService
         catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.NotFound
             || string.Equals(ex.ErrorCode, "NoSuchKey", StringComparison.OrdinalIgnoreCase))
         {
-            throw new FileNotFoundException($"Object '{objectKey}' was not found in Cloudflare R2.", ex);
+            throw new FileNotFoundException($"Object '{objectKey}' was not found in object storage.", ex);
         }
     }
 
@@ -102,7 +101,7 @@ public sealed class CloudflareR2ObjectStorageService : IObjectStorageService
         catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.NotFound
             || string.Equals(ex.ErrorCode, "NoSuchKey", StringComparison.OrdinalIgnoreCase))
         {
-            throw new FileNotFoundException($"Object '{objectKey}' was not found in Cloudflare R2.", ex);
+            throw new FileNotFoundException($"Object '{objectKey}' was not found in object storage.", ex);
         }
     }
 
@@ -125,7 +124,7 @@ public sealed class CloudflareR2ObjectStorageService : IObjectStorageService
         {
             var response = await _s3Client.CopyObjectAsync(copyRequest, cancellationToken);
             _logger.LogInformation(
-                "Copied object in Cloudflare R2: Bucket={Bucket}, SourceKey={SourceKey}, DestinationKey={DestinationKey}, ETag={ETag}",
+                "Copied object in object storage: Bucket={Bucket}, SourceKey={SourceKey}, DestinationKey={DestinationKey}, ETag={ETag}",
                 _options.BucketName, sourceKey, destinationKey, response.ETag);
 
             return new StoredFileResult(
@@ -155,7 +154,7 @@ public sealed class CloudflareR2ObjectStorageService : IObjectStorageService
         };
 
         await _s3Client.DeleteObjectAsync(deleteRequest, cancellationToken);
-        _logger.LogInformation("File deleted from Cloudflare R2: Bucket={Bucket}, Key={Key}", _options.BucketName, objectKey);
+        _logger.LogInformation("File deleted from object storage: Bucket={Bucket}, Key={Key}", _options.BucketName, objectKey);
     }
 
     public async Task<bool> ExistsAsync(
