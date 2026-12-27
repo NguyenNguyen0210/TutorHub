@@ -10,7 +10,7 @@ public static class UploadLimits
     public const long BytesPerMb = 1024 * 1024;
 
     /// <summary>
-    /// Header prefix read when inspecting binary signatures (including R2 ByteRange reads).
+    /// Header prefix read when inspecting binary signatures (including object storage ByteRange reads).
     /// Large enough for every format registered in FileSignatures without assuming 12 bytes.
     /// </summary>
     public const int HeaderInspectionBytes = 4096;

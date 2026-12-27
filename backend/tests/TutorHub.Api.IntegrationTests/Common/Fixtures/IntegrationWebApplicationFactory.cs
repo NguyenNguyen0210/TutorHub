@@ -110,10 +110,10 @@ public class IntegrationWebApplicationFactory : WebApplicationFactory<Program>
                 ["VnPay:HashSecret"] = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),
                 ["VnPay:ReturnUrl"] = "http://localhost:5173/payment/return",
                 ["Email:SiteUrl"] = "http://localhost:5173",
-                ["CloudflareR2:AccountId"] = "integration-test",
-                ["CloudflareR2:BucketName"] = "integration-test",
-                ["CloudflareR2:AccessKeyId"] = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)),
-                ["CloudflareR2:SecretAccessKey"] = Convert.ToHexString(RandomNumberGenerator.GetBytes(32))
+                ["ObjectStorage:BucketName"] = "integration-test",
+                ["ObjectStorage:Region"] = "ap-southeast-1",
+                ["ObjectStorage:AccessKeyId"] = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)),
+                ["ObjectStorage:SecretAccessKey"] = Convert.ToHexString(RandomNumberGenerator.GetBytes(32))
             });
         });
 

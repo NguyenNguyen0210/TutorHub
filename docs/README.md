@@ -39,7 +39,7 @@ Welcome to the central documentation for **TutorHub**, structured as **Docs as C
 | [Deployment Guide](operations/deployment.md) | Production Docker Compose, reverse proxy, frontend static hosting |
 | [Monitoring & Logging](operations/monitoring.md) | Serilog CLEF JSON, `X-Correlation-ID`, health probes, slow thresholds |
 | [Operations Runbook](operations/runbook.md) | Incident triage for Postgres/Redis, notification delivery, AutoPayout quarantine, VNPay IPN |
-| [Backup & Restore](operations/backup-restore.md) | PostgreSQL `pg_dump` / `pg_restore`, migration safety, Cloudflare R2 media |
+| [Backup & Restore](operations/backup-restore.md) | PostgreSQL `pg_dump` / `pg_restore`, migration safety, object storage media |
 
 ## 5. User documentation
 

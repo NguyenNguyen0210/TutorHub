@@ -220,7 +220,7 @@ public class ServiceDemoVideoUploadTests(IntegrationWebApplicationFactory factor
         var presigned = await SendAsync(new GenerateUploadUrlCommand("demo.mp4", "video/mp4", Mp4.Length, MediaType.ServiceDemoVideo));
         presigned.ObjectKey.Should().StartWith($"staging/demo-videos/{owner.Id:D}/");
 
-        // 2. Simulate direct browser PUT to R2 staging.
+        // 2. Simulate direct browser PUT to object storage staging.
         await storage.UploadAsync(new MemoryStream(Mp4), presigned.ObjectKey, "video/mp4");
 
         // 3. Complete upload -> validates Range header, copies with ETag guard to final key, deletes staging.

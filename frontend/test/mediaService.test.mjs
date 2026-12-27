@@ -18,7 +18,7 @@ test('uploadServiceDemoVideo uses 3-step direct presigned PUT flow and reports p
       apiCalls.push({ url, body, config });
       if (url === '/media/presigned-upload-url') {
         return {
-          uploadUrl: 'https://r2.example/staging/demo.mp4?X-Amz-Signature=abc',
+          uploadUrl: 'https://storage.example/staging/demo.mp4?X-Amz-Signature=abc',
           objectKey: 'staging/demo-videos/00000000-0000-0000-0000-000000000001/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.mp4',
           expiresInMinutes: 15,
         };

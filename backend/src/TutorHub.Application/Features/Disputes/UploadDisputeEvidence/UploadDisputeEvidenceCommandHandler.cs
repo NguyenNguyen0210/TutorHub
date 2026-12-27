@@ -79,7 +79,7 @@ public class UploadDisputeEvidenceCommandHandler : IRequestHandler<UploadDispute
             throw new BadRequestException("Invalid evidence file. Allowed formats: JPG, PNG, WEBP, PDF, TXT; maximum 10 MB.");
         }
 
-        // Phase 2: Upload bytes to R2 completely outside any DB transaction / row lock.
+        // Phase 2: Upload bytes to object storage completely outside any DB transaction / row lock.
         var key = $"reports/evidence/{preCheckDispute.Id:N}/{Guid.NewGuid():N}{ext}";
         var commitAttempted = false;
         try
@@ -147,7 +147,7 @@ public class UploadDisputeEvidenceCommandHandler : IRequestHandler<UploadDispute
                 }
                 catch
                 {
-                    // Roll back and release DB lock before exiting to R2 cleanup.
+                    // Roll back and release DB lock before exiting to object storage cleanup.
                     if (transaction != null && !commitAttempted)
                     {
                         await transaction.RollbackAsync(CancellationToken.None);

@@ -95,7 +95,7 @@ public partial class CompleteUploadCommandHandler : IRequestHandler<CompleteUplo
             throw new BadRequestException("Uploaded file size, extension, or content type is invalid.");
         }
 
-        // 3. Read only the header byte range from R2 and verify MP4 binary signature via FileSignatures.
+        // 3. Read only the header byte range from object storage and verify MP4 binary signature via FileSignatures.
         await using (var headerStream = await _storageService.DownloadRangeAsync(
             request.ObjectKey,
             from: 0,
@@ -166,7 +166,7 @@ public partial class CompleteUploadCommandHandler : IRequestHandler<CompleteUplo
             throw;
         }
 
-        // 6. Best-effort cleanup of staging object (R2 Lifecycle Rule expires any leftovers).
+        // 6. Best-effort cleanup of staging object (object storage Lifecycle Rule expires any leftovers).
         await TryDeleteObjectAsync(request.ObjectKey, "post-commit staging cleanup");
 
         return await BuildMediaDtoAsync(media, cancellationToken);
@@ -218,7 +218,7 @@ public partial class CompleteUploadCommandHandler : IRequestHandler<CompleteUplo
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to delete R2 object {ObjectKey} during {Reason}.", objectKey, reason);
+            _logger.LogWarning(ex, "Failed to delete object storage item {ObjectKey} during {Reason}.", objectKey, reason);
         }
     }
 }

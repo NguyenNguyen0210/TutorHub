@@ -11,7 +11,7 @@ TutorHub/
 │   ├── src/
 │   │   ├── TutorHub.Domain/         # Core entities, enums, domain services (zero external deps)
 │   │   ├── TutorHub.Application/    # Vertical-slice use cases, CQRS handlers, validators, abstractions
-│   │   ├── TutorHub.Infrastructure/ # EF Core/Postgres, Redis, R2, VNPay, MailKit, background jobs
+│   │   ├── TutorHub.Infrastructure/ # EF Core/Postgres, Redis, Object Storage, VNPay, MailKit, background jobs
 │   │   └── TutorHub.Api/            # Controllers, SignalR hub, Serilog, CORS, Auth, Idempotency
 │   ├── tests/
 │   │   ├── TutorHub.Domain.UnitTests/
@@ -49,7 +49,7 @@ flowchart TB
     Infra --> Domain
     Infra --> PG[(PostgreSQL 16)]
     Infra --> Redis[(Redis 7)]
-    Infra --> R2[Cloudflare R2]
+    Infra --> Storage[Object Storage]
     Infra --> VNPay[VNPay 2.1.0]
     Infra --> SMTP[MailKit SMTP]
 ```
@@ -70,7 +70,7 @@ These rules are enforced automatically by `TutorHub.ArchitectureTests` (`Depende
    - Uses abstractions under `Abstractions/` (`IAppDbContext`, `ITransactionLock`, `ICurrentUserService`, `IEmailSender`, `IPaymentGateway`, `IObjectStorageService`, `IIdempotencyStore`, `IClock`).
    - Must **not** reference `TutorHub.Infrastructure`, `TutorHub.Api`, or `Serilog`.
 3. **`TutorHub.Infrastructure`**
-   - Implements persistence (`AppDbContext`), concurrency (`PostgresTransactionLock`), Redis storage for password-reset OTP/tokens (`PasswordResetOtpStore`, the only current Redis feature; core business data and idempotency records live in PostgreSQL), VNPay, Cloudflare R2, MailKit email, and 5 hosted background jobs (`AutoPayoutJob`, `BookingTimeoutBackgroundService`, `SessionReminderJob`, `RefreshTokenCleanupJob`, `IdempotencyCleanupJob`).
+   - Implements persistence (`AppDbContext`), concurrency (`PostgresTransactionLock`), Redis storage for password-reset OTP/tokens (`PasswordResetOtpStore`, the only current Redis feature; core business data and idempotency records live in PostgreSQL), VNPay, S3-compatible object storage, MailKit email, and 5 hosted background jobs (`AutoPayoutJob`, `BookingTimeoutBackgroundService`, `SessionReminderJob`, `RefreshTokenCleanupJob`, `IdempotencyCleanupJob`).
    - Must **not** reference `TutorHub.Api`.
 4. **`TutorHub.Api`**
    - Composition root and inbound adapter layer: REST controllers (`Controllers/`, `Controllers/Admin/`), SignalR hub (`Realtime/`), JWT auth & `CurrentUserService` (`Authentication/`), Serilog & correlation (`Logging/`), `[Idempotent]` filter (`Idempotency/`), CORS (`Cors/`), and `GlobalExceptionHandler` (`Exceptions/`).

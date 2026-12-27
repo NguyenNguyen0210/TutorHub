@@ -66,7 +66,7 @@ public class MediaController : ControllerBase
     }
 
     /// <summary>
-    /// Generate a Presigned PUT URL for Frontend to upload binary directly to Cloudflare R2.
+    /// Generate a Presigned PUT URL for Frontend to upload binary directly to object storage.
     /// </summary>
     [Authorize]
     [HttpPost("presigned-upload-url")]
@@ -83,7 +83,7 @@ public class MediaController : ControllerBase
     }
 
     /// <summary>
-    /// Confirm direct upload completion: Verifies file existence on R2 (HEAD check) and persists metadata record in Database.
+    /// Confirm direct upload completion: Verifies file existence in object storage (HEAD check) and persists metadata record in Database.
     /// </summary>
     [Authorize]
     [HttpPost("complete-upload")]
@@ -100,7 +100,7 @@ public class MediaController : ControllerBase
     }
 
     /// <summary>
-    /// Direct API proxy upload to Cloudflare R2 for small files (up to 5 MB: Avatar, Cover, Certificate, General).
+    /// Direct API proxy upload to object storage for small files (up to 5 MB: Avatar, Cover, Certificate, General).
     /// Demo videos (up to 100 MB) use /presigned-upload-url and /complete-upload.
     /// </summary>
     [Authorize]
@@ -154,7 +154,7 @@ public class MediaController : ControllerBase
     }
 
     /// <summary>
-    /// Soft delete media record in database and delete physical object from Cloudflare R2 storage.
+    /// Soft delete media record in database and delete physical object from object storage.
     /// </summary>
     [Authorize]
     [HttpDelete("{id}")]

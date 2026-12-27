@@ -40,7 +40,7 @@ public class GenerateUploadUrlCommandHandler : IRequestHandler<GenerateUploadUrl
 
         // Write direct client PUTs into a dedicated staging prefix; CompleteUpload validates
         // the exact ETag and promotes the object into the final key. Abandoned staging objects
-        // are expired automatically by a Cloudflare R2 Lifecycle Rule on prefix "staging/".
+        // are expired automatically by an object storage Lifecycle Rule on prefix "staging/".
         var uploadId = Guid.NewGuid().ToString("N");
         var stagingKey = $"staging/demo-videos/{userId:D}/{uploadId}.mp4";
 

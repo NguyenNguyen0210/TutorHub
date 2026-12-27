@@ -10,9 +10,9 @@ regexes = [
 
 [[rules]]
 id = "tutorhub-provider-key"
-description = "VNPay or R2 credential in configuration"
+description = "VNPay or object storage credential in configuration"
 regex = '''(?i)(?:hash_?secret|access_?key_?id|secret_?access_?key)["']?\s*[:=]\s*["']?([a-z0-9_+/=-]{16,})'''
 secretGroup = 1
 
 [[rules.allowlists]]
-regexes = ['(?i)^(?:change_me_vnpay_hash_secret|change_me_r2_secret_access_key|change_me_r2_access_key_id|ci-vnpay-hash-secret)$']
+regexes = ['(?i)^(?:change_me_vnpay_hash_secret|change_me_aws_secret_access_key|change_me_aws_access_key_id|change_me_r2_secret_access_key|change_me_r2_access_key_id|ci-vnpay-hash-secret)$']

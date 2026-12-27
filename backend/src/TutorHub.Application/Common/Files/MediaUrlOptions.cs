@@ -3,13 +3,13 @@ using System.ComponentModel.DataAnnotations;
 namespace TutorHub.Application.Common.Files;
 
 /// <summary>
-/// Application-level presigned URL lifetimes bound from the existing
-/// <c>CloudflareR2</c> configuration section so Application handlers never
-/// depend on Infrastructure R2 options.
+/// Application-level presigned URL lifetimes bound from the
+/// <c>ObjectStorage</c> configuration section so Application handlers
+/// never depend on Infrastructure options.
 /// </summary>
 public sealed class MediaUrlOptions
 {
-    public const string SectionName = "CloudflareR2";
+    public const string SectionName = "ObjectStorage";
 
     [Range(1, 1440, ErrorMessage = "Presigned URL expiration must be between 1 and 1440 minutes.")]
     public int PresignedUrlExpirationMinutes { get; set; } = 15;
