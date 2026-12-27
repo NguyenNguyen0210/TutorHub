@@ -5,8 +5,6 @@ using TutorHub.Domain.Enums;
 
 namespace TutorHub.Application.Features.Transactions.GetAdminTransactions;
 
-public enum AdminTransactionSort { Newest, Oldest, AmountDesc, AmountAsc }
-
 public record GetAdminTransactionsQuery(
     string? Search = null,
     TransactionStatus? Status = null,

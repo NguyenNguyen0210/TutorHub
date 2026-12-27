@@ -10,12 +10,3 @@ public record AdminProcessRefundCallbackCommand(
     string? ProviderReference,
     string? FailureReason
 ) : IRequest<RefundCallbackResultDto>;
-
-public class RefundCallbackResultDto
-{
-    public Guid TransactionId { get; set; }
-    public TransactionStatus Status { get; set; }
-    public bool SettlementRequired { get; set; }
-    public string? DisputeStatus { get; set; }
-    public string Message { get; set; } = string.Empty;
-}

@@ -12,12 +12,3 @@ public record CurriculumItemInput(
     List<string>? KeyTopics = null,
     int? DurationMinutes = null
 );
-
-/// <summary>
-/// FAQ entry supplied on create/update. Mirrors
-/// <see cref="Features.Services.DTOs.FaqItemDto"/>.
-/// </summary>
-public record FaqInput(
-    string Question,
-    string Answer
-);

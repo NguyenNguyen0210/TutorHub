@@ -12,11 +12,6 @@ using TutorHub.Domain.Services;
 
 namespace TutorHub.Application.Features.Sessions.Payouts;
 
-public interface ISessionPayoutService
-{
-    Task<int> ProcessDueSessionsAsync(CancellationToken cancellationToken);
-}
-
 public sealed class SessionPayoutService : ISessionPayoutService
 {
     // Bounds one tick so a large backlog does not issue thousands of queries in a single cycle.

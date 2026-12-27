@@ -13,17 +13,6 @@ using TutorHub.Domain.Enums;
 
 namespace TutorHub.Application.Features.Enrollments.Common;
 
-public sealed record EnrollmentCancellationRequest(
-    Guid EnrollmentId,
-    Guid ActorUserId,
-    CancelledBy CancelledBy,
-    string Reason);
-
-public interface IEnrollmentCancellationService
-{
-    Task<EnrollmentDto> CancelAsync(EnrollmentCancellationRequest request, CancellationToken cancellationToken);
-}
-
 public sealed class EnrollmentCancellationService : IEnrollmentCancellationService
 {
     private readonly NotificationService _notifications;

@@ -12,15 +12,6 @@ using TutorHub.Domain.Enums;
 
 namespace TutorHub.Application.Features.Notifications;
 
-public sealed record NotificationMessage(
-    Notification Item, Notice Content, string Email, string FullName, UserRole Role);
-
-internal sealed record NotificationRecipient(
-    Guid UserId,
-    string Title,
-    string Message,
-    bool? IsCriticalOverride = null);
-
 // No per-request delivery state. The caller sends only the messages from its committed transaction.
 public sealed partial class NotificationService(
     IAppDbContext dbContext,
