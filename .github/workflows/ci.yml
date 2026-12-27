@@ -133,10 +133,11 @@ jobs:
           VNPAY_TMNCODE: CITEST
           VNPAY_HASHSECRET: ci-vnpay-hash-secret
           VNPAY_RETURNURL: https://app.example.com/payment/return
-          R2_ACCOUNT_ID: ci-account
-          CloudflareR2__BucketName: tutorhub
-          R2_ACCESS_KEY_ID: ci-key
-          R2_SECRET_ACCESS_KEY: ci-secret
+          OBJECT_STORAGE_PROVIDER: AwsS3
+          OBJECT_STORAGE_BUCKET: tutorhub
+          OBJECT_STORAGE_REGION: ap-southeast-1
+          OBJECT_STORAGE_ACCESS_KEY_ID: ci-key
+          OBJECT_STORAGE_SECRET_ACCESS_KEY: ci-secret
           SMTP_PASSWORD: ci-smtp-password
           SMTP_FROM_ADDRESS: no-reply@example.com
           EMAIL_SITE_URL: https://app.example.com
@@ -144,9 +145,11 @@ jobs:
           RefreshToken__Pepper: ci-pepper-placeholder-minimum-32-chars
           PasswordReset__HmacSecret: ci-hmac-placeholder-minimum-32-chars
           VnPay__HashSecret: ci-vnpay-hash-secret
-          CloudflareR2__AccountId: ci-account
-          CloudflareR2__AccessKeyId: ci-key
-          CloudflareR2__SecretAccessKey: ci-secret
+          ObjectStorage__Provider: AwsS3
+          ObjectStorage__BucketName: tutorhub
+          ObjectStorage__Region: ap-southeast-1
+          ObjectStorage__AccessKeyId: ci-key
+          ObjectStorage__SecretAccessKey: ci-secret
           Cors__AllowedOrigins: https://app.example.com
         run: |
           docker compose -f docker-compose.yml config --quiet
