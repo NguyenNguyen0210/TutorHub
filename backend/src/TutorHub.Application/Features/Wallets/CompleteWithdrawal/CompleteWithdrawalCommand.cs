@@ -10,5 +10,3 @@ public record CompleteWithdrawalCommand(
     string? ReconciliationNote = null,
     UserRole? ExpectedOwnerRole = null
 ) : IRequest<WithdrawalDto>;
-
-public record CompleteWithdrawalApiRequest(string BankTransferReference, string? ReconciliationNote = null);

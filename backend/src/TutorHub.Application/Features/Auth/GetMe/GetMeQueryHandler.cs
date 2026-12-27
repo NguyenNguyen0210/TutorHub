@@ -37,7 +37,6 @@ public class GetMeQueryHandler : IRequestHandler<GetMeQuery, GetMeResponseDto>
 
         return new GetMeResponseDto(
             user.Id,
-            user.Id,
             user.Email,
             user.FullName,
             user.Phone,

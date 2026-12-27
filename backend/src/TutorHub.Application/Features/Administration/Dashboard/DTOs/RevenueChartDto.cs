@@ -6,13 +6,3 @@ public record RevenueChartDto(
     string ToMonth,
     IReadOnlyList<RevenueChartDataPointDto> Data
 );
-
-public record RevenueChartDataPointDto(
-    string Month,
-    int TotalBookings,
-    int PaidBookings,
-    decimal TotalGmv,
-    decimal NetGmv,
-    decimal PlatformRevenue,
-    decimal TutorPayouts
-);

@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using TutorHub.Api.Contracts.Conversations;
 using TutorHub.Api.Idempotency;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Common.Models;
@@ -140,9 +141,4 @@ public class ConversationsController : ControllerBase
             cancellationToken);
         return Ok(ApiResponse<int>.SuccessResult(result, $"{result} messages marked as read."));
     }
-}
-
-public class SendMessageRequest
-{
-    public string Content { get; set; } = string.Empty;
 }

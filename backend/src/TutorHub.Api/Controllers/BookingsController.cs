@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using TutorHub.Api.Contracts.Bookings;
 using TutorHub.Application.Common.Models;
 using TutorHub.Application.Features.Bookings.CancelBooking;
 using TutorHub.Application.Features.Bookings.CreateBooking;

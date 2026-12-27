@@ -1,7 +1,7 @@
-using System.Text.Json.Serialization;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using TutorHub.Api.Contracts.Disputes;
 using TutorHub.Application.Common.Models;
 using TutorHub.Application.Features.Disputes.AdminMoveDisputeUnderReview;
 using TutorHub.Application.Features.Disputes.AdminResolveDispute;
@@ -124,15 +124,3 @@ public class AdminDisputesController : ControllerBase
         return Ok(ApiResponse<RefundCallbackResultDto>.SuccessResult(result, result.Message));
     }
 }
-
-public record AdminResolveDisputeRequest(
-    [property: JsonRequired] DisputeResolutionDecision Decision,
-    decimal? CustomRefundAmount,
-    string AdminNotes
-);
-
-public record ProcessRefundCallbackRequest(
-    [property: JsonRequired] TransactionStatus Outcome,
-    string? ProviderReference,
-    string? FailureReason
-);

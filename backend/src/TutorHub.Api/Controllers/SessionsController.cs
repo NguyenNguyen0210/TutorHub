@@ -1,6 +1,8 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using TutorHub.Api.Contracts.LearningRecords;
+using TutorHub.Api.Contracts.Sessions;
 using TutorHub.Application.Common.Models;
 using TutorHub.Application.Features.Bookings.DTOs;
 using TutorHub.Application.Features.Sessions.DTOs;
@@ -196,8 +198,4 @@ public class SessionsController : ControllerBase
         var result = await _sender.Send(query, cancellationToken);
         return Ok(ApiResponse<LearningRecordDto?>.SuccessResult(result, "Learning record retrieved successfully."));
     }
-
-    public record CreateLearningRecordRequest(
-        string Content
-    );
 }

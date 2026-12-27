@@ -1,6 +1,7 @@
 ﻿using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using TutorHub.Api.Contracts.Reviews;
 using TutorHub.Application.Common.Models;
 using TutorHub.Application.Features.Reports.DTOs;
 using TutorHub.Application.Features.Reviews.CreateEnrollmentReview;

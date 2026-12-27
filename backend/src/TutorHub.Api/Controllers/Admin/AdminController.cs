@@ -3,6 +3,15 @@ using TutorHub.Application.Features.Reviews.DTOs;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using TutorHub.Api.Contracts.Categories;
+using TutorHub.Api.Contracts.Enrollments;
+using TutorHub.Api.Contracts.Reviews;
+using TutorHub.Api.Contracts.Services;
+using TutorHub.Api.Contracts.Sessions;
+using TutorHub.Api.Contracts.Subjects;
+using TutorHub.Api.Contracts.TutorApplications;
+using TutorHub.Api.Contracts.Users;
+using TutorHub.Api.Contracts.Wallets;
 using TutorHub.Application.Common.Models;
 using TutorHub.Application.Features.Categories.CreateCategory;
 using TutorHub.Application.Features.Categories.DeleteCategory;
@@ -223,7 +232,7 @@ public class AdminController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> CompleteWithdrawal([FromRoute] Guid id, [FromBody] CompleteWithdrawalApiRequest request, CancellationToken cancellationToken)
+    public async Task<IActionResult> CompleteWithdrawal([FromRoute] Guid id, [FromBody] CompleteWithdrawalRequest request, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(request.BankTransferReference))
             return BadRequest(ApiResponse<object>.FailureResult("Vui lòng nhập mã giao dịch chuyển khoản để đối soát."));

@@ -10,11 +10,3 @@ public record AdminGetDisputesQuery(
     int PageSize = 20,
     string? Search = null
 ) : IRequest<AdminDisputeListResponseDto>;
-
-public class AdminDisputeListResponseDto
-{
-    public IReadOnlyList<DisputeDto> Items { get; set; } = Array.Empty<DisputeDto>();
-    public int TotalCount { get; set; }
-    public int PageNumber { get; set; }
-    public int PageSize { get; set; }
-}
