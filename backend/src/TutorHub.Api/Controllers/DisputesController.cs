@@ -7,6 +7,7 @@ using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Common.Files;
 using TutorHub.Application.Common.Models;
 using TutorHub.Application.Features.Disputes.CreateDispute;
+using TutorHub.Application.Features.Disputes.DownloadDisputeEvidence;
 using TutorHub.Application.Features.Disputes.UploadDisputeEvidence;
 using TutorHub.Application.Features.Disputes.DTOs;
 using TutorHub.Application.Features.Disputes.GetMyDisputes;
@@ -32,10 +33,12 @@ public class DisputesController : ControllerBase
     [HttpPost]
     [ProducesResponseType(typeof(ApiResponse<DisputeDto>), StatusCodes.Status201Created)]
     public async Task<IActionResult> CreateDispute(
-        [FromBody] CreateDisputeCommand command,
+        [FromBody] CreateDisputeRequest request,
         CancellationToken cancellationToken)
     {
-        var result = await _sender.Send(command, cancellationToken);
+        var result = await _sender.Send(
+            new CreateDisputeCommand(request.SessionId, request.Reason, request.Description),
+            cancellationToken);
         return StatusCode(
             StatusCodes.Status201Created,
             ApiResponse<DisputeDto>.SuccessResult(result, "Dispute created successfully and is under investigation.")
@@ -74,7 +77,7 @@ public class DisputesController : ControllerBase
     [HttpGet("{id:guid}/evidence/{evidenceId:guid}/download")]
     public async Task<IActionResult> DownloadEvidence(Guid id, Guid evidenceId, CancellationToken cancellationToken)
     {
-        var result = await _sender.Send(new TutorHub.Application.Features.Disputes.DownloadDisputeEvidence.DownloadDisputeEvidenceQuery(id, evidenceId), cancellationToken);
+        var result = await _sender.Send(new DownloadDisputeEvidenceQuery(id, evidenceId), cancellationToken);
         Response.Headers.CacheControl = "private, no-store";
         Response.Headers["X-Content-Type-Options"] = "nosniff";
         return File(result.Content, "application/octet-stream", result.FileName);

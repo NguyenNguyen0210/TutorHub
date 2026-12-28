@@ -12,7 +12,11 @@ using TutorHub.Api.Contracts.Subjects;
 using TutorHub.Api.Contracts.TutorApplications;
 using TutorHub.Api.Contracts.Users;
 using TutorHub.Api.Contracts.Wallets;
+using TutorHub.Api.Idempotency;
 using TutorHub.Application.Common.Models;
+using TutorHub.Application.Features.Conversations.AdminGetConversationMessages;
+using TutorHub.Application.Features.Conversations.AdminGetConversations;
+using TutorHub.Application.Features.Conversations.DTOs;
 using TutorHub.Application.Features.Categories.CreateCategory;
 using TutorHub.Application.Features.Categories.DeleteCategory;
 using TutorHub.Application.Features.Categories.GetAdminCategories;
@@ -226,7 +230,7 @@ public class AdminController : ControllerBase
     /// Complete a processing withdrawal request and finalize payout (Admin only).
     /// </summary>
     [HttpPost("withdrawals/{id:guid}/complete")]
-    [TutorHub.Api.Idempotency.Idempotent]
+    [Idempotent]
     [ProducesResponseType(typeof(ApiResponse<WithdrawalDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]
@@ -290,10 +294,10 @@ public class AdminController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> CreateCategory(
-        [FromBody] CreateCategoryCommand command,
+        [FromBody] CreateCategoryRequest request,
         CancellationToken cancellationToken)
     {
-        var result = await _sender.Send(command, cancellationToken);
+        var result = await _sender.Send(new CreateCategoryCommand(request.Name, request.Description), cancellationToken);
         return StatusCode(StatusCodes.Status201Created, ApiResponse<AdminCategoryDto>.SuccessResult(result, "Category created successfully."));
     }
 
@@ -392,10 +396,10 @@ public class AdminController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> CreateSubject(
-        [FromBody] CreateSubjectCommand command,
+        [FromBody] CreateSubjectRequest request,
         CancellationToken cancellationToken)
     {
-        var result = await _sender.Send(command, cancellationToken);
+        var result = await _sender.Send(new CreateSubjectCommand(request.Name, request.CategoryId), cancellationToken);
         return StatusCode(StatusCodes.Status201Created, ApiResponse<AdminSubjectDto>.SuccessResult(result, "Subject created successfully."));
     }
 
@@ -730,7 +734,7 @@ public class AdminController : ControllerBase
     /// </summary>
     [HttpGet("conversations")]
     [HttpGet("investigations/conversations")]
-    [ProducesResponseType(typeof(ApiResponse<TutorHub.Application.Features.Conversations.DTOs.CursorPagedResult<TutorHub.Application.Features.Conversations.DTOs.ConversationDto>>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<CursorPagedResult<ConversationDto>>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]
@@ -742,10 +746,10 @@ public class AdminController : ControllerBase
         [FromQuery] DateTime? fromDate = null, [FromQuery] DateTime? toDate = null,
         CancellationToken cancellationToken = default)
     {
-        var query = new TutorHub.Application.Features.Conversations.AdminGetConversations.AdminGetConversationsQuery(
+        var query = new AdminGetConversationsQuery(
             operationalReason, cursor, pageSize, disputeId, reportId, fromDate, toDate);
         var result = await _sender.Send(query, cancellationToken);
-        return Ok(ApiResponse<TutorHub.Application.Features.Conversations.DTOs.CursorPagedResult<TutorHub.Application.Features.Conversations.DTOs.ConversationDto>>.SuccessResult(result));
+        return Ok(ApiResponse<CursorPagedResult<ConversationDto>>.SuccessResult(result));
     }
 
     /// <summary>
@@ -753,7 +757,7 @@ public class AdminController : ControllerBase
     /// </summary>
     [HttpGet("conversations/{id:guid}/messages")]
     [HttpGet("investigations/conversations/{id:guid}/messages")]
-    [ProducesResponseType(typeof(ApiResponse<TutorHub.Application.Features.Conversations.DTOs.CursorPagedResult<TutorHub.Application.Features.Conversations.DTOs.MessageDto>>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<CursorPagedResult<MessageDto>>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]
@@ -767,10 +771,10 @@ public class AdminController : ControllerBase
         [FromQuery] DateTime? fromDate = null, [FromQuery] DateTime? toDate = null,
         CancellationToken cancellationToken = default)
     {
-        var query = new TutorHub.Application.Features.Conversations.AdminGetConversationMessages.AdminGetConversationMessagesQuery(
+        var query = new AdminGetConversationMessagesQuery(
             id, operationalReason, cursor, pageSize, disputeId, reportId, fromDate, toDate);
         var result = await _sender.Send(query, cancellationToken);
-        return Ok(ApiResponse<TutorHub.Application.Features.Conversations.DTOs.CursorPagedResult<TutorHub.Application.Features.Conversations.DTOs.MessageDto>>.SuccessResult(result));
+        return Ok(ApiResponse<CursorPagedResult<MessageDto>>.SuccessResult(result));
     }
 
     /// <summary>

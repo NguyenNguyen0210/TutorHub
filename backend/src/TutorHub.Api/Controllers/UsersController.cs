@@ -3,6 +3,8 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using TutorHub.Api.Contracts.Users;
 using TutorHub.Application.Common.Models;
+using TutorHub.Application.Features.Reports.DTOs;
+using TutorHub.Application.Features.Reports.ReportUser;
 using TutorHub.Application.Features.Users.DTOs;
 using TutorHub.Application.Features.Users.GetMyProfile;
 using TutorHub.Application.Features.Users.UpdateMyProfile;
@@ -45,10 +47,12 @@ public class UsersController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateMyProfile(
-        [FromBody] UpdateMyProfileCommand command,
+        [FromBody] UpdateMyProfileRequest request,
         CancellationToken cancellationToken)
     {
-        var result = await _sender.Send(command, cancellationToken);
+        var result = await _sender.Send(
+            new UpdateMyProfileCommand(request.FullName, request.Phone, request.AvatarUrl),
+            cancellationToken);
 
         return Ok(ApiResponse<MyProfileDto>.SuccessResult(result, "Profile updated successfully."));
     }
@@ -57,7 +61,7 @@ public class UsersController : ControllerBase
     /// Report another user for conduct, harassment, or platform violations.
     /// </summary>
     [HttpPost("{id:guid}/report")]
-    [ProducesResponseType(typeof(ApiResponse<TutorHub.Application.Features.Reports.DTOs.ReportSummaryDto>), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ApiResponse<ReportSummaryDto>), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
@@ -67,7 +71,7 @@ public class UsersController : ControllerBase
         [FromBody] ReportUserRequest request,
         CancellationToken cancellationToken)
     {
-        var command = new TutorHub.Application.Features.Reports.ReportUser.ReportUserCommand(
+        var command = new ReportUserCommand(
             TargetUserId: id,
             Reason: request.Reason,
             EvidenceUrl: request.EvidenceUrl
@@ -77,7 +81,7 @@ public class UsersController : ControllerBase
 
         return StatusCode(
             StatusCodes.Status201Created,
-            ApiResponse<TutorHub.Application.Features.Reports.DTOs.ReportSummaryDto>.SuccessResult(result, "User reported successfully. Our Trust & Safety team will investigate.")
+            ApiResponse<ReportSummaryDto>.SuccessResult(result, "User reported successfully. Our Trust & Safety team will investigate.")
         );
     }
 }

@@ -66,17 +66,17 @@ public class SessionsController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> ScheduleBatch(
-        [FromBody] ScheduleSessionsBatchCommand command,
+        [FromBody] ScheduleSessionsBatchRequest request,
         CancellationToken cancellationToken)
     {
-        if (command.Items is null)
+        if (request.Items is null)
         {
             return BadRequest(ApiResponse<IReadOnlyList<SessionDto>>.FailureResult(
                 "Validation failed. One or more validation errors occurred.",
                 "Items is required."));
         }
 
-        var result = await _sender.Send(command, cancellationToken);
+        var result = await _sender.Send(new ScheduleSessionsBatchCommand(request.Items), cancellationToken);
         return Ok(ApiResponse<IReadOnlyList<SessionDto>>.SuccessResult(result, "Sessions scheduled successfully."));
     }
 

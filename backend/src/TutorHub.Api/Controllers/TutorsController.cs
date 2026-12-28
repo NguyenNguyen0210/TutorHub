@@ -251,10 +251,10 @@ public class TutorsController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateMySubjects(
-        [FromBody] UpdateMySubjectsCommand command,
+        [FromBody] UpdateMySubjectsRequest request,
         CancellationToken cancellationToken)
     {
-        var result = await _sender.Send(command, cancellationToken);
+        var result = await _sender.Send(new UpdateMySubjectsCommand(request.Subjects), cancellationToken);
         return Ok(ApiResponse<IReadOnlyList<TutorSubjectDto>>.SuccessResult(result, "Tutor subjects updated successfully."));
     }
 
