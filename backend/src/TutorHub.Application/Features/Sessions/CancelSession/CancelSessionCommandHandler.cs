@@ -119,7 +119,7 @@ public class CancelSessionCommandHandler : IRequestHandler<CancelSessionCommand,
         // 5. Financial Escrow Adjustment & Direct Student-Wallet Refund.
         try
         {
-            IReadOnlyList<NotificationMessage> refundMessages = [];
+            var messages = new List<NotificationMessage>();
             if (session.SessionPrice > 0)
             {
                 // Ensure the student wallet row exists BEFORE acquiring the first wallet lock so both
@@ -190,19 +190,19 @@ public class CancelSessionCommandHandler : IRequestHandler<CancelSessionCommand,
                 refundTx.SettlementRequired = false;
                 _context.Transactions.Add(refundTx);
 
-                refundMessages = await _notifications.CreateAsync(new RefundCompletedNotice(
+                messages.AddRange(await _notifications.CreateAsync(new RefundCompletedNotice(
                     enrollment.Id,
                     enrollment.StudentProfile.UserId,
                     new MoneyDto(session.SessionPrice),
-                    refundTx.Id) { OccurredAt = now }, cancellationToken);
+                    refundTx.Id) { OccurredAt = now }, cancellationToken));
             }
 
-            var messages = await _notifications.CreateAsync(new SessionCancelledNotice(
+            messages.AddRange(await _notifications.CreateAsync(new SessionCancelledNotice(
                 session.Id,
                 enrollment.Id,
                 enrollment.StudentProfile.UserId,
                 enrollment.TutorProfile.UserId,
-                trimmedReason), cancellationToken);
+                trimmedReason), cancellationToken));
 
             await _auditLogService.LogAsync(
                 action: "SESSION_CANCELLED",
@@ -215,7 +215,7 @@ public class CancelSessionCommandHandler : IRequestHandler<CancelSessionCommand,
 
             await _context.SaveChangesAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
-            await _notifications.SendAsync([.. refundMessages, .. messages], cancellationToken);
+            await _notifications.SendAsync(messages, cancellationToken);
         }
         catch
         {
