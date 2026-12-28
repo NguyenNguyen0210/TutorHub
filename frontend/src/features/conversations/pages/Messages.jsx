@@ -360,8 +360,8 @@ export default function Messages() {
   }
 
   return (
-    <div className="mx-auto max-w-[1200px] space-y-4">
-      <nav aria-label="Đường dẫn tin nhắn" className="text-caption text-fg-secondary">
+    <div className={cn('mx-auto max-w-[1200px]', activeConversationId ? 'space-y-2 md:space-y-4' : 'space-y-4')}>
+      <nav aria-label="Đường dẫn tin nhắn" className={cn('text-caption text-fg-secondary', activeConversationId && 'hidden md:block')}>
         <ol className="flex items-center gap-2">
           <li>
             <Link to={dashboardPath} className="hover:text-primary focus-visible:underline">
@@ -373,12 +373,17 @@ export default function Messages() {
         </ol>
       </nav>
 
-      <h1 className="text-headline-page text-fg">Tin nhắn</h1>
+      <h1 className={cn('text-headline-page text-fg', activeConversationId && 'sr-only md:not-sr-only')}>Tin nhắn</h1>
 
       <Card
         padding="none"
         variant="outlined"
-        className="flex h-[calc(100dvh-300px)] min-h-[280px] max-h-[900px] overflow-hidden rounded-2xl lg:h-[calc(100dvh-176px)]"
+        className={cn(
+          'flex max-h-[900px] overflow-hidden rounded-2xl lg:h-[calc(100dvh-176px)]',
+          activeConversationId
+            ? 'h-[calc(100dvh-164px)] min-h-[240px] md:h-[calc(100dvh-230px)]'
+            : 'h-[calc(100dvh-280px)] min-h-[280px]'
+        )}
       >
         <ConversationSidebar
           conversations={conversations}

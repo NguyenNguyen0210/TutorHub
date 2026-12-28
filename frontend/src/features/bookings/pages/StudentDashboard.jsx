@@ -178,22 +178,25 @@ export default function StudentDashboard() {
       <ActionQueue items={queue} title="Buổi học cần xem lại" />
 
       {enrollments.length > 0 && (
-        <section aria-labelledby="next-action-title" className="flex flex-col gap-5 rounded-2xl bg-[rgb(var(--learning-soft-blue))] p-6 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+        <section aria-labelledby="next-action-title" className="flex flex-col gap-4 rounded-2xl bg-[rgb(var(--learning-soft-blue))] p-5 sm:flex-row sm:items-center sm:justify-between sm:gap-6 sm:p-6">
           <div className="flex min-w-0 items-start gap-4">
             <span className="hidden h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-surface/80 text-primary sm:flex"><Icon name={featuredSession ? 'calendar_month' : schedulingEnrollment ? 'chat' : 'menu_book'} size="lg" /></span>
             <div className="min-w-0">
-              <h2 id="next-action-title" className="text-[18px] font-semibold leading-snug text-fg">
-                {featuredSession ? currentSession ? 'Buổi học theo lịch hiện tại' : 'Buổi học tiếp theo'
+              <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-brand-primary-700">
+                {featuredSession ? currentSession ? 'Buổi học đang diễn ra' : 'Buổi học tiếp theo'
+                  : schedulingEnrollment ? 'Bước tiếp theo' : 'Lộ trình học tập'}
+              </p>
+              <h2 id="next-action-title" className="mt-1 text-[18px] font-semibold leading-snug text-fg">
+                {featuredSession ? `${formatDateTime(featuredSession.startAt, 'HH:mm')} · ${formatDateTime(featuredSession.startAt, 'DD/MM/YYYY')}`
                   : schedulingEnrollment ? schedulingHasStarted ? 'Cùng lên lịch cho buổi học tiếp theo' : 'Sẵn sàng cho buổi học đầu tiên?'
                   : activeEnrollments.length > 0 ? 'Tiếp tục theo dõi lộ trình của bạn' : 'Khám phá lộ trình học tiếp theo'}
               </h2>
               {featuredSession ? (
-                <div className="mt-2 space-y-1 text-body-reg text-fg-secondary">
-                  <p className="font-semibold text-fg">{formatDateTime(featuredSession.startAt, 'HH:mm')} · {formatDateTime(featuredSession.startAt, 'DD/MM/YYYY')}</p>
-                  <p className="break-words">{featuredEnrollment?.serviceTitle || featuredSession.subjectName || `Buổi học #${featuredSession.sessionNumber}`}</p>
-                  {(featuredSession.tutorName || featuredEnrollment?.tutorName) && <p>Gia sư {featuredSession.tutorName || featuredEnrollment.tutorName}</p>}
-                </div>
-              ) : <p className="mt-2 max-w-2xl text-body-reg leading-relaxed text-fg-secondary">
+                <p className="mt-1 text-body-reg text-fg-secondary break-words">
+                  {featuredEnrollment?.serviceTitle || featuredSession.subjectName || `Buổi học #${featuredSession.sessionNumber}`}
+                  {(featuredSession.tutorName || featuredEnrollment?.tutorName) ? ` · Gia sư ${featuredSession.tutorName || featuredEnrollment.tutorName}` : ''}
+                </p>
+              ) : <p className="mt-1.5 max-w-2xl text-body-reg leading-relaxed text-fg-secondary">
                 {schedulingEnrollment ? `Lớp ${schedulingEnrollment.subjectName || schedulingEnrollment.serviceTitle || 'của bạn'} chưa có lịch học sắp tới. Hãy trao đổi với gia sư để thống nhất thời gian phù hợp.`
                   : activeEnrollments.length > 0 ? 'Xem lại nội dung từng buổi học và các cập nhật trong lớp của bạn.'
                   : 'Tìm một gia sư và gói học phù hợp với mục tiêu tiếp theo của bạn.'}
@@ -209,6 +212,35 @@ export default function StudentDashboard() {
         </section>
       )}
 
+      {/* Tóm tắt số lớp và học phí đứng trước danh sách lớp dài */}
+      <section id="tuition-summary-strip" aria-label="Tóm tắt lớp học và học phí">
+        <Card padding="none" variant="outlined" className="rounded-2xl shadow-[var(--learning-card-shadow)]">
+          <dl className="grid grid-cols-2 sm:grid-cols-3 sm:divide-x sm:divide-border">
+            <div className="p-4 sm:px-5 sm:py-4">
+              <dt className="text-caption font-medium text-fg-secondary">Lớp đang học</dt>
+              <dd className="mt-1 text-2xl font-semibold tabular-nums text-fg">{activeEnrollments.length}</dd>
+            </div>
+            <div className="border-l border-border p-4 sm:border-l-0 sm:px-5 sm:py-4">
+              <dt className="text-caption font-medium text-fg-secondary">Đã hoàn thành</dt>
+              <dd className="mt-1 text-2xl font-semibold tabular-nums text-fg">{completedCourses}</dd>
+            </div>
+            <div className="col-span-2 flex flex-wrap items-end justify-between gap-2 border-t border-border p-4 sm:col-span-1 sm:border-t-0 sm:px-5 sm:py-4">
+              <div className="min-w-0">
+                <dt className="text-caption font-medium text-fg-secondary">Học phí đang giữ</dt>
+                <dd className="mt-1 text-2xl font-semibold text-holding-strong"><Money value={escrowRemaining} /></dd>
+              </div>
+              <a
+                href="#tuition-details"
+                className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 text-caption font-semibold text-brand-primary-700 hover:bg-brand-primary-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
+              >
+                <span>Xem chi tiết</span>
+                <Icon name="expand_more" size="xs" />
+              </a>
+            </div>
+          </dl>
+        </Card>
+      </section>
+
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1.8fr)_minmax(280px,1fr)]">
         <section className="min-w-0 space-y-4" aria-labelledby="enrollments-title">
           <div className="flex items-center justify-between gap-3">
@@ -219,7 +251,7 @@ export default function StudentDashboard() {
             <EmptyState icon="school" title="Bắt đầu lớp học đầu tiên của bạn" description="Tìm một gia sư phù hợp, chọn gói học và cùng xây dựng lộ trình cho mục tiêu của bạn."
               actionLabel="Khám phá gia sư" actionPath="/tutors" className="max-w-none rounded-2xl shadow-[var(--learning-card-shadow)] [&_p]:text-fg-secondary" />
           ) : (
-            <ul className="space-y-6">
+            <ul className="space-y-4 sm:space-y-5">
               {sortedEnrollments.map(enrollment => {
                 const total = Number(enrollment.totalSessions) || 0;
                 const completed = Number(enrollment.completedSessions) || 0;
@@ -269,21 +301,7 @@ export default function StudentDashboard() {
           )}
         </section>
 
-        <aside className="min-w-0 space-y-6 lg:sticky lg:top-24">
-          <section aria-labelledby="overview-title">
-            <h2 id="overview-title" className="mb-4 text-[18px] font-semibold text-fg">Tổng quan</h2>
-            <Card padding="lg" variant="outlined" className="rounded-2xl shadow-[var(--learning-card-shadow)]">
-              <dl className="space-y-5">
-                <div className="flex items-center gap-4">
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[rgb(var(--learning-mint))] text-success-strong"><Icon name="school" size="md" /></span>
-                  <div><dt className="text-caption text-fg-secondary">Lớp đang học</dt><dd className="mt-1 text-2xl font-semibold tabular-nums text-fg">{activeEnrollments.length}</dd></div>
-                </div>
-                {completedCourses > 0 && <div className="flex items-center gap-4"><span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-neutral-100 text-fg-secondary"><Icon name="check_circle" size="md" /></span><div><dt className="text-caption text-fg-secondary">Lộ trình đã hoàn thành</dt><dd className="mt-1 text-2xl font-semibold tabular-nums text-fg">{completedCourses}</dd></div></div>}
-              </dl>
-              <p className="mt-5 text-caption leading-relaxed text-fg-secondary">{activeEnrollments.length ? 'Theo dõi từng buổi học và nội dung đã học trong lộ trình của mỗi lớp.' : 'Các lớp đang học của bạn sẽ xuất hiện tại đây sau khi được kích hoạt.'}</p>
-            </Card>
-          </section>
-
+        <aside id="tuition-details" className="min-w-0 scroll-mt-24 space-y-6 lg:sticky lg:top-24">
           <Card as="section" aria-labelledby="tuition-title" padding="lg" variant="outlined" className="rounded-2xl shadow-[var(--learning-card-shadow)]">
             <div className="flex items-center justify-between gap-3"><h2 id="tuition-title" className="text-[18px] font-semibold text-fg">Học phí của bạn</h2><Icon name="shield" size="md" className="text-fg-secondary" /></div>
             <dl className="mt-5 space-y-4">
