@@ -37,11 +37,11 @@ export default function CategoryFilterBar({ categories = [], selectedCategoryId,
 
   return (
     <section id="category-filter-bar" className="mkt-category-section" aria-labelledby="category-heading">
-      <div className="page-shell py-7 sm:py-8">
-        <div className="mb-4 flex items-end justify-between gap-5">
+      <div className="page-shell py-2.5 sm:py-6 lg:py-7">
+        <div className="hidden sm:mb-4 sm:flex sm:items-end sm:justify-between sm:gap-5">
           <div>
             <p className="text-[12px] font-bold uppercase tracking-[0.12em] text-[color:var(--mkt-cobalt)]">Khám phá nhanh</p>
-            <h2 id="category-heading" className="mkt-display mt-1 text-[24px] leading-[1.25] tracking-[-0.02em] sm:text-[30px]">Bạn muốn chinh phục môn nào?</h2>
+            <h2 id="category-heading" className="mkt-display mt-1 text-[22px] leading-[1.25] tracking-[-0.02em] sm:text-[26px] lg:text-[30px]">Bạn muốn chinh phục môn nào?</h2>
           </div>
           <div className="flex items-center gap-2 lg:hidden" aria-label="Cuộn danh mục">
             <button type="button" className="mkt-category-arrow" onClick={() => scrollCategories(-1)} aria-label="Xem danh mục trước">
@@ -52,6 +52,7 @@ export default function CategoryFilterBar({ categories = [], selectedCategoryId,
             </button>
           </div>
         </div>
+        <span className="sr-only sm:hidden">Danh mục môn học</span>
 
         <div className="mkt-category-track-wrap">
         <div ref={trackRef} className="mkt-category-track" role="group" aria-label="Danh mục bộ môn">

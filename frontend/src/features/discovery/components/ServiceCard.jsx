@@ -36,29 +36,29 @@ export default function ServiceCard({ keyword = '', service }) {
   );
 
   return (
-    <article className="interactive-card flex h-full min-w-0 flex-col rounded-2xl border border-border bg-surface p-5 shadow-[var(--learning-card-shadow)] sm:p-6">
+    <article className="interactive-card flex h-full min-w-0 flex-col rounded-2xl border border-border bg-surface p-4 shadow-[var(--learning-card-shadow)] sm:p-6">
       <StretchedCardLink to={`/services/${serviceId}`} label={`Xem gói học ${service.title}`} />
       <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap gap-2">
+        <div className="flex min-w-0 flex-wrap gap-1.5 sm:gap-2">
           {subjectLabel && <span className="max-w-full break-words rounded-lg border border-brand-primary-100 bg-brand-primary-50 px-2.5 py-1 text-caption font-medium text-brand-primary-700"><HighlightText text={subjectLabel} keyword={keyword} /></span>}
           {hasTrial && <ServiceTrialBadge />}
         </div>
         <WishlistButton itemType="Service" itemId={serviceId} />
       </div>
 
-      <h3 className="mt-4 text-[17px] font-semibold leading-snug text-fg">
+      <h3 className="mt-2 text-[17px] font-semibold leading-snug text-fg sm:mt-4">
         <span className="line-clamp-2"><HighlightText text={service.title} keyword={keyword} /></span>
       </h3>
-      {description && <p className="mt-2 line-clamp-3 text-body-reg leading-relaxed text-fg-secondary">{description}</p>}
+      {description && <p className="hidden sm:mt-2 sm:line-clamp-3 text-body-reg leading-relaxed text-fg-secondary">{description}</p>}
       {service.tutorProfileId ? (
-        <Link to={`/tutors/${service.tutorProfileId}`} state={discoveryReturn(location)} className="relative z-20 mt-4 flex items-center gap-3 rounded-xl p-1 -mx-1 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{tutorInfo}</Link>
-      ) : <div className="mt-4 flex items-center gap-3">{tutorInfo}</div>}
+        <Link to={`/tutors/${service.tutorProfileId}`} state={discoveryReturn(location)} className="relative z-20 mt-2 flex items-center gap-3 rounded-xl p-1 -mx-1 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:mt-4">{tutorInfo}</Link>
+      ) : <div className="mt-2 flex items-center gap-3 sm:mt-4">{tutorInfo}</div>}
 
       {(totalSessions || sessionDuration) && (
-        <div className="mt-4"><ServiceLessonChips totalSessions={totalSessions} sessionDurationMinutes={sessionDuration} /></div>
+        <div className="mt-2 sm:mt-4"><ServiceLessonChips totalSessions={totalSessions} sessionDurationMinutes={sessionDuration} /></div>
       )}
 
-      <div className="mt-auto pt-5">
+      <div className="mt-auto pt-2.5 sm:pt-5">
         <ServicePricing price={price} totalSessions={totalSessions}>
           <Button as="span" aria-hidden="true" iconRight={<Icon name="arrow_forward" size="sm" />}>Xem gói</Button>
         </ServicePricing>

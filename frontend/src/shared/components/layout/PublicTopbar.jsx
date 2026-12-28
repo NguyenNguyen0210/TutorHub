@@ -38,7 +38,7 @@ export default function PublicTopbar() {
   const displayName = user?.fullName || user?.name || user?.email?.split('@')[0] || 'Tài khoản';
   return (
     <header className="sticky top-0 z-50 border-b border-border bg-surface">
-      <div className="page-shell flex h-[72px] items-center justify-between gap-2 lg:grid lg:grid-cols-[auto_minmax(0,1fr)_auto] lg:gap-4">
+      <div className="page-shell flex h-16 sm:h-[72px] items-center justify-between gap-2 lg:grid lg:grid-cols-[auto_minmax(0,1fr)_auto] lg:gap-4">
         <Link to="/" aria-label="TutorHub — Khám phá gia sư" className="flex shrink-0 items-center justify-self-start">
           <Logo variant="mark" size={36} className="sm:hidden" />
           <Logo variant="horizontal" size={36} className="hidden sm:inline-flex" />
