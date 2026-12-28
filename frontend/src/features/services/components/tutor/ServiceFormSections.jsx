@@ -2,6 +2,7 @@ import ServiceCoverPicker from './ServiceCoverPicker';
 import ServiceDemoVideoPicker from './ServiceDemoVideoPicker';
 import React, { useRef, useState } from 'react';
 import PropTypes from 'prop-types';
+import { cn } from '@/shared/lib/cn';
 import Input, { Textarea, Select, Field } from '@/shared/components/ui/Input';
 import Button from '@/shared/components/ui/Button';
 import Icon from '@/shared/components/ui/Icon';
@@ -34,13 +35,16 @@ SectionTitle.propTypes = {
   children: PropTypes.node.isRequired,
 };
 
-function SuffixInput({ suffix, id, ...rest }) {
+function SuffixInput({ suffix, id, state = 'default', ...rest }) {
   return (
     <div className="flex">
-      <Input id={id} {...rest} className="rounded-r-none border-r-0" />
+      <Input id={id} state={state} {...rest} className="rounded-r-none border-r-0" />
       <span
         aria-hidden="true"
-        className="inline-flex items-center px-3 rounded-r-brand-md border border-border bg-neutral-50 text-caption text-fg-secondary shrink-0"
+        className={cn(
+          'inline-flex items-center px-3 rounded-r-brand-md border bg-neutral-50 text-caption text-fg-secondary shrink-0',
+          state === 'error' ? 'border-danger-strong' : 'border-control'
+        )}
       >
         {suffix}
       </span>
@@ -51,7 +55,14 @@ function SuffixInput({ suffix, id, ...rest }) {
 SuffixInput.propTypes = {
   suffix: PropTypes.string.isRequired,
   id: PropTypes.string.isRequired,
+  state: PropTypes.oneOf(['default', 'error']),
 };
+
+const issueShape = PropTypes.shape({
+  step: PropTypes.number,
+  fieldId: PropTypes.string,
+  message: PropTypes.string,
+});
 
 const formDataShape = PropTypes.shape({
   subjectId: PropTypes.string,
@@ -75,9 +86,12 @@ const formDataShape = PropTypes.shape({
 });
 
 /* ── Basic info: title, short description, rich description, cover ── */
-export function BasicInfoFields({ formData, onFieldChange, locked = false, readOnlyLocked = false, hideCover = false, descriptionMax = DESCRIPTION_MAX }) {
+export function BasicInfoFields({ formData, onFieldChange, locked = false, readOnlyLocked = false, hideCover = false, descriptionMax = DESCRIPTION_MAX, issue = null }) {
   const description = formData.description || '';
   const shortDescription = formData.shortDescription || '';
+  const titleError = issue?.fieldId === 'service-title' ? issue.message : undefined;
+  const shortError = issue?.fieldId === 'service-short' ? issue.message : undefined;
+  const descError = issue?.fieldId === 'service-desc' ? issue.message : undefined;
 
   // Minimal markdown toolbar: wrap selection (or a placeholder word) at cursor.
   const descRef = useRef(null);
@@ -115,18 +129,21 @@ export function BasicInfoFields({ formData, onFieldChange, locked = false, readO
 
   return (
     <>
-      <Field label="Tên gói học" htmlFor="service-title" required>
+      <Field label="Tên gói học" htmlFor="service-title" required error={titleError}>
         <Input
           id="service-title"
           maxLength={200}
           placeholder="Ví dụ: Luyện thi IELTS 6.5+ (4 kỹ năng)"
           value={formData.title}
           onChange={(e) => onFieldChange('title', e.target.value)}
+          state={titleError ? 'error' : 'default'}
+          aria-invalid={titleError ? true : undefined}
+          aria-describedby={titleError ? 'service-title-error' : undefined}
           required
         />
       </Field>
 
-      {locked && readOnlyLocked ? <div className="space-y-2"><p className="text-body-reg font-medium text-fg">Mô tả ngắn · Chỉ đọc</p><p className="rounded-xl bg-neutral-50 p-3 text-body-reg leading-relaxed text-fg-secondary">{shortDescription || 'Chưa có mô tả ngắn.'}</p></div> : <Field label="Mô tả ngắn" htmlFor="service-short">
+      {locked && readOnlyLocked ? <div className="space-y-2"><p className="text-body-reg font-medium text-fg">Mô tả ngắn · Chỉ đọc</p><p className="rounded-xl bg-neutral-50 p-3 text-body-reg leading-relaxed text-fg-secondary">{shortDescription || 'Chưa có mô tả ngắn.'}</p></div> : <Field label="Mô tả ngắn" htmlFor="service-short" error={shortError}>
         <Input
           id="service-short"
           disabled={locked}
@@ -134,8 +151,11 @@ export function BasicInfoFields({ formData, onFieldChange, locked = false, readO
           placeholder="Tóm tắt gói học trong một câu ngắn…"
           value={formData.shortDescription}
           onChange={(e) => onFieldChange('shortDescription', e.target.value)}
+          state={shortError ? 'error' : 'default'}
+          aria-invalid={shortError ? true : undefined}
+          aria-describedby={shortError ? 'service-short-error service-short-count' : 'service-short-count'}
         />
-        <p className="text-right text-caption text-fg-secondary mt-1">
+        <p id="service-short-count" className="text-right text-caption text-fg-secondary mt-1">
           {shortDescription.length}/{SHORT_DESCRIPTION_MAX}
         </p>
       </Field>}
@@ -144,6 +164,7 @@ export function BasicInfoFields({ formData, onFieldChange, locked = false, readO
         label="Mô tả chi tiết"
         htmlFor="service-desc"
         required
+        error={descError}
         hint="Giới thiệu lộ trình, phương pháp giảng dạy và đối tượng phù hợp (tối thiểu 20 ký tự)."
       >
         <div
@@ -187,7 +208,9 @@ export function BasicInfoFields({ formData, onFieldChange, locked = false, readO
           ref={descRef}
           rows={5}
           maxLength={descriptionMax}
-          aria-describedby="service-desc-count"
+          state={descError ? 'error' : 'default'}
+          aria-invalid={descError ? true : undefined}
+          aria-describedby={descError ? 'service-desc-error service-desc-count' : 'service-desc-hint service-desc-count'}
           placeholder="Mô tả chi tiết về nội dung, phương pháp giảng dạy, đối tượng phù hợp..."
           value={description}
           onChange={(e) => onFieldChange('description', e.target.value)}
@@ -210,6 +233,7 @@ BasicInfoFields.propTypes = {
   locked: PropTypes.bool,
   formData: formDataShape.isRequired,
   onFieldChange: PropTypes.func.isRequired,
+  issue: issueShape,
 };
 
 /* ── Goals: learning scope + expected outcome ── */
@@ -260,20 +284,55 @@ TrialFields.propTypes = {
   disabled: PropTypes.bool,
 };
 
-/* ── Subject: select (create) or locked box (edit) + category + tags ── */
-export function SubjectFields({ formData, onFieldChange, subjects, editingService = null, locked = false }) {
+/* ── Optional tags field (can be placed after description in create wizard) ── */
+export function TagsField({ formData, onFieldChange, locked = false, issue = null }) {
+  const tagsError = issue?.fieldId === 'service-tags' ? issue.message : undefined;
+  return (
+    <Field
+      label="Các thẻ liên quan"
+      htmlFor="service-tags"
+      error={tagsError}
+      hint={`Không bắt buộc — các thẻ cách nhau bằng dấu phẩy (tối đa ${TAGS_MAX}).`}
+    >
+      <Input
+        id="service-tags"
+        disabled={locked}
+        placeholder="Thêm thẻ (ví dụ: IELTS, Giao tiếp, THPT...)"
+        value={formData.tags}
+        onChange={(e) => onFieldChange('tags', e.target.value)}
+        state={tagsError ? 'error' : 'default'}
+        aria-invalid={tagsError ? true : undefined}
+        aria-describedby={tagsError ? 'service-tags-error' : 'service-tags-hint'}
+      />
+    </Field>
+  );
+}
+
+TagsField.propTypes = {
+  locked: PropTypes.bool,
+  formData: formDataShape.isRequired,
+  onFieldChange: PropTypes.func.isRequired,
+  issue: issueShape,
+};
+
+/* ── Subject: select (create) or locked box (edit) + category + optional tags ── */
+export function SubjectFields({ formData, onFieldChange, subjects, editingService = null, locked = false, showTags = true, issue = null }) {
   const selectedSubject = subjects.find((s) => s.id === formData.subjectId);
   const categoryName =
     selectedSubject?.categoryName || editingService?.categoryName || '';
+  const subjectError = issue?.fieldId === 'service-subject' ? issue.message : undefined;
 
   return (
     <>
       {!editingService ? (
-        <Field label="Môn học" htmlFor="service-subject" required>
+        <Field label="Môn học" htmlFor="service-subject" required error={subjectError}>
           <Select
             id="service-subject"
             value={formData.subjectId}
             onChange={(e) => onFieldChange('subjectId', e.target.value)}
+            state={subjectError ? 'error' : 'default'}
+            aria-invalid={subjectError ? true : undefined}
+            aria-describedby={subjectError ? 'service-subject-error' : undefined}
             required
           >
             <option value="" disabled>
@@ -305,25 +364,14 @@ export function SubjectFields({ formData, onFieldChange, subjects, editingServic
         />
       </Field>
 
-      <Field
-        label="Các thẻ liên quan"
-        htmlFor="service-tags"
-        hint={`Không bắt buộc — các thẻ cách nhau bằng dấu phẩy (tối đa ${TAGS_MAX}).`}
-      >
-        <Input
-          id="service-tags"
-          disabled={locked}
-          placeholder="Thêm thẻ (ví dụ: IELTS, Giao tiếp, THPT...)"
-          value={formData.tags}
-          onChange={(e) => onFieldChange('tags', e.target.value)}
-        />
-      </Field>
+      {showTags && <TagsField formData={formData} onFieldChange={onFieldChange} locked={locked} issue={issue} />}
     </>
   );
 }
 
 SubjectFields.propTypes = {
   locked: PropTypes.bool,
+  showTags: PropTypes.bool,
   formData: formDataShape.isRequired,
   onFieldChange: PropTypes.func.isRequired,
   subjects: PropTypes.arrayOf(
@@ -333,14 +381,17 @@ SubjectFields.propTypes = {
     subjectName: PropTypes.string,
     categoryName: PropTypes.string,
   }),
+  issue: issueShape,
 };
 
 
 /* ── Package terms: sessions, duration, price ── */
-export function PackageTermsFields({ formData, onFieldChange, locked = false }) {
+export function PackageTermsFields({ formData, onFieldChange, locked = false, issue = null }) {
   const sessions = Number(formData.totalSessions) || 0;
   const price = Number(formData.price) || 0;
   const pricePerSession = sessions > 0 ? Math.round(price / sessions) : 0;
+  const sessionsError = issue?.fieldId === 'service-sessions' ? issue.message : undefined;
+  const priceError = issue?.fieldId === 'service-price' ? issue.message : undefined;
 
   return (
     <>
@@ -352,7 +403,7 @@ export function PackageTermsFields({ formData, onFieldChange, locked = false }) 
       )}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Field label="Số buổi học" htmlFor="service-sessions" required>
+        <Field label="Số buổi học" htmlFor="service-sessions" required error={sessionsError}>
           <SuffixInput
             id="service-sessions"
             type="number"
@@ -362,6 +413,9 @@ export function PackageTermsFields({ formData, onFieldChange, locked = false }) 
             disabled={locked}
             value={formData.totalSessions}
             onChange={(e) => onFieldChange('totalSessions', e.target.value)}
+            state={sessionsError ? 'error' : 'default'}
+            aria-invalid={sessionsError ? true : undefined}
+            aria-describedby={sessionsError ? 'service-sessions-error' : undefined}
             required
           />
         </Field>
@@ -381,7 +435,7 @@ export function PackageTermsFields({ formData, onFieldChange, locked = false }) 
         </Field>
       </div>
 
-      <Field label="Giá gói học" htmlFor="service-price" required>
+      <Field label="Giá gói học" htmlFor="service-price" required error={priceError}>
         <SuffixInput
           id="service-price"
           type="number"
@@ -391,6 +445,9 @@ export function PackageTermsFields({ formData, onFieldChange, locked = false }) 
           disabled={locked}
           value={formData.price}
           onChange={(e) => onFieldChange('price', e.target.value)}
+          state={priceError ? 'error' : 'default'}
+          aria-invalid={priceError ? true : undefined}
+          aria-describedby={priceError ? 'service-price-error' : undefined}
           required
         />
         {pricePerSession > 0 && (
@@ -407,16 +464,22 @@ PackageTermsFields.propTypes = {
   formData: formDataShape.isRequired,
   onFieldChange: PropTypes.func.isRequired,
   locked: PropTypes.bool,
+  issue: issueShape,
 };
 
 
 /* ── Curriculum: per-session editors + audience + prerequisites ── */
-export function CurriculumFields({ formData, onFieldChange, step = 4 }) {
+export function CurriculumFields({ formData, onFieldChange, step = 4, issue = null }) {
   const [sectionOpen, setSectionOpen] = useState(true);
   const [openSessions, setOpenSessions] = useState({});
   const sessionsList = Array.isArray(formData.sessions) ? formData.sessions : [];
   const maxSessions = Number(formData.totalSessions) || 0;
   const packageDuration = Number(formData.sessionDurationMinutes) || 60;
+  const sessionsHeadingError = issue?.fieldId === 'service-sessions-heading' ? issue.message : undefined;
+  const audienceError = issue?.fieldId === 'service-audience' ? issue.message : undefined;
+  const prereqError = issue?.fieldId === 'service-prereq' ? issue.message : undefined;
+  const hasSessionIssue = Boolean(issue?.fieldId?.startsWith('service-session-') || sessionsHeadingError);
+  const effectiveSectionOpen = sectionOpen || hasSessionIssue;
 
   const updateSession = (index, key, value) => {
     onFieldChange(
@@ -453,26 +516,35 @@ export function CurriculumFields({ formData, onFieldChange, step = 4 }) {
   return (
     <>
       <div className="flex items-center justify-between gap-2">
-        <SectionTitle step={step}>Nội dung từng buổi</SectionTitle>
+        <div id="service-sessions-heading" tabIndex={-1} className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded">
+          <SectionTitle step={step}>Nội dung từng buổi</SectionTitle>
+        </div>
         <button
           type="button"
           onClick={() => setSectionOpen((v) => !v)}
-          aria-expanded={sectionOpen}
-          aria-label={sectionOpen ? 'Thu gọn nội dung từng buổi' : 'Mở rộng nội dung từng buổi'}
+          aria-expanded={effectiveSectionOpen}
+          aria-label={effectiveSectionOpen ? 'Thu gọn nội dung từng buổi' : 'Mở rộng nội dung từng buổi'}
           className="w-7 h-7 rounded-full bg-neutral-50 border border-border flex items-center justify-center text-fg-secondary hover:text-fg shrink-0"
         >
-          <Icon name={sectionOpen ? 'expand_less' : 'expand_more'} size="sm" />
+          <Icon name={effectiveSectionOpen ? 'expand_less' : 'expand_more'} size="sm" />
         </button>
       </div>
+      {sessionsHeadingError && (
+        <p id="service-sessions-heading-error" role="alert" className="text-body-reg font-medium text-danger-strong">
+          {sessionsHeadingError}
+        </p>
+      )}
 
-      {sectionOpen && (
+      {effectiveSectionOpen && (
       <>
       <div className="space-y-2.5">
         {sessionsList.map((s, i) => {
-          const isOpen = Boolean(openSessions[i]);
+          const sessionTitleId = `service-session-${i}-title`;
+          const sessionTitleError = issue?.fieldId === sessionTitleId ? issue.message : undefined;
+          const isOpen = Boolean(openSessions[i]) || Boolean(sessionTitleError);
           const label = (s.title || '').trim() || 'Chưa đặt tên';
           return (
-            <div key={i} className="border border-border rounded-brand-md overflow-hidden">
+            <div key={i} className={cn('border rounded-brand-md overflow-hidden', sessionTitleError ? 'border-danger-strong' : 'border-border')}>
               <div className="flex items-center gap-1 pl-2.5 pr-1.5 py-1.5">
                 <button
                   type="button"
@@ -498,13 +570,16 @@ export function CurriculumFields({ formData, onFieldChange, step = 4 }) {
               </div>
               {isOpen && (
                 <div className="px-2.5 pb-3 pt-2 space-y-3 border-t border-border">
-                  <Field label={`Tiêu đề buổi ${i + 1}`} htmlFor={`service-session-${i}-title`} required>
+                  <Field label={`Tiêu đề buổi ${i + 1}`} htmlFor={sessionTitleId} required error={sessionTitleError}>
                     <Input
-                      id={`service-session-${i}-title`}
+                      id={sessionTitleId}
                       maxLength={120}
                       placeholder="Ví dụ: Ôn tập thì hiện tại đơn"
                       value={s.title}
                       onChange={(e) => updateSession(i, 'title', e.target.value)}
+                      state={sessionTitleError ? 'error' : 'default'}
+                      aria-invalid={sessionTitleError ? true : undefined}
+                      aria-describedby={sessionTitleError ? `${sessionTitleId}-error` : undefined}
                     />
                   </Field>
                   <Field label="Thời lượng" htmlFor={`service-session-${i}-duration`}>
@@ -568,6 +643,7 @@ export function CurriculumFields({ formData, onFieldChange, step = 4 }) {
       <Field
         label="Đối tượng phù hợp"
         htmlFor="service-audience"
+        error={audienceError}
         hint={`Không bắt buộc — mỗi dòng một đối tượng (tối đa ${AUDIENCE_MAX}).`}
       >
         <Textarea
@@ -576,12 +652,16 @@ export function CurriculumFields({ formData, onFieldChange, step = 4 }) {
           placeholder={'Ví dụ:\nHọc sinh mất gốc cần lấy lại căn bản\nNgười đi làm cần giao tiếp công việc'}
           value={formData.targetAudienceText || ''}
           onChange={(e) => onFieldChange('targetAudienceText', e.target.value)}
+          state={audienceError ? 'error' : 'default'}
+          aria-invalid={audienceError ? true : undefined}
+          aria-describedby={audienceError ? 'service-audience-error' : 'service-audience-hint'}
         />
       </Field>
 
       <Field
         label="Điều kiện tiên quyết"
         htmlFor="service-prereq"
+        error={prereqError}
         hint={`Không bắt buộc — mỗi dòng một điều kiện (tối đa ${AUDIENCE_MAX}).`}
       >
         <Textarea
@@ -590,6 +670,9 @@ export function CurriculumFields({ formData, onFieldChange, step = 4 }) {
           placeholder={'Ví dụ:\nĐã nắm bảng chữ cái và phát âm cơ bản\nCó laptop và tai nghe để học online'}
           value={formData.prerequisitesText || ''}
           onChange={(e) => onFieldChange('prerequisitesText', e.target.value)}
+          state={prereqError ? 'error' : 'default'}
+          aria-invalid={prereqError ? true : undefined}
+          aria-describedby={prereqError ? 'service-prereq-error' : 'service-prereq-hint'}
         />
       </Field>
       </>
@@ -602,12 +685,14 @@ CurriculumFields.propTypes = {
   formData: formDataShape.isRequired,
   onFieldChange: PropTypes.func.isRequired,
   step: PropTypes.number,
+  issue: issueShape,
 };
 
 
 /* ── FAQs ── */
-export function FaqFields({ formData, onFieldChange }) {
+export function FaqFields({ formData, onFieldChange, issue = null }) {
   const faqList = Array.isArray(formData.faqs) ? formData.faqs : [];
+  const faqListError = issue?.fieldId === 'service-faq-label' ? issue.message : undefined;
 
   const updateFaq = (index, key, value) => {
     onFieldChange(
@@ -628,11 +713,25 @@ export function FaqFields({ formData, onFieldChange }) {
 
   return (
     <div className="space-y-2.5">
-      <p className="text-caption font-bold text-fg" id="service-faq-label">
+      <p
+        className="text-caption font-bold text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+        id="service-faq-label"
+        tabIndex={-1}
+      >
         Câu hỏi thường gặp
       </p>
-      {faqList.map((f, i) => (
-        <div key={i} className="border border-border rounded-brand-md p-2.5 space-y-2.5" role="group" aria-label={`Câu hỏi thường gặp ${i + 1}`}>
+      {faqListError && (
+        <p id="service-faq-label-error" role="alert" className="text-body-reg font-medium text-danger-strong">
+          {faqListError}
+        </p>
+      )}
+      {faqList.map((f, i) => {
+        const qId = `service-faq-${i}-q`;
+        const aId = `service-faq-${i}-a`;
+        const qError = issue?.fieldId === qId ? issue.message : undefined;
+        const aError = issue?.fieldId === aId ? issue.message : undefined;
+        return (
+        <div key={i} className={cn('border rounded-brand-md p-2.5 space-y-2.5', qError || aError ? 'border-danger-strong' : 'border-border')} role="group" aria-label={`Câu hỏi thường gặp ${i + 1}`}>
           <div className="flex items-center justify-between gap-2">
             <span className="text-caption font-bold text-fg-secondary">Mục {i + 1}</span>
             <button
@@ -645,26 +744,33 @@ export function FaqFields({ formData, onFieldChange }) {
               <Icon name="delete" size="xs" />
             </button>
           </div>
-          <Field label="Câu hỏi" htmlFor={`service-faq-${i}-q`} required>
+          <Field label="Câu hỏi" htmlFor={qId} required error={qError}>
             <Input
-              id={`service-faq-${i}-q`}
+              id={qId}
               maxLength={200}
               placeholder="Ví dụ: Cần chuẩn bị gì trước buổi học?"
               value={f.question}
               onChange={(e) => updateFaq(i, 'question', e.target.value)}
+              state={qError ? 'error' : 'default'}
+              aria-invalid={qError ? true : undefined}
+              aria-describedby={qError ? `${qId}-error` : undefined}
             />
           </Field>
-          <Field label="Câu trả lời" htmlFor={`service-faq-${i}-a`} required>
+          <Field label="Câu trả lời" htmlFor={aId} required error={aError}>
             <Textarea
-              id={`service-faq-${i}-a`}
+              id={aId}
               rows={2}
               placeholder="Câu trả lời dành cho học viên…"
               value={f.answer}
               onChange={(e) => updateFaq(i, 'answer', e.target.value)}
+              state={aError ? 'error' : 'default'}
+              aria-invalid={aError ? true : undefined}
+              aria-describedby={aError ? `${aId}-error` : undefined}
             />
           </Field>
         </div>
-      ))}
+        );
+      })}
       {faqList.length === 0 && (
         <p className="text-caption text-fg-secondary bg-neutral-50 border border-dashed border-border rounded-brand-md p-3">
           Chưa có câu hỏi nào. Thêm các câu hỏi học viên hay thắc mắc để tăng tỉ lệ đăng ký.
@@ -690,4 +796,5 @@ export function FaqFields({ formData, onFieldChange }) {
 FaqFields.propTypes = {
   formData: formDataShape.isRequired,
   onFieldChange: PropTypes.func.isRequired,
+  issue: issueShape,
 };

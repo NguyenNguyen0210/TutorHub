@@ -11,7 +11,7 @@ const VARIANT = {
   success: { icon: 'check_circle', cls: 'border-success/30 text-success-strong bg-success-subtle' },
   error: { icon: 'error', cls: 'border-danger/30 text-danger-strong bg-danger-subtle' },
   warning: { icon: 'info', cls: 'border-holding/30 text-holding-strong bg-holding-subtle' },
-  info: { icon: 'info', cls: 'border-info/30 text-info bg-info-subtle' },
+  info: { icon: 'info', cls: 'border-info/30 text-brand-primary-700 bg-info-subtle' },
 };
 
 /**
@@ -81,7 +81,7 @@ export function ToastProvider({ children }) {
                   type="button"
                   onClick={() => dismiss(t.id)}
                   aria-label="Đóng thông báo"
-                  className="opacity-70 hover:opacity-100 transition-opacity"
+                  className="rounded opacity-80 hover:opacity-100 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <Icon name="close" size="sm" />
                 </button>

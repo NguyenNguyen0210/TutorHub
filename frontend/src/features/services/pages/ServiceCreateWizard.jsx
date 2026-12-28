@@ -21,6 +21,7 @@ import {
   ScopeOutcomeFields,
   TrialFields,
   SubjectFields,
+  TagsField,
   PackageTermsFields,
   CurriculumFields,
   FaqFields,
@@ -28,11 +29,11 @@ import {
 } from '@/features/services/components/tutor/ServiceFormSections';
 import {
   createInitialFormState,
-  validateServiceForm,
+  validateWizardStep,
+  validateWizardForm,
   collectFaqs,
   buildServicePayload,
   splitLines,
-  parseTags,
 } from '@/features/services/components/tutor/serviceFormUtils';
 
 const STEPS = [
@@ -43,44 +44,12 @@ const STEPS = [
   { id: 5, label: "Xem trước & đăng" },
 ];
 
-/** Per-step gate: returns an error message or null. Final step reuses full validation. */
-function validateStep(step, formData) {
-  const title = (formData.title || '').trim();
-  const description = (formData.description || '').trim();
-  const shortDescription = (formData.shortDescription || '').trim();
-  const tags = parseTags(formData.tags);
-  const audience = splitLines(formData.targetAudienceText);
-  const prereqs = splitLines(formData.prerequisitesText);
-  const faqRows = Array.isArray(formData.faqs) ? formData.faqs : [];
-
-  switch (step) {
-    case 1:
-      if (!formData.subjectId) return 'Vui lòng chọn môn học cho gói dịch vụ.';
-      if (!title || title.length < 5) return 'Tiêu đề gói học cần tối thiểu 5 ký tự.';
-      if (!description || description.length < 20) return 'Mô tả gói học cần tối thiểu 20 ký tự.';
-      if (shortDescription.length > 200) return 'Mô tả ngắn tối đa 200 ký tự.';
-      if (tags.length > 10) return 'Tối đa 10 thẻ liên quan cho mỗi gói học.';
-      return null;
-    case 2:
-      if (audience.length > 8) return 'Đối tượng phù hợp tối đa 8 mục (mỗi mục một dòng).';
-      if (prereqs.length > 8) return 'Điều kiện tiên quyết tối đa 8 mục (mỗi mục một dòng).';
-      if (faqRows.length > 10) return 'Câu hỏi thường gặp tối đa 10 mục.';
-      return null;
-    case 3:
-      if (Number(formData.totalSessions) < 1) return 'Số buổi học phải từ 1 buổi trở lên.';
-      if (Number(formData.price) <= 0) return 'Học phí gói học phải lớn hơn 0 ₫.';
-      return null;
-    default:
-      return null;
-  }
-}
-
 function WizardPreview({ formData, subjects }) {
   const subjectName = subjects.find((s) => s.id === formData.subjectId)?.name || '—';
   const sessions = Array.isArray(formData.sessions) ? formData.sessions : [];
   const audience = splitLines(formData.targetAudienceText);
   const prereqs = splitLines(formData.prerequisitesText);
-  const { faqs } = collectFaqs(formData);
+  const { faqs = [] } = collectFaqs(formData);
   const total = Number(formData.totalSessions) || 0;
   const perSession = total > 0 ? Math.round((Number(formData.price) || 0) / total) : 0;
 
@@ -202,6 +171,9 @@ export default function ServiceCreateWizard() {
   const [submitting, setSubmitting] = useState(false);
   const [videoPercent, setVideoPercent] = useState(null);
   const [reached, setReached] = useState(1);
+  const [issue, setIssue] = useState(null);
+  const [focusTick, setFocusTick] = useState(0);
+  const [submitError, setSubmitError] = useState('');
 
   const subjectsQuery = useQuery({
     queryKey: discoveryKeys.subjects({}),
@@ -227,15 +199,42 @@ export default function ServiceCreateWizard() {
   }, [subjects]);
 
   const handleFieldChange = useCallback((field, value) => {
+    setSubmitError('');
     setFormData((prev) => ({ ...prev, [field]: value }));
   }, []);
 
+  const displayedIssue = useMemo(() => {
+    if (!issue) return null;
+    const recheck = issue.fromFinal ? validateWizardForm(formData) : validateWizardStep(issue.step, formData);
+    if (!recheck || recheck.fieldId !== issue.fieldId) return null;
+    return recheck;
+  }, [issue, formData]);
+
+  useEffect(() => {
+    if (!issue?.fieldId || issue.step !== step || !focusTick) return undefined;
+    const frame = requestAnimationFrame(() => {
+      const target = document.getElementById(issue.fieldId);
+      if (!target) return;
+      target.scrollIntoView({ block: 'center', behavior: 'auto' });
+      target.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [issue?.fieldId, issue?.step, step, focusTick]);
+
+  const jumpToIssue = (targetIssue, fromFinal = false) => {
+    if (!targetIssue) return;
+    setStep(targetIssue.step);
+    setIssue({ ...targetIssue, fromFinal });
+    setFocusTick((n) => n + 1);
+  };
+
   const goNext = () => {
-    const err = validateStep(step, formData);
+    const err = validateWizardStep(step, formData);
     if (err) {
-      toast.error(err);
+      jumpToIssue(err, false);
       return;
     }
+    setIssue(null);
     const next = Math.min(step + 1, STEPS.length);
     setStep(next);
     setReached((r) => Math.max(r, next));
@@ -243,20 +242,23 @@ export default function ServiceCreateWizard() {
   };
 
   const goBack = () => {
+    setIssue(null);
+    setSubmitError('');
     setStep((s) => Math.max(s - 1, 1));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const submit = async (publishAfterCreate) => {
     if (submitLock.current) return;
-    const err = validateServiceForm(formData, 'create') || collectFaqs(formData).error;
+    const err = validateWizardForm(formData);
     if (err) {
-      toast.error(err);
+      jumpToIssue(err, true);
       return;
     }
     try {
       submitLock.current = true;
       setSubmitting(true);
+      setSubmitError('');
       setVideoPercent(formData.trialVideoFile ? 0 : null);
       const coverImageUrl = await resolveServiceCover(formData, coverUpload);
       const trialVideoUrl = await resolveServiceDemoVideo(formData, videoUpload, setVideoPercent);
@@ -275,7 +277,7 @@ export default function ServiceCreateWizard() {
       }
       navigate('/tutor/services');
     } catch (e) {
-      toast.error(userFacingError(e, "Chưa lưu được gói học. Vui lòng thử lại. Nội dung đang nhập vẫn được giữ."));
+      setSubmitError(userFacingError(e, "Chưa lưu được gói học. Vui lòng thử lại. Nội dung đang nhập vẫn được giữ."));
     } finally {
       submitLock.current = false;
       setSubmitting(false);
@@ -303,9 +305,8 @@ export default function ServiceCreateWizard() {
     );
   }
 
-  const finalError = step === STEPS.length
-    ? validateServiceForm(formData, 'create') || collectFaqs(formData).error
-    : null;
+  const finalIssue = step === STEPS.length ? validateWizardForm(formData) : null;
+  const stepIssue = displayedIssue?.step === step ? displayedIssue : null;
 
   return (
     <div className="max-w-[880px] mx-auto space-y-6 lg:space-y-8">
@@ -334,7 +335,12 @@ export default function ServiceCreateWizard() {
               <button
                 type="button"
                 disabled={!reachable}
-                onClick={() => reachable && setStep(s.id)}
+                onClick={() => {
+                  if (!reachable) return;
+                  setIssue(null);
+                  setSubmitError('');
+                  setStep(s.id);
+                }}
                 aria-current={current ? 'step' : undefined}
                 className="w-full text-left group cursor-pointer disabled:cursor-default"
               >
@@ -373,8 +379,9 @@ export default function ServiceCreateWizard() {
         {step === 1 && (
           <section className="space-y-4" aria-label="Thông tin cơ bản">
             <SectionTitle step={1}>Thông tin cơ bản</SectionTitle>
-            <SubjectFields formData={formData} onFieldChange={handleFieldChange} subjects={subjects} editingService={null} />
-            <BasicInfoFields formData={formData} onFieldChange={handleFieldChange} />
+            <SubjectFields formData={formData} onFieldChange={handleFieldChange} subjects={subjects} editingService={null} showTags={false} issue={stepIssue} />
+            <BasicInfoFields formData={formData} onFieldChange={handleFieldChange} issue={stepIssue} />
+            <TagsField formData={formData} onFieldChange={handleFieldChange} issue={stepIssue} />
           </section>
         )}
 
@@ -382,15 +389,15 @@ export default function ServiceCreateWizard() {
           <section className="space-y-4" aria-label="Nội dung và mục tiêu">
             <SectionTitle step={2}>Nội dung &amp; mục tiêu</SectionTitle>
             <ScopeOutcomeFields formData={formData} onFieldChange={handleFieldChange} />
-            <CurriculumFields formData={formData} onFieldChange={handleFieldChange} step={2} />
-            <FaqFields formData={formData} onFieldChange={handleFieldChange} />
+            <CurriculumFields formData={formData} onFieldChange={handleFieldChange} step={2} issue={stepIssue} />
+            <FaqFields formData={formData} onFieldChange={handleFieldChange} issue={stepIssue} />
           </section>
         )}
 
         {step === 3 && (
           <section className="space-y-4" aria-label="Gói học và học phí">
             <SectionTitle step={3}>Gói học &amp; học phí</SectionTitle>
-            <PackageTermsFields formData={formData} onFieldChange={handleFieldChange} locked={false} />
+            <PackageTermsFields formData={formData} onFieldChange={handleFieldChange} locked={false} issue={stepIssue} />
           </section>
         )}
 
@@ -401,6 +408,11 @@ export default function ServiceCreateWizard() {
               Tải lên video MP4 giới thiệu gói học để học viên tin tưởng hơn trước khi đăng ký. Không bắt buộc.
             </p>
             <TrialFields formData={formData} onFieldChange={handleFieldChange} disabled={submitting} />
+            {stepIssue?.fieldId === 'service-demo-video' && (
+              <p id="service-demo-video-error" role="alert" className="text-body-reg font-medium text-danger-strong">
+                {stepIssue.message}
+              </p>
+            )}
           </section>
         )}
 
@@ -411,9 +423,26 @@ export default function ServiceCreateWizard() {
               Đây là cách học viên sẽ thấy gói học của bạn trên sàn giao dịch.
             </p>
             <WizardPreview formData={formData} subjects={subjects} />
-            {finalError && (
-              <div className="p-3 bg-danger-subtle text-danger-strong rounded-brand-md text-caption" role="alert">
-                <strong>Chưa thể đăng:</strong> {finalError} Quay lại các bước trước để bổ sung.
+            {finalIssue && (
+              <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 bg-danger-subtle border border-danger/25 text-danger-strong rounded-brand-md text-body-reg" role="alert">
+                <p className="min-w-0 flex-1">
+                  <strong>Chưa thể đăng:</strong> {finalIssue.message}
+                </p>
+                {finalIssue.step && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => jumpToIssue(finalIssue, true)}
+                  >
+                    Sửa ở bước {finalIssue.step}
+                  </Button>
+                )}
+              </div>
+            )}
+            {submitError && (
+              <div className="p-3.5 bg-danger-subtle border border-danger/25 text-danger-strong rounded-brand-md text-body-reg" role="alert">
+                {submitError}
               </div>
             )}
           </section>
@@ -442,7 +471,7 @@ export default function ServiceCreateWizard() {
             </Button>
           ) : (
             <div className="flex items-center gap-2">
-              <Button variant="outline" size="md" onClick={() => submit(false)} loading={submitting} disabled={Boolean(finalError)}>
+              <Button variant="outline" size="md" onClick={() => submit(false)} loading={submitting} disabled={Boolean(finalIssue)}>
                 Lưu bản nháp
               </Button>
               <Button
@@ -450,7 +479,7 @@ export default function ServiceCreateWizard() {
                 size="md"
                 onClick={() => submit(true)}
                 loading={submitting}
-                disabled={Boolean(finalError)}
+                disabled={Boolean(finalIssue)}
                 icon={<Icon name="rocket_launch" size="xs" />}
               >
                 Đăng ngay

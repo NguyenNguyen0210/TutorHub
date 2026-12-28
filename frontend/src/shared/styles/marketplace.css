@@ -1,14 +1,14 @@
 /* Marketplace — Learning Studio. Page-scoped to avoid affecting workspaces. */
 .marketplace-v2 {
   --mkt-canvas: #f8fafc;
-  --mkt-surface: #ffffff;
+  --mkt-surface: rgb(var(--surface));
   --mkt-ink: #0f172a;
   --mkt-body: #475569;
   --mkt-muted: #64748b;
-  --mkt-line: #e2e8f0;
-  --mkt-cobalt: #2563eb;
-  --mkt-cobalt-hover: #1d4ed8;
-  --mkt-cobalt-50: #eff6ff;
+  --mkt-line: rgb(var(--border));
+  --mkt-cobalt: rgb(var(--color-primary));
+  --mkt-cobalt-hover: rgb(var(--color-primary-hover));
+  --mkt-cobalt-50: rgb(var(--color-primary-subtle));
   --mkt-cobalt-100: #dbeafe;
   --mkt-amber: #e59214;
   --mkt-green: #13845e;
@@ -56,7 +56,7 @@
 .mkt-search:focus-within { border-color: var(--mkt-cobalt); box-shadow: 0 20px 60px rgb(30 64 175 / .14), 0 0 0 4px rgb(37 99 235 / .09); }
 .mkt-search-icon { color: var(--mkt-cobalt); }
 .mkt-search-input { min-width: 0; flex: 1; height: 46px; border: 0; background: transparent; color: var(--mkt-ink); font-size: 16px; font-weight: 600; outline: 0; }
-.mkt-search-input::placeholder { color: #94a3b8; font-weight: 500; }
+.mkt-search-input::placeholder { color: var(--mkt-muted); font-weight: 500; }
 .mkt-search-input::-webkit-search-cancel-button { display: none; }
 .mkt-search-button { display: inline-flex; min-height: 46px; align-items: center; justify-content: center; gap: 9px; border-radius: 12px; background: var(--mkt-cobalt); padding: 0 22px; color: #fff; font-size: 14px; font-weight: 800; transition: background .18s ease, transform .18s ease; }
 .mkt-search-button:hover { background: var(--mkt-cobalt-hover); transform: translateY(-1px); }
@@ -148,7 +148,7 @@
 .mkt-filter-search { display: flex; min-height: 44px; align-items: center; gap: 8px; border: 1px solid var(--mkt-line); border-radius: 11px; background: #f8fafc; padding: 0 11px; color: var(--mkt-muted); }
 .mkt-filter-search:focus-within { border-color: var(--mkt-cobalt); background: #fff; box-shadow: 0 0 0 3px rgb(37 99 235 / .08); }
 .mkt-filter-search input { min-width: 0; flex: 1; border: 0; background: transparent; color: var(--mkt-ink); font-size: 16px; outline: 0; }
-.mkt-filter-search input::placeholder { color: #94a3b8; }
+.mkt-filter-search input::placeholder { color: var(--mkt-muted); }
 .mkt-filter-search input::-webkit-search-cancel-button { display: none; }
 .mkt-filter-footer { border-top: 1px solid var(--mkt-line); background: #f8fafc; padding: 12px 16px; }
 .marketplace-v2 .mkt-card { position: relative; overflow: hidden; border: 1px solid var(--mkt-line); border-radius: 20px; background: #fff; transition: transform .22s ease, border-color .22s ease, box-shadow .22s ease; }

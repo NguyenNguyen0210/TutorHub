@@ -4,7 +4,7 @@ import { trialLessonMedia, validImageLink } from '../src/features/services/utils
 import { validateServiceEditor } from '../src/features/services/utils/serviceEditor.js';
 import { serviceToForm, serviceListingReturn } from '../src/features/services/utils/tutorServiceManagement.js';
 import { DEMO_VIDEO_MAX_BYTES, formatVideoSize, validateServiceDemoVideo } from '../src/features/services/utils/serviceDemoVideo.js';
-import { buildServicePayload, createInitialFormState } from '../src/features/services/components/tutor/serviceFormUtils.js';
+import { buildServicePayload, createInitialFormState, validateWizardStep, validateWizardForm } from '../src/features/services/components/tutor/serviceFormUtils.js';
 import { reviewSummary } from '../src/features/tutors/utils/reviewSummary.js';
 import { formatRating, getPaginationRange, formatCount } from '../src/features/discovery/utils/marketplaceHelpers.js';
 
@@ -107,6 +107,41 @@ describe('tutorServiceManagement', () => {
     }
     assert.equal(published.title, service.title);
     assert.deepEqual(published.curriculum, draft.curriculum);
+  });
+  test('wizard step and final validation pinpoint exact fields for trimmed boundaries, zero price and incomplete FAQs', () => {
+    const base = {
+      ...createInitialFormState('sub-1'),
+      title: '  Toán  ',
+      description: '1234567890123456789',
+    };
+    // Trimmed title length 4 fails; 5 passes title check and advances to description check.
+    assert.equal(validateWizardStep(1, base)?.fieldId, 'service-title');
+    assert.equal(validateWizardStep(1, base)?.step, 1);
+
+    const validTitle = { ...base, title: '  Toán1  ' };
+    // Trimmed description length 19 fails on service-desc; 20 passes step 1.
+    assert.equal(validateWizardStep(1, validTitle)?.fieldId, 'service-desc');
+    const validStep1 = { ...validTitle, description: '  12345678901234567890  ' };
+    assert.equal(validateWizardStep(1, validStep1), null);
+
+    // Step 3 price 0 fails on service-price; positive price passes.
+    assert.equal(validateWizardStep(3, { ...validStep1, price: 0 })?.fieldId, 'service-price');
+    assert.equal(validateWizardStep(3, { ...validStep1, totalSessions: 0 })?.fieldId, 'service-sessions');
+    assert.equal(validateWizardStep(3, validStep1), null);
+
+    // Step 5 catches incomplete FAQ and points back to step 2 exact input.
+    const missingAnswer = { ...validStep1, faqs: [{ question: 'Học online qua đâu?', answer: '   ' }] };
+    assert.equal(validateWizardStep(2, missingAnswer), null);
+    assert.deepEqual(
+      { step: validateWizardForm(missingAnswer)?.step, fieldId: validateWizardForm(missingAnswer)?.fieldId },
+      { step: 2, fieldId: 'service-faq-0-a' },
+    );
+
+    const missingQuestion = { ...validStep1, faqs: [{ question: '', answer: 'Qua Google Meet' }] };
+    assert.equal(validateWizardForm(missingQuestion)?.fieldId, 'service-faq-0-q');
+
+    const completeFaq = { ...validStep1, faqs: [{ question: 'Học qua đâu?', answer: 'Qua Meet' }] };
+    assert.equal(validateWizardForm(completeFaq), null);
   });
 });
 
