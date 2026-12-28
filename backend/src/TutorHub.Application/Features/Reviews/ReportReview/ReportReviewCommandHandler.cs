@@ -89,7 +89,7 @@ public class ReportReviewCommandHandler : IRequestHandler<ReportReviewCommand, R
         IReadOnlyList<NotificationMessage> messages = [];
         if (reportedUserId.HasValue)
         {
-            messages = await _notifications.CreateAsync(new TutorHub.Application.Common.Notifications.ReportCreatedNotice(
+            messages = await _notifications.CreateAsync(new ReportCreatedNotice(
                 report.Id,
                 reporter.Id,
                 reportedUserId.Value,

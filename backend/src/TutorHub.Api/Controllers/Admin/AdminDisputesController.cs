@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using TutorHub.Api.Contracts.Disputes;
+using TutorHub.Api.Idempotency;
 using TutorHub.Application.Common.Models;
 using TutorHub.Application.Features.Disputes.AdminMoveDisputeUnderReview;
 using TutorHub.Application.Features.Disputes.AdminResolveDispute;
@@ -85,7 +86,7 @@ public class AdminDisputesController : ControllerBase
         Ok(ApiResponse<AdminDisputeSummaryDto>.SuccessResult(await _sender.Send(new AdminDisputeSummaryQuery(), cancellationToken)));
 
     [HttpPost("{id:guid}/resolve")]
-    [TutorHub.Api.Idempotency.Idempotent]
+    [Idempotent]
     [ProducesResponseType(typeof(ApiResponse<DisputeDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> ResolveDispute(
         [FromRoute] Guid id,
@@ -113,7 +114,7 @@ public class AdminDisputesController : ControllerBase
         [FromBody] ProcessRefundCallbackRequest request,
         CancellationToken cancellationToken)
     {
-        var command = new TutorHub.Application.Features.Disputes.AdminProcessRefundCallback.AdminProcessRefundCallbackCommand(
+        var command = new AdminProcessRefundCallbackCommand(
             RefundTransactionId: transactionId,
             Outcome: request.Outcome,
             ProviderReference: request.ProviderReference,

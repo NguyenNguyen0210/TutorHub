@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using TutorHub.Domain.Entities;
+using TutorHub.Domain.Enums;
 
 namespace TutorHub.Infrastructure.Persistence.Configurations;
 
@@ -40,7 +41,7 @@ public class UserConfiguration : IEntityTypeConfiguration<User>
             .HasConversion<string>()
             .HasMaxLength(20)
             .IsRequired()
-            .HasDefaultValue(TutorHub.Domain.Enums.AccountStatus.Active);
+            .HasDefaultValue(AccountStatus.Active);
 
         builder.Property(u => u.CreatedAt)
             .IsRequired();
