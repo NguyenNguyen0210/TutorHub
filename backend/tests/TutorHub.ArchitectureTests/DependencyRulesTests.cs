@@ -1,5 +1,8 @@
+using System.Reflection;
 using FluentAssertions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Routing;
 using TutorHub.Api;
 using TutorHub.Application;
 using TutorHub.Application.Abstractions.Persistence;
@@ -110,5 +113,71 @@ public class DependencyRulesTests
             requestType.Name.Should().NotEndWith("ApiRequest",
                 because: $"{requestType.Name} already lives under TutorHub.Api.Contracts and should use the standard *Request suffix.");
         }
+    }
+
+    [Fact]
+    public void ControllerActions_ShouldBindHttpBodiesOnlyToApiContracts()
+    {
+        var controllerTypes = ApiAssembly.GetTypes()
+            .Where(t => !t.IsAbstract && typeof(ControllerBase).IsAssignableFrom(t))
+            .ToList();
+
+        controllerTypes.Should().NotBeEmpty();
+
+        var violations = new List<string>();
+
+        foreach (var controller in controllerTypes)
+        {
+            var actions = controller
+                .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+                .Where(m => m.GetCustomAttributes<HttpMethodAttribute>(inherit: true).Any());
+
+            foreach (var action in actions)
+            {
+                foreach (var param in action.GetParameters())
+                {
+                    var isExplicitBody = param.GetCustomAttribute<FromBodyAttribute>() is not null;
+                    var isOtherBinding =
+                        param.GetCustomAttribute<FromRouteAttribute>() is not null ||
+                        param.GetCustomAttribute<FromQueryAttribute>() is not null ||
+                        param.GetCustomAttribute<FromHeaderAttribute>() is not null ||
+                        param.GetCustomAttribute<FromFormAttribute>() is not null ||
+                        param.GetCustomAttribute<FromServicesAttribute>() is not null;
+
+                    var paramType = Nullable.GetUnderlyingType(param.ParameterType) ?? param.ParameterType;
+                    var isFrameworkOrPrimitive =
+                        paramType.IsPrimitive ||
+                        paramType.IsEnum ||
+                        paramType == typeof(string) ||
+                        paramType == typeof(Guid) ||
+                        paramType == typeof(decimal) ||
+                        paramType == typeof(DateTime) ||
+                        paramType == typeof(DateTimeOffset) ||
+                        paramType == typeof(DateOnly) ||
+                        paramType == typeof(CancellationToken) ||
+                        typeof(IFormFile).IsAssignableFrom(paramType) ||
+                        typeof(IEnumerable<IFormFile>).IsAssignableFrom(paramType);
+
+                    if (!isExplicitBody && (isOtherBinding || isFrameworkOrPrimitive))
+                    {
+                        continue;
+                    }
+
+                    var isValidContract =
+                        paramType.Assembly == ApiAssembly &&
+                        paramType.Namespace is not null &&
+                        paramType.Namespace.StartsWith("TutorHub.Api.Contracts.", StringComparison.Ordinal) &&
+                        paramType.Name.EndsWith("Request", StringComparison.Ordinal);
+
+                    if (!isValidContract)
+                    {
+                        violations.Add($"{controller.Name}.{action.Name}({param.Name}: {paramType.FullName})");
+                    }
+                }
+            }
+        }
+
+        violations.Should().BeEmpty(
+            because: "all HTTP JSON request bodies must use dedicated *Request contracts under TutorHub.Api.Contracts.<Feature>, never Application Commands/Queries/Inputs.");
     }
 }

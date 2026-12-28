@@ -1195,17 +1195,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Categories.CreateCategory.CreateCategoryCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Categories.CreateCategoryRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Categories.CreateCategory.CreateCategoryCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Categories.CreateCategoryRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Categories.CreateCategory.CreateCategoryCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Categories.CreateCategoryRequest"
               }
             }
           }
@@ -1691,17 +1691,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Subjects.CreateSubject.CreateSubjectCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Subjects.CreateSubjectRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Subjects.CreateSubject.CreateSubjectCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Subjects.CreateSubjectRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Subjects.CreateSubject.CreateSubjectCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Subjects.CreateSubjectRequest"
               }
             }
           }
@@ -5389,17 +5389,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.ReviewInput"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Tutors.ReviewQualificationRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.ReviewInput"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Tutors.ReviewQualificationRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.ReviewInput"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Tutors.ReviewQualificationRequest"
               }
             }
           }
@@ -6981,17 +6981,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.StudentWallets.AdminAdjustWallet.AdminAdjustStudentWalletCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.StudentWallets.AdminAdjustStudentWalletRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.StudentWallets.AdminAdjustWallet.AdminAdjustStudentWalletCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.StudentWallets.AdminAdjustStudentWalletRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.StudentWallets.AdminAdjustWallet.AdminAdjustStudentWalletCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.StudentWallets.AdminAdjustStudentWalletRequest"
               }
             }
           }
@@ -7082,17 +7082,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.StudentWallets.AdminAdjustWallet.AdminAdjustStudentWalletCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.StudentWallets.AdminAdjustStudentWalletRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.StudentWallets.AdminAdjustWallet.AdminAdjustStudentWalletCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.StudentWallets.AdminAdjustStudentWalletRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.StudentWallets.AdminAdjustWallet.AdminAdjustStudentWalletCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.StudentWallets.AdminAdjustStudentWalletRequest"
               }
             }
           }
@@ -7512,17 +7512,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Auth.Login.LoginCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Auth.LoginRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Auth.Login.LoginCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Auth.LoginRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Auth.Login.LoginCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Auth.LoginRequest"
               }
             }
           }
@@ -7581,17 +7581,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Auth.RefreshToken.RefreshTokenCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Auth.RefreshTokenRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Auth.RefreshToken.RefreshTokenCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Auth.RefreshTokenRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Auth.RefreshToken.RefreshTokenCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Auth.RefreshTokenRequest"
               }
             }
           }
@@ -7650,17 +7650,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Auth.Logout.LogoutCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Auth.LogoutRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Auth.Logout.LogoutCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Auth.LogoutRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Auth.Logout.LogoutCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Auth.LogoutRequest"
               }
             }
           }
@@ -7699,17 +7699,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Auth.ChangePassword.ChangePasswordCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Auth.ChangePasswordRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Auth.ChangePassword.ChangePasswordCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Auth.ChangePasswordRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Auth.ChangePassword.ChangePasswordCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Auth.ChangePasswordRequest"
               }
             }
           }
@@ -7788,17 +7788,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Auth.ForgotPassword.ForgotPasswordCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Auth.ForgotPasswordRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Auth.ForgotPassword.ForgotPasswordCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Auth.ForgotPasswordRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Auth.ForgotPassword.ForgotPasswordCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Auth.ForgotPasswordRequest"
               }
             }
           }
@@ -7857,17 +7857,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Auth.VerifyResetOtp.VerifyResetOtpCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Auth.VerifyResetOtpRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Auth.VerifyResetOtp.VerifyResetOtpCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Auth.VerifyResetOtpRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Auth.VerifyResetOtp.VerifyResetOtpCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Auth.VerifyResetOtpRequest"
               }
             }
           }
@@ -7926,17 +7926,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Auth.ResetPassword.ResetPasswordCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Auth.ResetPasswordRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Auth.ResetPassword.ResetPasswordCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Auth.ResetPasswordRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Auth.ResetPassword.ResetPasswordCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Auth.ResetPasswordRequest"
               }
             }
           }
@@ -8335,17 +8335,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Bookings.CreateBooking.CreateBookingCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Bookings.CreateBookingRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Bookings.CreateBooking.CreateBookingCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Bookings.CreateBookingRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Bookings.CreateBooking.CreateBookingCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Bookings.CreateBookingRequest"
               }
             }
           }
@@ -8887,17 +8887,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Conversations.GetOrCreateConversation.GetOrCreateConversationCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Conversations.GetOrCreateConversationRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Conversations.GetOrCreateConversation.GetOrCreateConversationCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Conversations.GetOrCreateConversationRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Conversations.GetOrCreateConversation.GetOrCreateConversationCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Conversations.GetOrCreateConversationRequest"
               }
             }
           }
@@ -9550,17 +9550,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Disputes.CreateDispute.CreateDisputeCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Disputes.CreateDisputeRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Disputes.CreateDispute.CreateDisputeCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Disputes.CreateDisputeRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Disputes.CreateDispute.CreateDisputeCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Disputes.CreateDisputeRequest"
               }
             }
           }
@@ -10487,17 +10487,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Media.GenerateUploadUrl.GenerateUploadUrlCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Media.GenerateUploadUrlRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Media.GenerateUploadUrl.GenerateUploadUrlCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Media.GenerateUploadUrlRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Media.GenerateUploadUrl.GenerateUploadUrlCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Media.GenerateUploadUrlRequest"
               }
             }
           }
@@ -10596,17 +10596,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Media.CompleteUpload.CompleteUploadCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Media.CompleteUploadRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Media.CompleteUpload.CompleteUploadCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Media.CompleteUploadRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Media.CompleteUpload.CompleteUploadCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Media.CompleteUploadRequest"
               }
             }
           }
@@ -12772,17 +12772,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Sessions.ScheduleSessionsBatch.ScheduleSessionsBatchCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Sessions.ScheduleSessionsBatchRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Sessions.ScheduleSessionsBatch.ScheduleSessionsBatchCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Sessions.ScheduleSessionsBatchRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Sessions.ScheduleSessionsBatch.ScheduleSessionsBatchCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Sessions.ScheduleSessionsBatchRequest"
               }
             }
           }
@@ -13846,17 +13846,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.EducationInput"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Tutors.SubmitEducationRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.EducationInput"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Tutors.SubmitEducationRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.EducationInput"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Tutors.SubmitEducationRequest"
               }
             }
           }
@@ -13894,17 +13894,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.CertificationInput"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Tutors.SubmitCertificationRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.CertificationInput"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Tutors.SubmitCertificationRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.CertificationInput"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Tutors.SubmitCertificationRequest"
               }
             }
           }
@@ -13990,17 +13990,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.ExperienceInput"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Tutors.SaveExperienceRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.ExperienceInput"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Tutors.SaveExperienceRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.ExperienceInput"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Tutors.SaveExperienceRequest"
               }
             }
           }
@@ -14049,17 +14049,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.ExperienceInput"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Tutors.SaveExperienceRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.ExperienceInput"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Tutors.SaveExperienceRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.ExperienceInput"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Tutors.SaveExperienceRequest"
               }
             }
           }
@@ -14937,17 +14937,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.UpdateMySubjects.UpdateMySubjectsCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Tutors.UpdateMySubjectsRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.UpdateMySubjects.UpdateMySubjectsCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Tutors.UpdateMySubjectsRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.UpdateMySubjects.UpdateMySubjectsCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Tutors.UpdateMySubjectsRequest"
               }
             }
           }
@@ -16024,17 +16024,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Users.UpdateMyProfile.UpdateMyProfileCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Users.UpdateMyProfileRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Users.UpdateMyProfile.UpdateMyProfileCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Users.UpdateMyProfileRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Users.UpdateMyProfile.UpdateMyProfileCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Users.UpdateMyProfileRequest"
               }
             }
           }
@@ -16335,17 +16335,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Wallets.CreateWithdrawal.CreateWithdrawalCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Wallets.CreateWithdrawalRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Wallets.CreateWithdrawal.CreateWithdrawalCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Wallets.CreateWithdrawalRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Wallets.CreateWithdrawal.CreateWithdrawalCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Wallets.CreateWithdrawalRequest"
               }
             }
           }
@@ -16575,17 +16575,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Wallets.PayoutAccount.UpdatePayoutAccount.UpdatePayoutAccountCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Wallets.UpdatePayoutAccountRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Wallets.PayoutAccount.UpdatePayoutAccount.UpdatePayoutAccountCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Wallets.UpdatePayoutAccountRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/TutorHub.Application.Features.Wallets.PayoutAccount.UpdatePayoutAccount.UpdatePayoutAccountCommand"
+                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Wallets.UpdatePayoutAccountRequest"
               }
             }
           }
@@ -17264,6 +17264,30 @@
         },
         "additionalProperties": { }
       },
+      "TutorHub.Api.Contracts.Auth.ChangePasswordRequest": {
+        "type": "object",
+        "properties": {
+          "currentPassword": {
+            "type": "string",
+            "nullable": true
+          },
+          "newPassword": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Api.Contracts.Auth.ForgotPasswordRequest": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
       "TutorHub.Api.Contracts.Auth.GoogleLoginRequest": {
         "type": "object",
         "properties": {
@@ -17286,6 +17310,40 @@
             "nullable": true
           },
           "password": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Api.Contracts.Auth.LoginRequest": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "nullable": true
+          },
+          "password": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Api.Contracts.Auth.LogoutRequest": {
+        "type": "object",
+        "properties": {
+          "refreshToken": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Api.Contracts.Auth.RefreshTokenRequest": {
+        "type": "object",
+        "properties": {
+          "refreshToken": {
             "type": "string",
             "nullable": true
           }
@@ -17318,10 +17376,66 @@
         },
         "additionalProperties": false
       },
+      "TutorHub.Api.Contracts.Auth.ResetPasswordRequest": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "nullable": true
+          },
+          "resetToken": {
+            "type": "string",
+            "nullable": true
+          },
+          "newPassword": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Api.Contracts.Auth.VerifyResetOtpRequest": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "nullable": true
+          },
+          "otp": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
       "TutorHub.Api.Contracts.Bookings.CancelBookingRequest": {
         "type": "object",
         "properties": {
           "reason": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Api.Contracts.Bookings.CreateBookingRequest": {
+        "type": "object",
+        "properties": {
+          "serviceId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Api.Contracts.Categories.CreateCategoryRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "description": {
             "type": "string",
             "nullable": true
           }
@@ -17341,6 +17455,16 @@
           },
           "isActive": {
             "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Api.Contracts.Conversations.GetOrCreateConversationRequest": {
+        "type": "object",
+        "properties": {
+          "targetUserId": {
+            "type": "string",
+            "format": "uuid"
           }
         },
         "additionalProperties": false
@@ -17367,6 +17491,23 @@
             "nullable": true
           },
           "adminNotes": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Api.Contracts.Disputes.CreateDisputeRequest": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/TutorHub.Domain.Enums.DisputeReason"
+          },
+          "description": {
             "type": "string",
             "nullable": true
           }
@@ -17440,6 +17581,52 @@
           "content": {
             "type": "string",
             "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Api.Contracts.Media.CompleteUploadRequest": {
+        "type": "object",
+        "properties": {
+          "objectKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "originalFileName": {
+            "type": "string",
+            "nullable": true
+          },
+          "contentType": {
+            "type": "string",
+            "nullable": true
+          },
+          "fileSize": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "mediaType": {
+            "$ref": "#/components/schemas/TutorHub.Domain.Enums.MediaType"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Api.Contracts.Media.GenerateUploadUrlRequest": {
+        "type": "object",
+        "properties": {
+          "fileName": {
+            "type": "string",
+            "nullable": true
+          },
+          "contentType": {
+            "type": "string",
+            "nullable": true
+          },
+          "estimatedSize": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "mediaType": {
+            "$ref": "#/components/schemas/TutorHub.Domain.Enums.MediaType"
           }
         },
         "additionalProperties": false
@@ -17750,6 +17937,50 @@
         },
         "additionalProperties": false
       },
+      "TutorHub.Api.Contracts.Sessions.ScheduleSessionsBatchRequest": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TutorHub.Application.Features.Sessions.ScheduleSessionsBatch.SessionScheduleItem"
+            },
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Api.Contracts.StudentWallets.AdminAdjustStudentWalletRequest": {
+        "type": "object",
+        "properties": {
+          "studentWalletId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount": {
+            "type": "number",
+            "format": "double"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/TutorHub.Domain.Enums.FinancialDirection"
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "referenceId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "expectedAvailableBalance": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
       "TutorHub.Api.Contracts.StudentWallets.AdminConfirmTopUpRequest": {
         "type": "object",
         "properties": {
@@ -17790,6 +18021,20 @@
         },
         "additionalProperties": false
       },
+      "TutorHub.Api.Contracts.Subjects.CreateSubjectRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "categoryId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
       "TutorHub.Api.Contracts.Subjects.UpdateSubjectRequest": {
         "type": "object",
         "properties": {
@@ -17812,6 +18057,122 @@
         "properties": {
           "reason": {
             "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Api.Contracts.Tutors.ReviewQualificationRequest": {
+        "type": "object",
+        "properties": {
+          "approve": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Api.Contracts.Tutors.SaveExperienceRequest": {
+        "type": "object",
+        "properties": {
+          "organization": {
+            "type": "string",
+            "nullable": true
+          },
+          "position": {
+            "type": "string",
+            "nullable": true
+          },
+          "startDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "endDate": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Api.Contracts.Tutors.SubmitCertificationRequest": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "nullable": true
+          },
+          "institution": {
+            "type": "string",
+            "nullable": true
+          },
+          "issuedAt": {
+            "type": "string",
+            "format": "date"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "evidenceMediaId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "score": {
+            "type": "string",
+            "nullable": true
+          },
+          "replacesId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Api.Contracts.Tutors.SubmitEducationRequest": {
+        "type": "object",
+        "properties": {
+          "institution": {
+            "type": "string",
+            "nullable": true
+          },
+          "degreeLevel": {
+            "type": "string",
+            "nullable": true
+          },
+          "major": {
+            "type": "string",
+            "nullable": true
+          },
+          "studyStatus": {
+            "$ref": "#/components/schemas/TutorHub.Domain.Entities.StudyStatus"
+          },
+          "startYear": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "endYear": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "evidenceMediaId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "replacesId": {
+            "type": "string",
+            "format": "uuid",
             "nullable": true
           }
         },
@@ -17906,6 +18267,19 @@
         },
         "additionalProperties": false
       },
+      "TutorHub.Api.Contracts.Tutors.UpdateMySubjectsRequest": {
+        "type": "object",
+        "properties": {
+          "subjects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.DTOs.TutorSubjectItemDto"
+            },
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
       "TutorHub.Api.Contracts.Users.BanUserRequest": {
         "type": "object",
         "properties": {
@@ -17950,6 +18324,24 @@
         },
         "additionalProperties": false
       },
+      "TutorHub.Api.Contracts.Users.UpdateMyProfileRequest": {
+        "type": "object",
+        "properties": {
+          "fullName": {
+            "type": "string",
+            "nullable": true
+          },
+          "phone": {
+            "type": "string",
+            "nullable": true
+          },
+          "avatarUrl": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
       "TutorHub.Api.Contracts.Wallets.CompleteWithdrawalRequest": {
         "type": "object",
         "properties": {
@@ -17964,10 +18356,62 @@
         },
         "additionalProperties": false
       },
+      "TutorHub.Api.Contracts.Wallets.CreateWithdrawalRequest": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number",
+            "format": "double"
+          },
+          "bankName": {
+            "type": "string",
+            "nullable": true
+          },
+          "bankCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "accountNumber": {
+            "type": "string",
+            "nullable": true
+          },
+          "accountHolderName": {
+            "type": "string",
+            "nullable": true
+          },
+          "note": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
       "TutorHub.Api.Contracts.Wallets.FailWithdrawalRequest": {
         "type": "object",
         "properties": {
           "reason": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Api.Contracts.Wallets.UpdatePayoutAccountRequest": {
+        "type": "object",
+        "properties": {
+          "bankName": {
+            "type": "string",
+            "nullable": true
+          },
+          "bankCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "accountNumber": {
+            "type": "string",
+            "nullable": true
+          },
+          "accountHolderName": {
             "type": "string",
             "nullable": true
           }
@@ -22238,20 +22682,6 @@
         ],
         "type": "string"
       },
-      "TutorHub.Application.Features.Auth.ChangePassword.ChangePasswordCommand": {
-        "type": "object",
-        "properties": {
-          "currentPassword": {
-            "type": "string",
-            "nullable": true
-          },
-          "newPassword": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
       "TutorHub.Application.Features.Auth.DTOs.AuthResponseDto": {
         "type": "object",
         "properties": {
@@ -22395,92 +22825,6 @@
             "type": "string",
             "format": "uuid",
             "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
-      "TutorHub.Application.Features.Auth.ForgotPassword.ForgotPasswordCommand": {
-        "type": "object",
-        "properties": {
-          "email": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
-      "TutorHub.Application.Features.Auth.Login.LoginCommand": {
-        "type": "object",
-        "properties": {
-          "email": {
-            "type": "string",
-            "nullable": true
-          },
-          "password": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
-      "TutorHub.Application.Features.Auth.Logout.LogoutCommand": {
-        "type": "object",
-        "properties": {
-          "refreshToken": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
-      "TutorHub.Application.Features.Auth.RefreshToken.RefreshTokenCommand": {
-        "type": "object",
-        "properties": {
-          "refreshToken": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
-      "TutorHub.Application.Features.Auth.ResetPassword.ResetPasswordCommand": {
-        "type": "object",
-        "properties": {
-          "email": {
-            "type": "string",
-            "nullable": true
-          },
-          "resetToken": {
-            "type": "string",
-            "nullable": true
-          },
-          "newPassword": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
-      "TutorHub.Application.Features.Auth.VerifyResetOtp.VerifyResetOtpCommand": {
-        "type": "object",
-        "properties": {
-          "email": {
-            "type": "string",
-            "nullable": true
-          },
-          "otp": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
-      "TutorHub.Application.Features.Bookings.CreateBooking.CreateBookingCommand": {
-        "type": "object",
-        "properties": {
-          "serviceId": {
-            "type": "string",
-            "format": "uuid"
           }
         },
         "additionalProperties": false
@@ -22894,20 +23238,6 @@
         },
         "additionalProperties": false
       },
-      "TutorHub.Application.Features.Categories.CreateCategory.CreateCategoryCommand": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "nullable": true
-          },
-          "description": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
       "TutorHub.Application.Features.Categories.DTOs.AdminCategoryDto": {
         "type": "object",
         "properties": {
@@ -23108,16 +23438,6 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
-          }
-        },
-        "additionalProperties": false
-      },
-      "TutorHub.Application.Features.Conversations.GetOrCreateConversation.GetOrCreateConversationCommand": {
-        "type": "object",
-        "properties": {
-          "targetUserId": {
-            "type": "string",
-            "format": "uuid"
           }
         },
         "additionalProperties": false
@@ -23347,23 +23667,6 @@
             "nullable": true
           },
           "message": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
-      "TutorHub.Application.Features.Disputes.CreateDispute.CreateDisputeCommand": {
-        "type": "object",
-        "properties": {
-          "sessionId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "reason": {
-            "$ref": "#/components/schemas/TutorHub.Domain.Enums.DisputeReason"
-          },
-          "description": {
             "type": "string",
             "nullable": true
           }
@@ -23844,31 +24147,6 @@
         },
         "additionalProperties": false
       },
-      "TutorHub.Application.Features.Media.CompleteUpload.CompleteUploadCommand": {
-        "type": "object",
-        "properties": {
-          "objectKey": {
-            "type": "string",
-            "nullable": true
-          },
-          "originalFileName": {
-            "type": "string",
-            "nullable": true
-          },
-          "contentType": {
-            "type": "string",
-            "nullable": true
-          },
-          "fileSize": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "mediaType": {
-            "$ref": "#/components/schemas/TutorHub.Domain.Enums.MediaType"
-          }
-        },
-        "additionalProperties": false
-      },
       "TutorHub.Application.Features.Media.DTOs.MediaDto": {
         "type": "object",
         "properties": {
@@ -23923,27 +24201,6 @@
           "expiresInMinutes": {
             "type": "integer",
             "format": "int32"
-          }
-        },
-        "additionalProperties": false
-      },
-      "TutorHub.Application.Features.Media.GenerateUploadUrl.GenerateUploadUrlCommand": {
-        "type": "object",
-        "properties": {
-          "fileName": {
-            "type": "string",
-            "nullable": true
-          },
-          "contentType": {
-            "type": "string",
-            "nullable": true
-          },
-          "estimatedSize": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "mediaType": {
-            "$ref": "#/components/schemas/TutorHub.Domain.Enums.MediaType"
           }
         },
         "additionalProperties": false
@@ -25090,19 +25347,6 @@
         },
         "additionalProperties": false
       },
-      "TutorHub.Application.Features.Sessions.ScheduleSessionsBatch.ScheduleSessionsBatchCommand": {
-        "type": "object",
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TutorHub.Application.Features.Sessions.ScheduleSessionsBatch.SessionScheduleItem"
-            },
-            "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
       "TutorHub.Application.Features.Sessions.ScheduleSessionsBatch.SessionScheduleItem": {
         "type": "object",
         "properties": {
@@ -25117,37 +25361,6 @@
           "endAt": {
             "type": "string",
             "format": "date-time"
-          }
-        },
-        "additionalProperties": false
-      },
-      "TutorHub.Application.Features.StudentWallets.AdminAdjustWallet.AdminAdjustStudentWalletCommand": {
-        "type": "object",
-        "properties": {
-          "studentWalletId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "amount": {
-            "type": "number",
-            "format": "double"
-          },
-          "direction": {
-            "$ref": "#/components/schemas/TutorHub.Domain.Enums.FinancialDirection"
-          },
-          "reason": {
-            "type": "string",
-            "nullable": true
-          },
-          "referenceId": {
-            "type": "string",
-            "format": "uuid",
-            "nullable": true
-          },
-          "expectedAvailableBalance": {
-            "type": "number",
-            "format": "double",
-            "nullable": true
           }
         },
         "additionalProperties": false
@@ -25337,20 +25550,6 @@
           "expireAt": {
             "type": "string",
             "format": "date-time"
-          }
-        },
-        "additionalProperties": false
-      },
-      "TutorHub.Application.Features.Subjects.CreateSubject.CreateSubjectCommand": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "nullable": true
-          },
-          "categoryId": {
-            "type": "string",
-            "format": "uuid"
           }
         },
         "additionalProperties": false
@@ -26326,81 +26525,6 @@
         },
         "additionalProperties": false
       },
-      "TutorHub.Application.Features.Tutors.Resume.CertificationInput": {
-        "type": "object",
-        "properties": {
-          "title": {
-            "type": "string",
-            "nullable": true
-          },
-          "institution": {
-            "type": "string",
-            "nullable": true
-          },
-          "issuedAt": {
-            "type": "string",
-            "format": "date"
-          },
-          "expiresAt": {
-            "type": "string",
-            "format": "date",
-            "nullable": true
-          },
-          "evidenceMediaId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "score": {
-            "type": "string",
-            "nullable": true
-          },
-          "replacesId": {
-            "type": "string",
-            "format": "uuid",
-            "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
-      "TutorHub.Application.Features.Tutors.Resume.EducationInput": {
-        "type": "object",
-        "properties": {
-          "institution": {
-            "type": "string",
-            "nullable": true
-          },
-          "degreeLevel": {
-            "type": "string",
-            "nullable": true
-          },
-          "major": {
-            "type": "string",
-            "nullable": true
-          },
-          "studyStatus": {
-            "$ref": "#/components/schemas/TutorHub.Domain.Entities.StudyStatus"
-          },
-          "startYear": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "endYear": {
-            "type": "integer",
-            "format": "int32",
-            "nullable": true
-          },
-          "evidenceMediaId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "replacesId": {
-            "type": "string",
-            "format": "uuid",
-            "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
       "TutorHub.Application.Features.Tutors.Resume.ExperienceDto": {
         "type": "object",
         "properties": {
@@ -26408,33 +26532,6 @@
             "type": "string",
             "format": "uuid"
           },
-          "organization": {
-            "type": "string",
-            "nullable": true
-          },
-          "position": {
-            "type": "string",
-            "nullable": true
-          },
-          "startDate": {
-            "type": "string",
-            "format": "date"
-          },
-          "endDate": {
-            "type": "string",
-            "format": "date",
-            "nullable": true
-          },
-          "description": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
-      "TutorHub.Application.Features.Tutors.Resume.ExperienceInput": {
-        "type": "object",
-        "properties": {
           "organization": {
             "type": "string",
             "nullable": true
@@ -26557,33 +26654,6 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.Resume.ExperienceDto"
-            },
-            "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
-      "TutorHub.Application.Features.Tutors.Resume.ReviewInput": {
-        "type": "object",
-        "properties": {
-          "approve": {
-            "type": "boolean",
-            "nullable": true
-          },
-          "reason": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
-      "TutorHub.Application.Features.Tutors.UpdateMySubjects.UpdateMySubjectsCommand": {
-        "type": "object",
-        "properties": {
-          "subjects": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TutorHub.Application.Features.Tutors.DTOs.TutorSubjectItemDto"
             },
             "nullable": true
           }
@@ -26877,54 +26947,6 @@
         },
         "additionalProperties": false
       },
-      "TutorHub.Application.Features.Users.UpdateMyProfile.UpdateMyProfileCommand": {
-        "type": "object",
-        "properties": {
-          "fullName": {
-            "type": "string",
-            "nullable": true
-          },
-          "phone": {
-            "type": "string",
-            "nullable": true
-          },
-          "avatarUrl": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
-      "TutorHub.Application.Features.Wallets.CreateWithdrawal.CreateWithdrawalCommand": {
-        "type": "object",
-        "properties": {
-          "amount": {
-            "type": "number",
-            "format": "double"
-          },
-          "bankName": {
-            "type": "string",
-            "nullable": true
-          },
-          "bankCode": {
-            "type": "string",
-            "nullable": true
-          },
-          "accountNumber": {
-            "type": "string",
-            "nullable": true
-          },
-          "accountHolderName": {
-            "type": "string",
-            "nullable": true
-          },
-          "note": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
       "TutorHub.Application.Features.Wallets.DTOs.TutorPayoutAccountDto": {
         "type": "object",
         "properties": {
@@ -27196,28 +27218,6 @@
             "type": "string",
             "nullable": true,
             "readOnly": true
-          }
-        },
-        "additionalProperties": false
-      },
-      "TutorHub.Application.Features.Wallets.PayoutAccount.UpdatePayoutAccount.UpdatePayoutAccountCommand": {
-        "type": "object",
-        "properties": {
-          "bankName": {
-            "type": "string",
-            "nullable": true
-          },
-          "bankCode": {
-            "type": "string",
-            "nullable": true
-          },
-          "accountNumber": {
-            "type": "string",
-            "nullable": true
-          },
-          "accountHolderName": {
-            "type": "string",
-            "nullable": true
           }
         },
         "additionalProperties": false
