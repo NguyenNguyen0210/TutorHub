@@ -1,6 +1,5 @@
 using System.ComponentModel.DataAnnotations;
-using MediatR;
-using TutorHub.Domain.Entities;
+using TutorHub.Domain.Enums;
 
 namespace TutorHub.Application.Features.Tutors.Resume;
 

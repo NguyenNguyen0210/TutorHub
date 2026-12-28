@@ -1,5 +1,5 @@
 using System.ComponentModel.DataAnnotations;
-using TutorHub.Domain.Entities;
+using TutorHub.Domain.Enums;
 
 namespace TutorHub.Api.Contracts.Tutors;
 
