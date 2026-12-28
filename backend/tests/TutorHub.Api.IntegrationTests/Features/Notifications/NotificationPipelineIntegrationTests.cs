@@ -2,9 +2,13 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using TutorHub.Application.Common.Notifications;
+using TutorHub.Application.Features.Bookings.CreateBooking;
+using TutorHub.Application.Features.Enrollments.CancelEnrollment;
+using TutorHub.Application.Features.Enrollments.Common;
 using TutorHub.Application.Features.Notifications;
 using TutorHub.Application.Features.Notifications.GetMyNotifications;
 using TutorHub.Application.Features.Notifications.MarkAllNotificationsAsRead;
+using TutorHub.Application.Features.Sessions.CancelSession;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 
@@ -273,5 +277,101 @@ public class NotificationPipelineIntegrationTests : IntegrationTestBase
 
         Emails.Sent.Single(e => e.ToEmail == reporter.Email).Body.Should().Contain($"/app/notifications/{reporterNotif.Id}");
         Emails.Sent.Single(e => e.ToEmail == reported.Email).Body.Should().Contain($"/app/notifications/{warnedNotif.Id}");
+    }
+
+    private async Task<(User Student, User Tutor, Enrollment Enrollment)> SeedActiveEnrollmentAsync()
+    {
+        var (tutorUser, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
+        var (studentUser, _, service) = await SeedHelper.SeedMarketplaceAsync(Db, tutor, admin.Id);
+
+        SetCurrentUser(studentUser.Id, UserRole.Student);
+        var bookingDto = await SendAsync(new CreateBookingCommand(service.Id));
+        var booking = await Db.Bookings
+            .Include(b => b.StudentProfile)
+            .Include(b => b.TutorProfile)
+            .SingleAsync(b => b.Id == bookingDto.Id);
+
+        var activation = Scope.ServiceProvider.GetRequiredService<IEnrollmentActivationService>();
+        var enrollment = await activation.ActivateAsync(booking, DateTime.UtcNow);
+        booking.MarkPaid(DateTime.UtcNow);
+        await Db.SaveChangesAsync();
+        Db.ChangeTracker.Clear();
+
+        return (studentUser, tutorUser, enrollment);
+    }
+
+    [Fact]
+    public async Task EnrollmentCancellation_CommitSendsAllNotifications_BothWithRefundAndWithoutRefund()
+    {
+        // Case 1: With refund -> Student receives RefundCompleted + EnrollmentCancelled; Tutor receives EnrollmentCancelled.
+        var (student1, tutor1, enrollment1) = await SeedActiveEnrollmentAsync();
+        SetCurrentUser(student1.Id, UserRole.Student);
+        await SendAsync(new CancelEnrollmentCommand(enrollment1.Id, "Hủy khóa học còn nguyên buổi chưa học"));
+
+        var withRefund = await Db.Notifications.AsNoTracking()
+            .Where(n => n.UserId == student1.Id || n.UserId == tutor1.Id)
+            .ToListAsync();
+        withRefund.Where(n => n.UserId == student1.Id).Select(n => n.Type)
+            .Should().BeEquivalentTo([NotificationTypes.RefundCompleted, NotificationTypes.EnrollmentCancelled]);
+        withRefund.Where(n => n.UserId == tutor1.Id).Select(n => n.Type)
+            .Should().Equal(NotificationTypes.EnrollmentCancelled);
+        withRefund.Single(n => n.UserId == student1.Id && n.Type == NotificationTypes.RefundCompleted)
+            .DeepLink.Should().Be($"/student/enrollments/{enrollment1.Id}");
+        withRefund.Single(n => n.UserId == tutor1.Id)
+            .DeepLink.Should().Be($"/tutor/enrollments/{enrollment1.Id}");
+
+        Emails.Sent.Where(e => e.ToEmail == student1.Email).Should().HaveCount(2);
+        Emails.Sent.Where(e => e.ToEmail == tutor1.Email).Should().ContainSingle();
+
+        // Case 2: Without refund (all sessions already cancelled individually) -> only EnrollmentCancelled for Student & Tutor.
+        var (student2, tutor2, enrollment2) = await SeedActiveEnrollmentAsync();
+        var sessions2 = await Db.Sessions.AsNoTracking()
+            .Where(s => s.EnrollmentId == enrollment2.Id)
+            .OrderBy(s => s.SessionNumber)
+            .ToListAsync();
+        SetCurrentUser(student2.Id, UserRole.Student);
+        foreach (var s in sessions2)
+        {
+            await SendAsync(new CancelSessionCommand(s.Id, $"Hủy riêng buổi #{s.SessionNumber}"));
+        }
+
+        var studentEmailsBefore = Emails.Sent.Count(e => e.ToEmail == student2.Email);
+        var tutorEmailsBefore = Emails.Sent.Count(e => e.ToEmail == tutor2.Email);
+        var refundsBefore = await Db.Notifications.AsNoTracking()
+            .CountAsync(n => n.UserId == student2.Id && n.Type == NotificationTypes.RefundCompleted);
+
+        await SendAsync(new CancelEnrollmentCommand(enrollment2.Id, "Đóng khóa học sau khi đã hủy toàn bộ buổi"));
+
+        var refundsAfter = await Db.Notifications.AsNoTracking()
+            .CountAsync(n => n.UserId == student2.Id && n.Type == NotificationTypes.RefundCompleted);
+        refundsAfter.Should().Be(refundsBefore);
+
+        var cancelledNotices = await Db.Notifications.AsNoTracking()
+            .Where(n => (n.UserId == student2.Id || n.UserId == tutor2.Id) && n.Type == NotificationTypes.EnrollmentCancelled)
+            .ToListAsync();
+        cancelledNotices.Select(n => n.UserId).Should().BeEquivalentTo([student2.Id, tutor2.Id]);
+        Emails.Sent.Count(e => e.ToEmail == student2.Email).Should().Be(studentEmailsBefore + 1);
+        Emails.Sent.Count(e => e.ToEmail == tutor2.Email).Should().Be(tutorEmailsBefore + 1);
+    }
+
+    [Fact]
+    public async Task EnrollmentCancellation_RollbackOnFailure_PersistsAndSendsNoNotifications()
+    {
+        var (student, tutor, enrollment) = await SeedActiveEnrollmentAsync();
+
+        // Simulate insufficient escrow to force rollback inside CancelEnrollment transaction.
+        await Db.Wallets
+            .Where(w => w.UserId == tutor.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(w => w.PendingBalance, 100_000m));
+        Db.ChangeTracker.Clear();
+
+        SetCurrentUser(student.Id, UserRole.Student);
+        await FluentActions.Awaiting(() => SendAsync(
+                new CancelEnrollmentCommand(enrollment.Id, "Kiểm tra rollback không tạo hoặc gửi thông báo")))
+            .Should().ThrowAsync<InvalidOperationException>();
+
+        (await Db.Notifications.AsNoTracking()
+            .AnyAsync(n => n.UserId == student.Id || n.UserId == tutor.Id)).Should().BeFalse();
+        Emails.Sent.Should().NotContain(e => e.ToEmail == student.Email || e.ToEmail == tutor.Email);
     }
 }

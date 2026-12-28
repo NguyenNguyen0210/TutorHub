@@ -84,7 +84,7 @@ public sealed partial class NotificationService(
                 Title = recipient.Title,
                 Message = recipient.Message,
                 Type = notice.EventType,
-                DeepLink = ResolveDeepLink(notice, user.Role, recipient.UserId),
+                DeepLink = notice.ResolveDeepLink(user.Role, recipient.UserId),
                 IsCritical = recipient.IsCriticalOverride ?? isCriticalDefault,
                 EventId = notice.EventId,
                 DeduplicationKey = deduplicationKey,
@@ -96,56 +96,6 @@ public sealed partial class NotificationService(
         }
 
         return messages;
-    }
-
-    private static string ResolveDeepLink(Notice notice, UserRole role, Guid recipientId)
-    {
-        var workspace = role == UserRole.Student ? "student" : "tutor";
-        string Enrollment(Guid id) => $"/{workspace}/enrollments/{id}";
-        string Session(Guid id) => $"/{workspace}/sessions/{id}";
-        string Withdrawal(Guid id) => $"/{workspace}/wallet?tab=withdrawals&recordId={id}";
-        string Dispute(Guid id) => role == UserRole.Admin ? $"/admin/disputes/{id}" : $"/app/disputes/{id}";
-        string Refund(Guid enrollmentId, Guid? bookingId) =>
-            enrollmentId == Guid.Empty && bookingId.HasValue
-                ? $"/student/wallet?tab=payments&bookingId={bookingId}"
-                : Enrollment(enrollmentId);
-
-        return notice switch
-        {
-            TutorApplicationSubmittedNotice e => $"/admin/tutor-applications?applicationId={e.ApplicationId}",
-            TutorApplicationApprovedNotice => "/tutor/profile",
-            TutorApplicationRejectedNotice => "/tutor/application",
-            ReviewCreatedNotice e => $"/tutors/{e.TutorId}#danh-gia",
-
-            PaymentSucceededNotice e => Enrollment(e.EnrollmentId),
-            EnrollmentActivatedNotice e => Enrollment(e.EnrollmentId),
-            EnrollmentCancelledNotice e => Enrollment(e.EnrollmentId),
-            SessionScheduledNotice e => Session(e.SessionId),
-            SessionRescheduledNotice e => Session(e.SessionId),
-            SessionCancelledNotice e => Session(e.SessionId),
-            SessionReminderDueNotice e => Session(e.SessionId),
-            GracePeriodStartedNotice e => Session(e.SessionId),
-            GracePeriodClosingSoonNotice e => Session(e.SessionId),
-            SessionCompletedNotice e => Session(e.SessionId),
-            EarningCreatedNotice e => Session(e.SessionId),
-
-            RefundCreatedNotice e => Refund(e.EnrollmentId, e.BookingId),
-            RefundCompletedNotice e => Refund(e.EnrollmentId, e.BookingId),
-            RefundFailedNotice e => Refund(e.EnrollmentId, e.BookingId),
-            WithdrawalRequestedNotice e => Withdrawal(e.WithdrawalId),
-            WithdrawalCompletedNotice e => Withdrawal(e.WithdrawalId),
-            WithdrawalFailedNotice e => Withdrawal(e.WithdrawalId),
-            StudentTopUpConfirmedNotice e => $"/student/wallet?tab=topups&recordId={e.TopUpRequestId}",
-            StudentTopUpRejectedNotice e => $"/student/wallet?tab=topups&recordId={e.TopUpRequestId}",
-            StudentWithdrawalCompletedNotice e => $"/student/wallet?tab=withdrawals&recordId={e.WithdrawalId}",
-            StudentWithdrawalFailedNotice e => $"/student/wallet?tab=withdrawals&recordId={e.WithdrawalId}",
-
-            DisputeCreatedNotice e => Dispute(e.DisputeId),
-            DisputeResolvedNotice e => Dispute(e.DisputeId),
-            // Only the reporter may open the private report.
-            ReportResolvedNotice e when e.ReporterUserId == recipientId => $"/app/reports?reportId={e.ReportId}",
-            _ => string.Empty
-        };
     }
 
     // Call only after the business transaction commits. Each channel can fail independently.

@@ -513,4 +513,296 @@ public class NotificationServiceTests
         NotificationDeliveryPolicy.ShouldSendEmail(eventType).Should().Be(expectedEmail);
         NotificationDeliveryPolicy.IsCriticalNotification(eventType).Should().Be(expectedCritical);
     }
+
+    private static readonly Guid DeepLinkEntityId = Guid.Parse("11111111-1111-1111-1111-111111111111");
+    private static readonly Guid DeepLinkSecondaryId = Guid.Parse("22222222-2222-2222-2222-222222222222");
+
+    public static IEnumerable<object[]> DeepLinkCases()
+    {
+        var id = DeepLinkEntityId;
+        var bookingId = DeepLinkSecondaryId;
+
+        yield return ["TutorApplicationSubmitted", UserRole.Admin, $"/admin/tutor-applications?applicationId={id}"];
+        yield return ["TutorApplicationApproved", UserRole.Tutor, "/tutor/profile"];
+        yield return ["TutorApplicationRejected", UserRole.Tutor, "/tutor/application"];
+        yield return ["ReviewCreated", UserRole.Tutor, $"/tutors/{id}#danh-gia"];
+
+        yield return ["PaymentSucceeded", UserRole.Student, $"/student/enrollments/{id}"];
+        yield return ["EnrollmentActivated", UserRole.Tutor, $"/tutor/enrollments/{id}"];
+        yield return ["EnrollmentCancelled", UserRole.Student, $"/student/enrollments/{id}"];
+        yield return ["EnrollmentCancelled", UserRole.Tutor, $"/tutor/enrollments/{id}"];
+
+        foreach (var role in new[] { UserRole.Student, UserRole.Tutor })
+        {
+            var ws = role == UserRole.Student ? "student" : "tutor";
+            yield return ["SessionScheduled", role, $"/{ws}/sessions/{id}"];
+            yield return ["SessionRescheduled", role, $"/{ws}/sessions/{id}"];
+            yield return ["SessionCancelled", role, $"/{ws}/sessions/{id}"];
+            yield return ["SessionReminderDue", role, $"/{ws}/sessions/{id}"];
+            yield return ["GracePeriodStarted", role, $"/{ws}/sessions/{id}"];
+            yield return ["SessionCompleted", role, $"/{ws}/sessions/{id}"];
+        }
+
+        yield return ["GracePeriodClosingSoon", UserRole.Student, $"/student/sessions/{id}"];
+        yield return ["EarningCreated", UserRole.Tutor, $"/tutor/sessions/{id}"];
+
+        yield return ["RefundCreated:Enrollment", UserRole.Student, $"/student/enrollments/{id}"];
+        yield return ["RefundCreated:BookingOnly", UserRole.Student, $"/student/wallet?tab=payments&bookingId={bookingId}"];
+        yield return ["RefundCreated:NoBooking", UserRole.Student, $"/student/enrollments/{Guid.Empty}"];
+        yield return ["RefundCompleted:Enrollment", UserRole.Student, $"/student/enrollments/{id}"];
+        yield return ["RefundCompleted:BookingOnly", UserRole.Student, $"/student/wallet?tab=payments&bookingId={bookingId}"];
+        yield return ["RefundFailed:Enrollment", UserRole.Student, $"/student/enrollments/{id}"];
+        yield return ["RefundFailed:BookingOnly", UserRole.Student, $"/student/wallet?tab=payments&bookingId={bookingId}"];
+
+        foreach (var role in new[] { UserRole.Student, UserRole.Tutor })
+        {
+            var ws = role == UserRole.Student ? "student" : "tutor";
+            yield return ["WithdrawalRequested", role, $"/{ws}/wallet?tab=withdrawals&recordId={id}"];
+            yield return ["WithdrawalCompleted", role, $"/{ws}/wallet?tab=withdrawals&recordId={id}"];
+            yield return ["WithdrawalFailed", role, $"/{ws}/wallet?tab=withdrawals&recordId={id}"];
+        }
+
+        yield return ["StudentTopUpConfirmed", UserRole.Student, $"/student/wallet?tab=topups&recordId={id}"];
+        yield return ["StudentTopUpRejected", UserRole.Student, $"/student/wallet?tab=topups&recordId={id}"];
+        yield return ["StudentWithdrawalCompleted", UserRole.Student, $"/student/wallet?tab=withdrawals&recordId={id}"];
+        yield return ["StudentWithdrawalFailed", UserRole.Student, $"/student/wallet?tab=withdrawals&recordId={id}"];
+
+        yield return ["DisputeCreated", UserRole.Student, $"/app/disputes/{id}"];
+        yield return ["DisputeCreated", UserRole.Tutor, $"/app/disputes/{id}"];
+        yield return ["DisputeCreated", UserRole.Admin, $"/admin/disputes/{id}"];
+        yield return ["DisputeResolved", UserRole.Student, $"/app/disputes/{id}"];
+        yield return ["DisputeResolved", UserRole.Tutor, $"/app/disputes/{id}"];
+        yield return ["DisputeResolved", UserRole.Admin, $"/admin/disputes/{id}"];
+
+        yield return ["ReportCreated", UserRole.Tutor, string.Empty];
+    }
+
+    [Theory]
+    [MemberData(nameof(DeepLinkCases))]
+    public async Task CreateAsync_ResolvesExpectedDeepLinkForEachNoticeAndRole(
+        string scenario,
+        UserRole recipientRole,
+        string expectedDeepLink)
+    {
+        var now = StubClock.Instance.UtcNow;
+        var recipient = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "recipient@example.org",
+            FullName = "Recipient",
+            Role = recipientRole,
+            Status = AccountStatus.Active
+        };
+
+        var id = DeepLinkEntityId;
+        var bookingId = DeepLinkSecondaryId;
+        var startAt = now.AddHours(24);
+        var graceEndsAt = now.AddHours(2);
+        var amount = new MoneyDto(100_000m);
+
+        var scheduledSession = new Session { Id = id, EnrollmentId = Guid.NewGuid(), SessionNumber = 1 };
+        scheduledSession.Schedule(startAt, startAt.AddHours(1), now);
+
+        var graceSession = new Session { Id = id, EnrollmentId = Guid.NewGuid(), SessionNumber = 2 };
+        graceSession.Schedule(now.AddHours(-11), now.AddHours(-10), now.AddDays(-1));
+        graceSession.TryStartGracePeriod(now.AddHours(-10), TimeSpan.FromHours(12));
+        var sessionList = scenario == "GracePeriodClosingSoon"
+            ? new List<Session> { graceSession }
+            : new List<Session> { scheduledSession };
+
+        _dbContextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { recipient }).Object);
+        _dbContextMock.Setup(c => c.Notifications).Returns(MockDbSetHelper.CreateMockDbSet(new List<Notification>()).Object);
+        _dbContextMock.Setup(c => c.Sessions).Returns(MockDbSetHelper.CreateMockDbSet(sessionList).Object);
+        _dbContextMock.Setup(c => c.Disputes).Returns(MockDbSetHelper.CreateMockDbSet(new List<Dispute>()).Object);
+
+        var service = _email.CreateService(_dbContextMock.Object);
+        var ct = CancellationToken.None;
+
+        var result = scenario switch
+        {
+            "TutorApplicationSubmitted" => await service.CreateAsync(new TutorApplicationSubmittedNotice(id, Guid.NewGuid()), ct),
+            "TutorApplicationApproved" => await service.CreateAsync(new TutorApplicationApprovedNotice(id, recipient.Id, Guid.NewGuid()), ct),
+            "TutorApplicationRejected" => await service.CreateAsync(new TutorApplicationRejectedNotice(id, recipient.Id, "Thiếu chứng chỉ"), ct),
+            "ReviewCreated" => await service.CreateAsync(new ReviewCreatedNotice(Guid.NewGuid(), Guid.NewGuid(), id, recipient.Id, Guid.NewGuid(), 5), ct),
+
+            "PaymentSucceeded" => await service.CreateAsync(new PaymentSucceededNotice(bookingId, recipient.Id, amount, id), ct),
+            "EnrollmentActivated" => await service.CreateAsync(new EnrollmentActivatedNotice(id, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), recipient.Id), ct),
+            "EnrollmentCancelled" => await service.CreateAsync(new EnrollmentCancelledNotice(id, recipient.Id, Guid.NewGuid(), Guid.NewGuid(), "Hủy lớp"), ct),
+
+            "SessionScheduled" => await service.CreateAsync(new SessionScheduledNotice(id, Guid.NewGuid(), recipient.Id, Guid.NewGuid(), startAt, startAt.AddHours(1)), ct),
+            "SessionRescheduled" => await service.CreateAsync(new SessionRescheduledNotice(id, Guid.NewGuid(), recipient.Id, Guid.NewGuid(), startAt, startAt.AddHours(1), startAt.AddDays(1), startAt.AddDays(1).AddHours(1)), ct),
+            "SessionCancelled" => await service.CreateAsync(new SessionCancelledNotice(id, Guid.NewGuid(), recipient.Id, Guid.NewGuid(), "Bận việc"), ct),
+            "SessionReminderDue" => await service.CreateAsync(new SessionReminderDueNotice(id, scheduledSession.EnrollmentId, recipient.Id, Guid.NewGuid(), startAt), ct),
+            "GracePeriodStarted" => await service.CreateAsync(new GracePeriodStartedNotice(id, Guid.NewGuid(), recipient.Id, Guid.NewGuid(), graceEndsAt), ct),
+            "GracePeriodClosingSoon" => await service.CreateAsync(new GracePeriodClosingSoonNotice(id, graceSession.EnrollmentId, recipient.Id, Guid.NewGuid(), 2, graceSession.GracePeriodEndsAt!.Value), ct),
+            "SessionCompleted" => await service.CreateAsync(new SessionCompletedNotice(id, Guid.NewGuid(), recipient.Id, Guid.NewGuid(), amount), ct),
+            "EarningCreated" => await service.CreateAsync(new EarningCreatedNotice(id, Guid.NewGuid(), recipient.Id, amount, new MoneyDto(10_000m), new MoneyDto(90_000m), Guid.NewGuid()), ct),
+
+            "RefundCreated:Enrollment" => await service.CreateAsync(new RefundCreatedNotice(id, recipient.Id, amount, Guid.NewGuid()) { BookingId = bookingId }, ct),
+            "RefundCreated:BookingOnly" => await service.CreateAsync(new RefundCreatedNotice(Guid.Empty, recipient.Id, amount, Guid.NewGuid()) { BookingId = bookingId }, ct),
+            "RefundCreated:NoBooking" => await service.CreateAsync(new RefundCreatedNotice(Guid.Empty, recipient.Id, amount, Guid.NewGuid()), ct),
+            "RefundCompleted:Enrollment" => await service.CreateAsync(new RefundCompletedNotice(id, recipient.Id, amount, Guid.NewGuid()) { BookingId = bookingId }, ct),
+            "RefundCompleted:BookingOnly" => await service.CreateAsync(new RefundCompletedNotice(Guid.Empty, recipient.Id, amount, Guid.NewGuid()) { BookingId = bookingId }, ct),
+            "RefundFailed:Enrollment" => await service.CreateAsync(new RefundFailedNotice(id, recipient.Id, amount, Guid.NewGuid(), "Lỗi cổng") { BookingId = bookingId }, ct),
+            "RefundFailed:BookingOnly" => await service.CreateAsync(new RefundFailedNotice(Guid.Empty, recipient.Id, amount, Guid.NewGuid(), "Lỗi cổng") { BookingId = bookingId }, ct),
+
+            "WithdrawalRequested" => await service.CreateAsync(new WithdrawalRequestedNotice(id, Guid.NewGuid(), recipient.Id, amount), ct),
+            "WithdrawalCompleted" => await service.CreateAsync(new WithdrawalCompletedNotice(id, Guid.NewGuid(), recipient.Id, amount), ct),
+            "WithdrawalFailed" => await service.CreateAsync(new WithdrawalFailedNotice(id, Guid.NewGuid(), recipient.Id, amount, "Sai STK"), ct),
+
+            "StudentTopUpConfirmed" => await service.CreateAsync(new StudentTopUpConfirmedNotice(id, Guid.NewGuid(), recipient.Id, amount, Guid.NewGuid()), ct),
+            "StudentTopUpRejected" => await service.CreateAsync(new StudentTopUpRejectedNotice(id, Guid.NewGuid(), recipient.Id, "Không khớp", Guid.NewGuid()), ct),
+            "StudentWithdrawalCompleted" => await service.CreateAsync(new StudentWithdrawalCompletedNotice(id, Guid.NewGuid(), recipient.Id, amount, Guid.NewGuid()), ct),
+            "StudentWithdrawalFailed" => await service.CreateAsync(new StudentWithdrawalFailedNotice(id, Guid.NewGuid(), recipient.Id, amount, "Từ chối", Guid.NewGuid()), ct),
+
+            "DisputeCreated" => await service.CreateAsync(new DisputeCreatedNotice(id, Guid.NewGuid(), recipient.Id, Guid.NewGuid()), ct),
+            "DisputeResolved" => await service.CreateAsync(new DisputeResolvedNotice(id, Guid.NewGuid(), recipient.Id, Guid.NewGuid(), "DismissedNoFinancialChange"), ct),
+
+            "ReportCreated" => await service.CreateAsync(new ReportCreatedNotice(id, Guid.NewGuid(), recipient.Id, "Spam"), ct),
+            _ => throw new ArgumentOutOfRangeException(nameof(scenario), scenario, null)
+        };
+
+        result.Should().ContainSingle(m => m.Item.UserId == recipient.Id)
+            .Which.Item.DeepLink.Should().Be(expectedDeepLink);
+    }
+
+    [Theory]
+    [InlineData(UserRole.Student)]
+    [InlineData(UserRole.Tutor)]
+    public async Task ReportResolved_WarningIssued_SameRoleParticipants_SeparatesPrivateLinkAndCriticalFlag(UserRole sharedRole)
+    {
+        var reporter = new User { Id = Guid.NewGuid(), Email = "reporter@example.org", FullName = "Reporter", Role = sharedRole, Status = AccountStatus.Active };
+        var reported = new User { Id = Guid.NewGuid(), Email = "reported@example.org", FullName = "Reported", Role = sharedRole, Status = AccountStatus.Active };
+        var notifications = new List<Notification>();
+        _dbContextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { reporter, reported }).Object);
+        _dbContextMock.Setup(c => c.Notifications).Returns(MockDbSetHelper.CreateMockDbSet(notifications).Object);
+        var service = _email.CreateService(_dbContextMock.Object);
+        var reportId = Guid.NewGuid();
+
+        var messages = await service.CreateAsync(
+            new ReportResolvedNotice(reportId, reported.Id, reporter.Id, "WarningIssued", "Vi phạm quy tắc cộng đồng"),
+            CancellationToken.None);
+
+        messages.Should().HaveCount(2);
+        var reporterNotif = notifications.Single(n => n.UserId == reporter.Id);
+        reporterNotif.DeepLink.Should().Be($"/app/reports?reportId={reportId}");
+        reporterNotif.IsCritical.Should().BeFalse();
+
+        var reportedNotif = notifications.Single(n => n.UserId == reported.Id);
+        reportedNotif.DeepLink.Should().BeEmpty();
+        reportedNotif.IsCritical.Should().BeTrue();
+        reportedNotif.Title.Should().Be("Cảnh báo từ TutorHub");
+    }
+
+    [Fact]
+    public async Task TutorApplicationSubmitted_NotifiesOnlyActiveAdmins_AndSkipsInactiveOrNonAdminAccounts()
+    {
+        var activeAdmin1 = new User { Id = Guid.NewGuid(), Email = "admin1@tutorhub.local", Role = UserRole.Admin, Status = AccountStatus.Active };
+        var activeAdmin2 = new User { Id = Guid.NewGuid(), Email = "admin2@tutorhub.local", Role = UserRole.Admin, Status = AccountStatus.Active };
+        var suspendedAdmin = new User { Id = Guid.NewGuid(), Email = "susp-admin@tutorhub.local", Role = UserRole.Admin, Status = AccountStatus.Suspended };
+        var bannedAdmin = new User { Id = Guid.NewGuid(), Email = "ban-admin@tutorhub.local", Role = UserRole.Admin, Status = AccountStatus.Banned };
+        var activeTutor = new User { Id = Guid.NewGuid(), Email = "tutor@tutorhub.local", Role = UserRole.Tutor, Status = AccountStatus.Active };
+        var activeStudent = new User { Id = Guid.NewGuid(), Email = "student@tutorhub.local", Role = UserRole.Student, Status = AccountStatus.Active };
+
+        var notifications = new List<Notification>();
+        _dbContextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(
+            new List<User> { activeAdmin1, activeAdmin2, suspendedAdmin, bannedAdmin, activeTutor, activeStudent }).Object);
+        _dbContextMock.Setup(c => c.Notifications).Returns(MockDbSetHelper.CreateMockDbSet(notifications).Object);
+        var service = _email.CreateService(_dbContextMock.Object);
+
+        var messages = await service.CreateAsync(new TutorApplicationSubmittedNotice(Guid.NewGuid(), activeTutor.Id), CancellationToken.None);
+        await service.SendAsync(messages, CancellationToken.None);
+
+        notifications.Select(n => n.UserId).Should().BeEquivalentTo([activeAdmin1.Id, activeAdmin2.Id]);
+        _email.Sent.Select(e => e.ToEmail).Should().BeEquivalentTo([activeAdmin1.Email, activeAdmin2.Email]);
+    }
+
+    [Fact]
+    public async Task CreateAsync_SkipsIneligibleAccountStatusesAndEmptyRecipientIds()
+    {
+        var activeStudent = new User { Id = Guid.NewGuid(), Email = "active@example.org", Role = UserRole.Student, Status = AccountStatus.Active };
+        var suspendedTutor = new User { Id = Guid.NewGuid(), Email = "suspended@example.org", Role = UserRole.Tutor, Status = AccountStatus.Suspended };
+        var notifications = new List<Notification>();
+        _dbContextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { activeStudent, suspendedTutor }).Object);
+        _dbContextMock.Setup(c => c.Notifications).Returns(MockDbSetHelper.CreateMockDbSet(notifications).Object);
+        var service = _email.CreateService(_dbContextMock.Object);
+
+        var messages = await service.CreateAsync(
+            new DisputeCreatedNotice(Guid.NewGuid(), Guid.NewGuid(), activeStudent.Id, suspendedTutor.Id), CancellationToken.None);
+        var emptyMessages = await service.CreateAsync(
+            new ReportCreatedNotice(Guid.NewGuid(), Guid.NewGuid(), Guid.Empty, "Spam"), CancellationToken.None);
+
+        messages.Should().ContainSingle().Which.Item.UserId.Should().Be(activeStudent.Id);
+        emptyMessages.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ReminderAndGraceNotices_PreserveDistinctDeduplicationKeys()
+    {
+        var now = StubClock.Instance.UtcNow;
+        var student = new User { Id = Guid.NewGuid(), Email = "student@example.org", Role = UserRole.Student, Status = AccountStatus.Active };
+        var sessionId = Guid.NewGuid();
+        var enrollmentId = Guid.NewGuid();
+        var startAt = now.AddHours(24);
+        var scheduled = new Session { Id = sessionId, EnrollmentId = enrollmentId, SessionNumber = 1 };
+        scheduled.Schedule(startAt, startAt.AddHours(1), now);
+
+        var graceSessionId = Guid.NewGuid();
+        var awaiting = new Session { Id = graceSessionId, EnrollmentId = enrollmentId, SessionNumber = 2 };
+        awaiting.Schedule(now.AddHours(-11), now.AddHours(-10), now.AddDays(-1));
+        awaiting.TryStartGracePeriod(now.AddHours(-10), TimeSpan.FromHours(12));
+        var graceEndsAt = awaiting.GracePeriodEndsAt!.Value;
+
+        var notifications = new List<Notification>();
+        _dbContextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { student }).Object);
+        _dbContextMock.Setup(c => c.Sessions).Returns(MockDbSetHelper.CreateMockDbSet(new List<Session> { scheduled, awaiting }).Object);
+        _dbContextMock.Setup(c => c.Disputes).Returns(MockDbSetHelper.CreateMockDbSet(new List<Dispute>()).Object);
+        _dbContextMock.Setup(c => c.Notifications).Returns(MockDbSetHelper.CreateMockDbSet(notifications).Object);
+        var service = _email.CreateService(_dbContextMock.Object);
+
+        var startReminder = await service.CreateAsync(
+            new SessionReminderDueNotice(sessionId, enrollmentId, student.Id, Guid.NewGuid(), startAt), CancellationToken.None);
+        var graceStarted = await service.CreateAsync(
+            new GracePeriodStartedNotice(graceSessionId, enrollmentId, student.Id, Guid.NewGuid(), graceEndsAt), CancellationToken.None);
+        var graceClosing = await service.CreateAsync(
+            new GracePeriodClosingSoonNotice(graceSessionId, enrollmentId, student.Id, Guid.NewGuid(), 2, graceEndsAt), CancellationToken.None);
+
+        startReminder.Single().Item.DeduplicationKey.Should().Be($"session:{sessionId}:start:{startAt.Ticks}");
+        graceStarted.Single().Item.DeduplicationKey.Should().Be($"session:{graceSessionId}:grace:{graceEndsAt.Ticks}");
+        graceClosing.Single().Item.DeduplicationKey.Should().Be($"session:{graceSessionId}:grace:{graceEndsAt.Ticks}");
+    }
+
+    [Fact]
+    public async Task SingleChannelFailure_DoesNotBlockOtherChannelForSameRecipient_OrNextRecipient()
+    {
+        var student = new User { Id = Guid.NewGuid(), Email = "student-ch@example.com", Role = UserRole.Student, Status = AccountStatus.Active };
+        var tutor = new User { Id = Guid.NewGuid(), Email = "tutor-ch@example.com", Role = UserRole.Tutor, Status = AccountStatus.Active };
+        _dbContextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { student, tutor }).Object);
+        _dbContextMock.Setup(c => c.Notifications).Returns(MockDbSetHelper.CreateMockDbSet(new List<Notification>()).Object);
+
+        // SignalR fails ONLY for student; Email succeeds for both; SignalR succeeds for tutor.
+        _notificationServiceMock
+            .Setup(r => r.SendRealtimeNotificationAsync(student.Id, It.IsAny<NotificationDto>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("SignalR unavailable"));
+        var service = new NotificationService(
+            _dbContextMock.Object,
+            _email,
+            StubClock.Instance,
+            Microsoft.Extensions.Options.Options.Create(new EmailOptions { SiteUrl = "https://test.local" }),
+            NullLogger<NotificationService>.Instance,
+            _notificationServiceMock.Object);
+
+        var start = StubClock.Instance.UtcNow.AddDays(2);
+        var messages = await service.CreateAsync(
+            new SessionScheduledNotice(Guid.NewGuid(), Guid.NewGuid(), student.Id, tutor.Id, start, start.AddHours(1)),
+            CancellationToken.None);
+
+        await service.SendAsync(messages, CancellationToken.None);
+
+        // Same recipient (student) still receives email despite SignalR error; next recipient (tutor) receives both channels.
+        _email.Sent.Select(e => e.ToEmail).Should().Equal(student.Email, tutor.Email);
+        _notificationServiceMock.Verify(
+            r => r.SendRealtimeNotificationAsync(tutor.Id, It.IsAny<NotificationDto>(), It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
 }

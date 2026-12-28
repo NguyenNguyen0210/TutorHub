@@ -220,7 +220,7 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
         // 4. Financial Escrow Adjustment & Direct Student-Wallet Refund inside the same transaction.
         try
         {
-            IReadOnlyList<NotificationMessage> refundMessages = [];
+            var messages = new List<NotificationMessage>();
             if (refundAmount > 0)
             {
                 // Ensure the student wallet row exists BEFORE acquiring the first wallet lock so both
@@ -292,11 +292,11 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
                 refundTx.SettlementRequired = false;
                 _context.Transactions.Add(refundTx);
 
-                refundMessages = await _notifications.CreateAsync(new RefundCompletedNotice(
+                messages.AddRange(await _notifications.CreateAsync(new RefundCompletedNotice(
                     enrollment.Id,
                     enrollment.StudentProfile.UserId,
                     new MoneyDto(refundAmount),
-                    refundTx.Id) { OccurredAt = now }, cancellationToken);
+                    refundTx.Id) { OccurredAt = now }, cancellationToken));
             }
 
             await _auditLogService.LogAsync(
@@ -308,16 +308,16 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
                 newValues: new { status = "Cancelled", reason = trimmedReason, refundAmount },
                 cancellationToken: cancellationToken);
 
-            var messages = await _notifications.CreateAsync(new EnrollmentCancelledNotice(
+            messages.AddRange(await _notifications.CreateAsync(new EnrollmentCancelledNotice(
                 enrollment.Id,
                 enrollment.StudentProfile.UserId,
                 enrollment.TutorProfile.UserId,
                 request.ActorUserId,
-                trimmedReason), cancellationToken);
+                trimmedReason), cancellationToken));
 
             await _context.SaveChangesAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
-            await _notifications.SendAsync([.. refundMessages, .. messages], cancellationToken);
+            await _notifications.SendAsync(messages, cancellationToken);
         }
         catch
         {

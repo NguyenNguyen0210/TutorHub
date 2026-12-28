@@ -671,7 +671,5 @@ public class SessionSchedulingConcurrencyTests : IntegrationTestBase
             }
             return ids;
         }
-        public Task LockEnrollmentForSessionAsync(IAppDbContext context, Guid sessionId, CancellationToken cancellationToken)
-            => inner.LockEnrollmentForSessionAsync(context, sessionId, cancellationToken);
     }
 }
