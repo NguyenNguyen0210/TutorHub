@@ -1,6 +1,5 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Abstractions.Time;
@@ -12,58 +11,24 @@ namespace TutorHub.Infrastructure.BackgroundJobs;
 /// for <see cref="RetentionPeriod"/> so replay detection on recently rotated
 /// tokens continues working while preventing unbounded table growth.
 /// </summary>
-public class RefreshTokenCleanupJob : BackgroundService
+public class RefreshTokenCleanupJob : PeriodicBackgroundJob
 {
     public const int BatchSize = 5_000;
     public static readonly TimeSpan RetentionPeriod = TimeSpan.FromDays(7);
+    private static readonly TimeSpan CheckInterval = TimeSpan.FromHours(24);
 
     private readonly IServiceScopeFactory _scopeFactory;
-    private readonly ILogger<RefreshTokenCleanupJob> _logger;
-    private readonly TimeSpan _checkInterval = TimeSpan.FromHours(24);
 
     public RefreshTokenCleanupJob(
         IServiceScopeFactory scopeFactory,
         ILogger<RefreshTokenCleanupJob> logger)
+        : base(logger, CheckInterval)
     {
         _scopeFactory = scopeFactory;
-        _logger = logger;
     }
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        var run = new JobRunLog(_logger, TimeProvider.System);
-        using var logScope = _logger.BeginScope(new Dictionary<string, object> { ["JobName"] = GetType().Name });
-        _logger.LogInformation("RefreshTokenCleanupJob has started.");
-
-        using var timer = new PeriodicTimer(_checkInterval);
-        try
-        {
-            do
-            {
-                try
-                {
-                    run.Start();
-                    var totalDeleted = await PurgeExpiredTokensAsync(stoppingToken);
-                    run.Completed(totalDeleted);
-                }
-                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-                {
-                    break;
-                }
-                catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
-                {
-                    run.Failed(ex);
-                }
-            }
-            while (await timer.WaitForNextTickAsync(stoppingToken));
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-            // Normal shutdown
-        }
-
-        _logger.LogInformation("RefreshTokenCleanupJob is stopping.");
-    }
+    protected override Task<int> RunBatchAsync(CancellationToken stoppingToken) =>
+        PurgeExpiredTokensAsync(stoppingToken);
 
     public async Task<int> PurgeExpiredTokensAsync(CancellationToken cancellationToken)
     {
