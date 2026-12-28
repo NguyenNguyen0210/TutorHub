@@ -2,7 +2,6 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Features.Services.DTOs;
 using TutorHub.Application.Features.Tutors.DTOs;
-using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 
 namespace TutorHub.Application.Features.Tutors.GetTutorById;

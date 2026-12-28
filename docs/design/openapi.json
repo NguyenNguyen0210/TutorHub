@@ -18155,7 +18155,7 @@
             "nullable": true
           },
           "studyStatus": {
-            "$ref": "#/components/schemas/TutorHub.Domain.Entities.StudyStatus"
+            "$ref": "#/components/schemas/TutorHub.Domain.Enums.StudyStatus"
           },
           "startYear": {
             "type": "integer",
@@ -27257,14 +27257,6 @@
         },
         "additionalProperties": false
       },
-      "TutorHub.Domain.Entities.StudyStatus": {
-        "enum": [
-          "Studying",
-          "Graduated",
-          "Discontinued"
-        ],
-        "type": "string"
-      },
       "TutorHub.Domain.Enums.AccountStatus": {
         "enum": [
           "Active",
@@ -27401,6 +27393,14 @@
           "AwaitingPayout",
           "Completed",
           "Cancelled"
+        ],
+        "type": "string"
+      },
+      "TutorHub.Domain.Enums.StudyStatus": {
+        "enum": [
+          "Studying",
+          "Graduated",
+          "Discontinued"
         ],
         "type": "string"
       },
