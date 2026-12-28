@@ -22,9 +22,4 @@ public interface ITransactionLock
         IAppDbContext context,
         FormattableString query,
         CancellationToken cancellationToken);
-
-    Task LockEnrollmentForSessionAsync(
-        IAppDbContext context,
-        Guid sessionId,
-        CancellationToken cancellationToken);
 }

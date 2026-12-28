@@ -55,17 +55,6 @@ internal sealed class PostgresTransactionLock : ITransactionLock
             .ToListAsync(cancellationToken);
     }
 
-    // Lock the aggregate before loading sibling sessions used to calculate progress.
-    // Call only after locking the individual session, matching cancellation lock order.
-    public Task LockEnrollmentForSessionAsync(
-        IAppDbContext context,
-        Guid sessionId,
-        CancellationToken cancellationToken) =>
-        LockRowAsync(
-            context,
-            $"SELECT 1 FROM \"Enrollments\" WHERE \"Id\" = (SELECT \"EnrollmentId\" FROM \"Sessions\" WHERE \"Id\" = {sessionId}) FOR UPDATE",
-            cancellationToken);
-
     private static void EnsureActiveTransaction(IAppDbContext context)
     {
         if (context.Database?.CurrentTransaction is null)
