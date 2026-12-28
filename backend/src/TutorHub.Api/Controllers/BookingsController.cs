@@ -35,10 +35,10 @@ public class BookingsController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> CreateBooking(
-        [FromBody] CreateBookingCommand command,
+        [FromBody] CreateBookingRequest request,
         CancellationToken cancellationToken)
     {
-        var result = await _sender.Send(command, cancellationToken);
+        var result = await _sender.Send(new CreateBookingCommand(request.ServiceId), cancellationToken);
 
         return StatusCode(
             StatusCodes.Status201Created,

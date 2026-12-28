@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Common.Models;
 using TutorHub.Application.Common.Search;
 using TutorHub.Application.Features.StudentWallets.DTOs;
+using TutorHub.Domain.Enums;
 
 namespace TutorHub.Application.Features.StudentWallets.AdminGetTopUpRequests;
 
@@ -25,7 +26,7 @@ public class AdminGetTopUpRequestsQueryHandler
 
         var query = _context.TopUpRequests
             .AsNoTracking()
-            .Where(r => r.Wallet.StudentProfile != null && r.Wallet.StudentProfile.User.Role == TutorHub.Domain.Enums.UserRole.Student)
+            .Where(r => r.Wallet.StudentProfile != null && r.Wallet.StudentProfile.User.Role == UserRole.Student)
             .Include(r => r.Wallet)
                 .ThenInclude(w => w.User)
             .AsQueryable();
@@ -35,7 +36,7 @@ public class AdminGetTopUpRequestsQueryHandler
             query = query.Where(r => r.Status == request.Status.Value);
         }
         if (request.RecordId.HasValue) query = query.Where(r => r.Id == request.RecordId);
-        if (request.ReviewableOnly) query = query.Where(r => r.Status == TutorHub.Domain.Enums.TopUpRequestStatus.Pending
+        if (request.ReviewableOnly) query = query.Where(r => r.Status == TopUpRequestStatus.Pending
             && !r.TransferReference.ToUpper().StartsWith("TOPUP"));
         if (!string.IsNullOrWhiteSpace(request.Search))
         {
@@ -63,7 +64,7 @@ public class AdminGetTopUpRequestsQueryHandler
                 ProcessedAt = r.ProcessedAt,
                 RejectionReason = r.RejectionReason,
                 AdminNote = r.AdminNote,
-                CanManuallyReview = r.Status == TutorHub.Domain.Enums.TopUpRequestStatus.Pending
+                CanManuallyReview = r.Status == TopUpRequestStatus.Pending
                     && !r.TransferReference.ToUpper().StartsWith("TOPUP"),
                 StudentName = r.Wallet.User != null ? r.Wallet.User.FullName : (r.Wallet.StudentProfile != null && r.Wallet.StudentProfile.User != null ? r.Wallet.StudentProfile.User.FullName : null),
                 StudentEmail = r.Wallet.User != null ? r.Wallet.User.Email : (r.Wallet.StudentProfile != null && r.Wallet.StudentProfile.User != null ? r.Wallet.StudentProfile.User.Email : null)

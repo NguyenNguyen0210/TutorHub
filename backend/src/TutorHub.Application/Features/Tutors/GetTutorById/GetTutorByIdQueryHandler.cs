@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Features.Services.DTOs;
 using TutorHub.Application.Features.Tutors.DTOs;
+using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 
 namespace TutorHub.Application.Features.Tutors.GetTutorById;
@@ -77,7 +78,7 @@ public class GetTutorByIdQueryHandler(IAppDbContext db, ICurrentUserService curr
             FullName: tutor.User.FullName,
             AvatarUrl: tutor.User.AvatarUrl,
             Bio: tutor.Bio,
-            Education: tutor.Educations.Where(e => e.Status == TutorHub.Domain.Entities.CredentialStatus.Approved)
+            Education: tutor.Educations.Where(e => e.Status == CredentialStatus.Approved)
                 .OrderByDescending(e => e.ReviewedAt).ThenBy(e => e.Id).Select(e => e.Title).FirstOrDefault()
                 ?? (tutor.Education == approvedApplication?.Education ? string.Empty : tutor.Education),
             ExperienceYears: tutor.ExperienceYears,

@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using TutorHub.Api.Contracts.Tutors;
 using TutorHub.Application.Common.Models;
 using TutorHub.Application.Features.Tutors.Resume;
 
@@ -16,6 +17,8 @@ public class AdminQualificationsController(ISender sender) : ControllerBase
         ApiResponse<List<QualificationDto>>.SuccessResult(await sender.Send(new GetPendingQualificationsQuery(), ct), "Pending qualifications.");
 
     [HttpPost("{kind}/{id:guid}/review")]
-    public async Task<ApiResponse<Guid>> Review(string kind, Guid id, ReviewInput input, CancellationToken ct) =>
-        ApiResponse<Guid>.SuccessResult(await sender.Send(new ReviewQualificationCommand(kind, id, input), ct), "Review recorded.");
+    public async Task<ApiResponse<Guid>> Review(string kind, Guid id, [FromBody] ReviewQualificationRequest request, CancellationToken ct) =>
+        ApiResponse<Guid>.SuccessResult(
+            await sender.Send(new ReviewQualificationCommand(kind, id, new ReviewInput(request.Approve, request.Reason)), ct),
+            "Review recorded.");
 }

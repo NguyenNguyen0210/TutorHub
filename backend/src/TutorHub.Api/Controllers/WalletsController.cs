@@ -1,4 +1,5 @@
 using TutorHub.Api.Contracts.StudentWallets;
+using TutorHub.Api.Contracts.Wallets;
 using TutorHub.Api.Idempotency;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
@@ -51,9 +52,16 @@ public class WalletsController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> CreateWithdrawal(
-        [FromBody] CreateWithdrawalCommand command,
+        [FromBody] CreateWithdrawalRequest request,
         CancellationToken cancellationToken)
     {
+        var command = new CreateWithdrawalCommand(
+            request.Amount,
+            request.BankName,
+            request.BankCode,
+            request.AccountNumber,
+            request.AccountHolderName,
+            request.Note);
         var result = await _sender.Send(command, cancellationToken);
 
         return StatusCode(
@@ -110,9 +118,14 @@ public class WalletsController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> UpdatePayoutAccount(
-        [FromBody] UpdatePayoutAccountCommand command,
+        [FromBody] UpdatePayoutAccountRequest request,
         CancellationToken cancellationToken)
     {
+        var command = new UpdatePayoutAccountCommand(
+            request.BankName,
+            request.BankCode,
+            request.AccountNumber,
+            request.AccountHolderName);
         var result = await _sender.Send(command, cancellationToken);
         return Ok(ApiResponse<TutorPayoutAccountDto>.SuccessResult(result, "Payout bank account updated successfully."));
     }

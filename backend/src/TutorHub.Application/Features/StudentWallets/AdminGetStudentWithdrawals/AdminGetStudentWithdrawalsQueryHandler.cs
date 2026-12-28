@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Common.Models;
 using TutorHub.Application.Features.StudentWallets.DTOs;
+using TutorHub.Domain.Enums;
 
 namespace TutorHub.Application.Features.StudentWallets.AdminGetStudentWithdrawals;
 
@@ -24,7 +25,7 @@ public class AdminGetStudentWithdrawalsQueryHandler
 
         var query = _context.Withdrawals
             .AsNoTracking()
-            .Where(w => w.Wallet.StudentProfile != null && w.Wallet.StudentProfile.User.Role == TutorHub.Domain.Enums.UserRole.Student)
+            .Where(w => w.Wallet.StudentProfile != null && w.Wallet.StudentProfile.User.Role == UserRole.Student)
             .Include(w => w.Wallet)
                 .ThenInclude(w => w.User)
             .AsQueryable();

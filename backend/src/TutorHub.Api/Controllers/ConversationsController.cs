@@ -35,10 +35,10 @@ public class ConversationsController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> GetOrCreateConversation(
-        [FromBody] GetOrCreateConversationCommand command,
+        [FromBody] GetOrCreateConversationRequest request,
         CancellationToken cancellationToken)
     {
-        var result = await _sender.Send(command, cancellationToken);
+        var result = await _sender.Send(new GetOrCreateConversationCommand(request.TargetUserId), cancellationToken);
         return Ok(ApiResponse<ConversationDto>.SuccessResult(result, "Conversation retrieved successfully."));
     }
 

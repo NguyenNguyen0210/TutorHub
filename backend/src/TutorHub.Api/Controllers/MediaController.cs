@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using TutorHub.Api.Contracts.Media;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Common.Files;
 using TutorHub.Application.Common.Models;
@@ -75,9 +76,14 @@ public class MediaController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> GeneratePresignedUploadUrl(
-        [FromBody] GenerateUploadUrlCommand command,
+        [FromBody] GenerateUploadUrlRequest request,
         CancellationToken cancellationToken = default)
     {
+        var command = new GenerateUploadUrlCommand(
+            request.FileName,
+            request.ContentType,
+            request.EstimatedSize,
+            request.MediaType);
         var result = await _sender.Send(command, cancellationToken);
         return Ok(ApiResponse<UploadUrlDto>.SuccessResult(result, "Presigned upload URL generated successfully."));
     }
@@ -92,9 +98,15 @@ public class MediaController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> CompleteUpload(
-        [FromBody] CompleteUploadCommand command,
+        [FromBody] CompleteUploadRequest request,
         CancellationToken cancellationToken = default)
     {
+        var command = new CompleteUploadCommand(
+            request.ObjectKey,
+            request.OriginalFileName,
+            request.ContentType,
+            request.FileSize,
+            request.MediaType);
         var result = await _sender.Send(command, cancellationToken);
         return Ok(ApiResponse<MediaDto>.SuccessResult(result, "Upload confirmed and media metadata registered successfully."));
     }
