@@ -75,16 +75,25 @@ public class UploadDisputeEvidenceCommandHandler : IRequestHandler<UploadDispute
         }
 
         var key = $"reports/evidence/{dispute.Id:N}/{Guid.NewGuid():N}{ext}";
-        request.Content.Position = 0;
-        var stored = await _storage.UploadAsync(request.Content, key, mime, cancellationToken);
-        if (stored.ObjectKey != key || stored.Size != request.FileSizeBytes)
-        {
-            await TryDeleteUploadedAsync(key);
-            throw new InvalidOperationException("Storage returned inconsistent evidence metadata.");
-        }
-
         try
         {
+            request.Content.Position = 0;
+            var stored = await _storage.UploadAsync(request.Content, key, mime, cancellationToken);
+            if (stored.ObjectKey != key || stored.Size != request.FileSizeBytes)
+            {
+                throw new InvalidOperationException("Storage returned inconsistent evidence metadata.");
+            }
+
+            var latestStatus = await _context.Disputes
+                .AsNoTracking()
+                .Where(d => d.Id == dispute.Id)
+                .Select(d => (DisputeStatus?)d.Status)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (latestStatus is null or DisputeStatus.Resolved or DisputeStatus.Dismissed)
+            {
+                throw new ConflictException("Dispute was closed while evidence was uploading.");
+            }
+
             var evidence = new DisputeEvidence
             {
                 Id = Guid.NewGuid(),

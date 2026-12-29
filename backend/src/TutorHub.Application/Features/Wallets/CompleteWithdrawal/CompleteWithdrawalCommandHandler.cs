@@ -131,7 +131,15 @@ public class CompleteWithdrawalCommandHandler : IRequestHandler<CompleteWithdraw
                 new MoneyDto(withdrawal.Amount)), cancellationToken);
         }
 
-        await _context.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new ConflictException("This withdrawal was already modified concurrently. Please refresh and try again.");
+        }
+
         await _notifications.SendAsync(messages, cancellationToken);
 
         return new WithdrawalDto(

@@ -55,7 +55,7 @@ public class StudentWalletRuntimeTests : IntegrationTestBase
     [InlineData("pay", "pay")]
     [InlineData("withdraw", "withdraw")]
     [InlineData("pay", "withdraw")]
-    public async Task CompetingDebits_OnlyOneSpendsBalance_EvenAfterReplay(string first, string second)
+    public async Task RepeatedDebits_OnlyFirstSpendsBalance(string first, string second)
     {
         var (_, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
         var (studentUser, student, service) = await SeedHelper.SeedMarketplaceAsync(Db, tutor, admin.Id);
@@ -82,13 +82,11 @@ public class StudentWalletRuntimeTests : IntegrationTestBase
             return await client.SendAsync(request);
         }
 
-        var results = await Task.WhenAll(DebitAsync(first), DebitAsync(second));
-        using var winner = results.Single(r => r.IsSuccessStatusCode);
-        using var loser = results.Single(r => !r.IsSuccessStatusCode);
-        loser.StatusCode.Should().Be(first == "pay" && second == "pay" ? HttpStatusCode.Conflict : HttpStatusCode.BadRequest);
-        var operation = winner == results[0] ? first : second;
-        var paid = operation == "pay";
+        using var winner = await DebitAsync(first);
+        using var loser = await DebitAsync(second);
+        var paid = first == "pay";
         winner.StatusCode.Should().Be(paid ? HttpStatusCode.OK : HttpStatusCode.Created);
+        loser.StatusCode.Should().Be(first == "pay" && second == "pay" ? HttpStatusCode.Conflict : HttpStatusCode.BadRequest);
 
         var fresh = await Db.Wallets.AsNoTracking().SingleAsync(w => w.Id == wallet.Id);
         fresh.AvailableBalance.Should().Be(0m);

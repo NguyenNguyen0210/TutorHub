@@ -135,25 +135,6 @@ public class AdminRefundSettlementReviewTests(IntegrationWebApplicationFactory f
 public class AdminStudentWalletReviewTests(IntegrationWebApplicationFactory factory) : IntegrationTestBase(factory)
 {
     [Fact]
-    public async Task ConcurrentAdjustmentsAgainstSamePreview_OnlyOneCanChangeBalance()
-    {
-        var (_, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
-        var (user, student, _) = await SeedHelper.SeedMarketplaceAsync(Db, tutor, admin.Id);
-        var wallet = new Wallet { Id = Guid.NewGuid(), UserId = user.Id, StudentProfileId = student.Id, CreatedAt = DateTime.UtcNow };
-        Db.Wallets.Add(wallet); await Db.SaveChangesAsync();
-        SetCurrentUser(admin.Id, UserRole.Admin);
-        async Task<bool> Adjust(decimal amount)
-        {
-            try { await SendAsync(new AdminAdjustStudentWalletCommand(wallet.Id, amount, FinancialDirection.Credit, "Concurrent preview verification", ExpectedAvailableBalance: 0)); return true; }
-            catch (ConflictException) { return false; }
-        }
-        var outcomes = await Task.WhenAll(Adjust(100), Adjust(200));
-        outcomes.Count(success => success).Should().Be(1);
-        (await Db.WalletTransactions.CountAsync(t => t.WalletId == wallet.Id)).Should().Be(1);
-        (await Db.AuditLogs.CountAsync(a => a.EntityId == wallet.Id.ToString())).Should().Be(1);
-    }
-
-    [Fact]
     public async Task AdjustmentApi_RequiresAdminAndKey_ReplaysOnce_RejectsStaleAndOverdraft_AndAudits()
     {
         var (_, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);

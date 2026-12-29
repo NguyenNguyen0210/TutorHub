@@ -50,7 +50,15 @@ public class SubmitDisputeResponseCommandHandler(
             }
             catch (DbUpdateException ex) when (ex.IsUniqueViolation(DbUpdateExceptionExtensions.DisputeResponsesPrimaryKey))
             {
-                throw new ConflictException("Mã gửi giải trình đã được sử dụng cho nội dung khác.");
+                var existing = await context.DisputeResponses
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(x => x.Id == request.SubmissionId, cancellationToken);
+                if (existing is null || existing.DisputeId != dispute.Id || existing.AuthorUserId != userId || existing.Content != content)
+                {
+                    throw new ConflictException("Mã gửi giải trình đã được sử dụng cho nội dung khác.");
+                }
+
+                response = existing;
             }
         }
 

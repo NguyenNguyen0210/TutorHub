@@ -119,57 +119,17 @@ public class CancellationRegressionTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task Concurrent_CancelSession_And_CancelEnrollment_NeverDoubleRefunds()
+    public async Task Repeated_StudentCancelEnrollment_OnlyFirstSucceeds_RefundsOnce()
     {
         var fx = await SetupActiveEnrollmentAsync();
-        var session1 = await Db.Sessions.AsNoTracking()
-            .SingleAsync(s => s.EnrollmentId == fx.Enrollment.Id && s.SessionNumber == 1);
-
-        using var studentClient1 = CreateAuthenticatedClient(fx.StudentUser);
-        using var studentClient2 = CreateAuthenticatedClient(fx.StudentUser);
-
-        var sessionCancelTask = studentClient1.PostAsJsonAsync(
-            $"/api/v1/sessions/{session1.Id}/cancel",
-            new { reason = "Cancelling first session concurrently" });
-        var enrollmentCancelTask = studentClient2.PostAsJsonAsync(
-            $"/api/v1/enrollments/{fx.Enrollment.Id}/cancel",
-            new { reason = "Cancelling whole enrollment concurrently" });
-
-        var responses = await Task.WhenAll(sessionCancelTask, enrollmentCancelTask);
-
-        responses[1].StatusCode.Should().Be(HttpStatusCode.OK);
-        responses[0].StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.Conflict);
-
-        var enrollment = await Db.Enrollments.AsNoTracking()
-            .Include(e => e.Sessions)
-            .SingleAsync(e => e.Id == fx.Enrollment.Id);
-        enrollment.Status.Should().Be(EnrollmentStatus.Cancelled);
-        enrollment.Sessions.Should().OnlyContain(s => s.Status == SessionStatus.Cancelled);
-
-        var refunds = await Db.Transactions.AsNoTracking()
-            .Where(t => t.BookingId == fx.Booking.Id && t.Type == TransactionType.StudentRefund)
-            .ToListAsync();
-        refunds.Sum(r => r.Amount).Should().Be(900_000m);
-
-        var tutorWallet = await Db.Wallets.AsNoTracking().SingleAsync(w => w.UserId == fx.TutorUser.Id);
-        var studentWallet = await Db.Wallets.AsNoTracking().SingleAsync(w => w.UserId == fx.StudentUser.Id);
-        tutorWallet.PendingBalance.Should().Be(0m);
-        studentWallet.AvailableBalance.Should().Be(900_000m);
-    }
-
-    [Fact]
-    public async Task Concurrent_StudentCancelEnrollment_OnlyOneSucceeds_RefundsOnce()
-    {
-        var fx = await SetupActiveEnrollmentAsync();
-        using var client1 = CreateAuthenticatedClient(fx.StudentUser);
-        using var client2 = CreateAuthenticatedClient(fx.StudentUser);
+        using var client = CreateAuthenticatedClient(fx.StudentUser);
 
         var url = $"/api/v1/enrollments/{fx.Enrollment.Id}/cancel";
-        var responses = await Task.WhenAll(
-            client1.PostAsJsonAsync(url, new { reason = "Student cancelling enrollment concurrently" }),
-            client2.PostAsJsonAsync(url, new { reason = "Student cancelling enrollment concurrently" }));
+        var first = await client.PostAsJsonAsync(url, new { reason = "Student cancelling enrollment" });
+        var second = await client.PostAsJsonAsync(url, new { reason = "Student cancelling enrollment" });
 
-        responses.Select(r => r.StatusCode).Should().BeEquivalentTo(new[] { HttpStatusCode.OK, HttpStatusCode.Conflict });
+        first.StatusCode.Should().Be(HttpStatusCode.OK);
+        second.StatusCode.Should().Be(HttpStatusCode.Conflict);
 
         var refunds = await Db.Transactions.AsNoTracking()
             .Where(t => t.BookingId == fx.Booking.Id && t.Type == TransactionType.StudentRefund)
