@@ -87,15 +87,6 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
             return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.NotFound);
         }
 
-        // Every payment path (VNPay webhook, wallet payment, cancellation) locks the Booking row first.
-        // Because HandleBookingWebhookAsync is the sole writer that mutates an existing BookingPayment row,
-        // locking the parent Booking serializes all same-attempt and multi-attempt races without a second
-        // FOR UPDATE on Transactions.
-        await _context.Bookings
-            .FromSqlInterpolated($"SELECT * FROM \"Bookings\" WHERE \"Id\" = {transactionRef.BookingId} FOR UPDATE")
-            .AsNoTracking()
-            .FirstAsync(cancellationToken);
-
         var transaction = await _context.Transactions
             .Include(t => t.Booking).ThenInclude(b => b.StudentProfile).ThenInclude(s => s.User)
             .Include(t => t.Booking).ThenInclude(b => b.TutorProfile).ThenInclude(t => t.User)
@@ -416,8 +407,7 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
         await using var dbTx = await _context.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
 
         var topUp = await _context.TopUpRequests
-            .FromSqlInterpolated($"SELECT * FROM \"TopUpRequests\" WHERE \"TransferReference\" = {txnRef} FOR UPDATE")
-            .FirstOrDefaultAsync(cancellationToken);
+            .FirstOrDefaultAsync(t => t.TransferReference == txnRef, cancellationToken);
 
         if (topUp == null)
         {
@@ -496,10 +486,9 @@ public class HandlePaymentWebhookCommandHandler : IRequestHandler<HandlePaymentW
             return _paymentGateway.BuildAcknowledgement(PaymentWebhookOutcome.Success);
         }
 
-        // Lock wallet row (Pending top-up, or gateway-rejected top-up recovering via late verified success)
+        // Load wallet row (Pending top-up, or gateway-rejected top-up recovering via late verified success)
         var wallet = await _context.Wallets
-            .FromSqlInterpolated($"SELECT * FROM \"Wallets\" WHERE \"Id\" = {topUp.WalletId} FOR UPDATE")
-            .FirstOrDefaultAsync(cancellationToken);
+            .FirstOrDefaultAsync(w => w.Id == topUp.WalletId, cancellationToken);
 
         if (wallet == null)
         {

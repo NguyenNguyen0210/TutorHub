@@ -5,7 +5,6 @@ using Microsoft.Extensions.Options;
 using Moq;
 using TutorHub.Application.Abstractions.Auditing;
 using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Abstractions.Email;
 using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Abstractions.Realtime;
@@ -43,7 +42,6 @@ public class ApplicationServiceCollectionExtensionsTests
         services.AddLogging();
         services.AddSingleton(Mock.Of<IAppDbContext>());
         services.AddSingleton<IClock>(StubClock.Instance);
-        services.AddSingleton<ITransactionLock>(NoOpTransactionLock.Instance);
         services.AddSingleton(Mock.Of<IAuditLogService>());
         services.AddSingleton(Mock.Of<ICurrentUserService>());
         services.AddSingleton(Mock.Of<IEmailSender>());

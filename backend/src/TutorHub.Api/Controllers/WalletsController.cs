@@ -1,6 +1,5 @@
 using TutorHub.Api.Contracts.StudentWallets;
 using TutorHub.Api.Contracts.Wallets;
-using TutorHub.Api.Idempotency;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -47,7 +46,6 @@ public class WalletsController : ControllerBase
     /// Submit a new withdrawal request to payout bank account.
     /// </summary>
     [HttpPost("withdrawals")]
-    [Idempotent]
     [ProducesResponseType(typeof(ApiResponse<WithdrawalDto>), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
@@ -156,7 +154,6 @@ public class WalletsController : ControllerBase
     /// Initiate an automated wallet top-up via VNPay (generates hosted payment URL).
     /// </summary>
     [HttpPost("top-up/vnpay")]
-    [Idempotent(ExpirationHours = 1)]
     [ProducesResponseType(typeof(ApiResponse<VnPayTopUpRedirectDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]

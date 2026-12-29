@@ -40,14 +40,10 @@ public class PreReleaseDisputeResolutionTests : IntegrationTestBase
         using var client = Factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", Scope.ServiceProvider.GetRequiredService<TutorHub.Application.Abstractions.Authentication.IJwtService>().GenerateAccessToken(admin));
         var payload = new { decision = "StudentWinsPartialRefund", customRefundAmount = 12345.67m, adminNotes = "Reviewed all evidence and allocated tuition." };
-        using var missingKey = await System.Net.Http.Json.HttpClientJsonExtensions.PostAsJsonAsync(client, $"/api/v1/admin/disputes/{dispute.Id}/resolve", payload);
-        missingKey.StatusCode.Should().Be(System.Net.HttpStatusCode.BadRequest);
-        client.DefaultRequestHeaders.Add("Idempotency-Key", Guid.NewGuid().ToString());
         using var first = await System.Net.Http.Json.HttpClientJsonExtensions.PostAsJsonAsync(client, $"/api/v1/admin/disputes/{dispute.Id}/resolve", payload);
         first.StatusCode.Should().Be(System.Net.HttpStatusCode.OK);
-        using var replay = await System.Net.Http.Json.HttpClientJsonExtensions.PostAsJsonAsync(client, $"/api/v1/admin/disputes/{dispute.Id}/resolve", payload);
-        replay.StatusCode.Should().Be(System.Net.HttpStatusCode.OK);
-        (await replay.Content.ReadAsStringAsync()).Should().Be(await first.Content.ReadAsStringAsync());
+        using var duplicate = await System.Net.Http.Json.HttpClientJsonExtensions.PostAsJsonAsync(client, $"/api/v1/admin/disputes/{dispute.Id}/resolve", payload);
+        duplicate.StatusCode.Should().Be(System.Net.HttpStatusCode.Conflict);
         (await Db.Transactions.CountAsync(t => t.DisputeId == dispute.Id && t.Type == TransactionType.StudentRefund)).Should().Be(1);
         var after = await SendAsync(new TutorHub.Application.Features.Disputes.AdminGetDisputeInvestigation.AdminPreviewDisputeQuery(dispute.Id, DisputeResolutionDecision.StudentWinsFullRefund));
         after.CanResolve.Should().BeFalse();
@@ -252,7 +248,7 @@ public class PreReleaseDisputeResolutionTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task HttpResolve_RejectsMissingDecision_InvalidEnum_ExcessPrecision_AndSecondResolveWithNewIdempotencyKey()
+    public async Task HttpResolve_RejectsMissingDecision_InvalidEnum_ExcessPrecision_AndSecondResolve()
     {
         var (adminId, studentId, session) = await SetupPaidSessionAsync();
         SetCurrentUser(studentId, UserRole.Student);
@@ -268,7 +264,6 @@ public class PreReleaseDisputeResolutionTests : IntegrationTestBase
         // 1. Missing decision MUST NOT default to StudentWinsFullRefund (0) — must return 400.
         using (var missingDecisionReq = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/admin/disputes/{dispute.Id}/resolve"))
         {
-            missingDecisionReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
             missingDecisionReq.Content = System.Net.Http.Json.JsonContent.Create(new { adminNotes = "Missing decision field should fail." });
             using var missingDecisionRes = await client.SendAsync(missingDecisionReq);
             missingDecisionRes.StatusCode.Should().Be(System.Net.HttpStatusCode.BadRequest);
@@ -277,7 +272,6 @@ public class PreReleaseDisputeResolutionTests : IntegrationTestBase
         // 2. Invalid enum value must return 400.
         using (var invalidEnumReq = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/admin/disputes/{dispute.Id}/resolve"))
         {
-            invalidEnumReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
             invalidEnumReq.Content = System.Net.Http.Json.JsonContent.Create(new { decision = 99, adminNotes = "Invalid enum value." });
             using var invalidEnumRes = await client.SendAsync(invalidEnumReq);
             invalidEnumRes.StatusCode.Should().Be(System.Net.HttpStatusCode.BadRequest);
@@ -294,32 +288,22 @@ public class PreReleaseDisputeResolutionTests : IntegrationTestBase
 
         using (var precisionResolveReq = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/admin/disputes/{dispute.Id}/resolve"))
         {
-            precisionResolveReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
             precisionResolveReq.Content = System.Net.Http.Json.JsonContent.Create(new { decision = "StudentWinsPartialRefund", customRefundAmount = 200_000.005m, adminNotes = "Excess precision resolve." });
             using var precisionResolveRes = await client.SendAsync(precisionResolveReq);
             precisionResolveRes.StatusCode.Should().Be(System.Net.HttpStatusCode.BadRequest);
         }
 
-        // 4. First valid resolve succeeds; same Idempotency-Key replays 200; different Idempotency-Key returns 409.
-        var key1 = Guid.NewGuid().ToString();
+        // 4. First valid resolve succeeds; second resolve hits terminal state guard (409).
         var validPayload = new { decision = "TutorWinsReleaseEarning", customRefundAmount = (decimal?)null, adminNotes = "Tutor wins after reviewing evidence." };
         using (var req1 = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/admin/disputes/{dispute.Id}/resolve"))
         {
-            req1.Headers.Add("Idempotency-Key", key1);
             req1.Content = System.Net.Http.Json.JsonContent.Create(validPayload);
             (await client.SendAsync(req1)).StatusCode.Should().Be(System.Net.HttpStatusCode.OK);
         }
-        using (var replayReq = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/admin/disputes/{dispute.Id}/resolve"))
+        using (var secondReq = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/admin/disputes/{dispute.Id}/resolve"))
         {
-            replayReq.Headers.Add("Idempotency-Key", key1);
-            replayReq.Content = System.Net.Http.Json.JsonContent.Create(validPayload);
-            (await client.SendAsync(replayReq)).StatusCode.Should().Be(System.Net.HttpStatusCode.OK);
-        }
-        using (var secondKeyReq = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/admin/disputes/{dispute.Id}/resolve"))
-        {
-            secondKeyReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
-            secondKeyReq.Content = System.Net.Http.Json.JsonContent.Create(validPayload);
-            (await client.SendAsync(secondKeyReq)).StatusCode.Should().Be(System.Net.HttpStatusCode.Conflict);
+            secondReq.Content = System.Net.Http.Json.JsonContent.Create(validPayload);
+            (await client.SendAsync(secondReq)).StatusCode.Should().Be(System.Net.HttpStatusCode.Conflict);
         }
 
         (await Db.Transactions.AsNoTracking().CountAsync(t => t.DisputeId == dispute.Id && t.Type == TransactionType.SessionPayoutCredit)).Should().Be(1);
@@ -428,8 +412,7 @@ public class PreReleaseDisputeResolutionTests : IntegrationTestBase
                 scope.ServiceProvider.GetRequiredService<TutorHub.Application.Abstractions.Time.IClock>(),
                 scope.ServiceProvider.GetRequiredService<TutorHub.Application.Abstractions.Auditing.IAuditLogService>(),
                 actor,
-                scope.ServiceProvider.GetRequiredService<TutorHub.Application.Features.StudentWallets.Services.IStudentWalletService>(),
-                scope.ServiceProvider.GetRequiredService<TutorHub.Application.Abstractions.Concurrency.ITransactionLock>());
+                scope.ServiceProvider.GetRequiredService<TutorHub.Application.Features.StudentWallets.Services.IStudentWalletService>());
             await handler.Handle(
                 new AdminResolveDisputeCommand(dispute.Id, DisputeResolutionDecision.StudentWinsFullRefund, null, "Concurrent resolve."),
                 CancellationToken.None);

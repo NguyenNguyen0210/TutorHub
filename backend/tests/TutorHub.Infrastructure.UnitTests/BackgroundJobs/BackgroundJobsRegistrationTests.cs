@@ -5,12 +5,11 @@ using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using TutorHub.Infrastructure.BackgroundJobs;
 using TutorHub.Infrastructure.Email;
-using TutorHub.Infrastructure.Idempotency;
 
 namespace TutorHub.Infrastructure.UnitTests.BackgroundJobs;
 
 /// <summary>
-/// All five background jobs must be registered, including when a legacy flag is supplied.
+/// All four background jobs must be registered, including when a legacy flag is supplied.
 /// </summary>
 public class BackgroundJobsRegistrationTests
 {
@@ -19,7 +18,6 @@ public class BackgroundJobsRegistrationTests
         typeof(BookingTimeoutBackgroundService),
         typeof(SessionReminderJob),
         typeof(AutoPayoutJob),
-        typeof(IdempotencyCleanupJob),
         typeof(RefreshTokenCleanupJob),
     ];
 
@@ -59,7 +57,7 @@ public class BackgroundJobsRegistrationTests
     [InlineData(null)]
     [InlineData("true")]
     [InlineData("false")]
-    public void RegistersAllFiveJobsRegardlessOfLegacyFlag(string? flagValue)
+    public void RegistersAllFourJobsRegardlessOfLegacyFlag(string? flagValue)
     {
         var services = BuildServices(flagValue);
 

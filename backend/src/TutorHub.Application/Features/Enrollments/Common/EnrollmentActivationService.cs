@@ -21,7 +21,7 @@ public class EnrollmentActivationService : IEnrollmentActivationService
     public async Task<Enrollment> ActivateAsync(
         Booking booking,
         DateTime now,
-        Wallet? lockedTutorWallet = null,
+        Wallet? tutorWallet = null,
         CancellationToken cancellationToken = default)
     {
         if (booking.ServiceId == Guid.Empty)
@@ -48,20 +48,10 @@ public class EnrollmentActivationService : IEnrollmentActivationService
         // Escrow holds the GROSS enrollment amount; the platform fee is only
         // removed when each session is released. Approved tutors are guaranteed
         // to have a provisioned wallet (created atomically in ApproveTutorApplication).
-        // Never infer locking from EF tracking; reuse only an explicitly locked wallet
-        // passed by the caller after verifying tracking in this DbContext, and enforce
-        // identical UserId + TutorProfileId ownership checks across both paths before mutating state.
-        Wallet? wallet;
-        if (lockedTutorWallet is not null)
-        {
-            wallet = lockedTutorWallet;
-        }
-        else
-        {
-            wallet = await _context.Wallets
-                .FromSqlInterpolated($"SELECT * FROM \"Wallets\" WHERE \"UserId\" = {booking.TutorProfile.UserId} FOR UPDATE")
-                .FirstOrDefaultAsync(cancellationToken);
-        }
+        // Enforce identical UserId + TutorProfileId ownership checks across both paths
+        // before mutating state.
+        Wallet? wallet = tutorWallet ?? await _context.Wallets
+            .FirstOrDefaultAsync(w => w.UserId == booking.TutorProfile.UserId, cancellationToken);
 
         if (wallet == null)
         {
@@ -76,12 +66,12 @@ public class EnrollmentActivationService : IEnrollmentActivationService
                 $"Tutor wallet '{wallet.Id}' does not belong to TutorProfile '{booking.TutorProfileId}' (User '{booking.TutorProfile.UserId}').");
         }
 
-        if (lockedTutorWallet is not null &&
+        if (tutorWallet is not null &&
             _context is DbContext efContext &&
-            efContext.Entry(lockedTutorWallet).State == EntityState.Detached)
+            efContext.Entry(tutorWallet).State == EntityState.Detached)
         {
             throw new InvalidOperationException(
-                $"Locked tutor wallet '{lockedTutorWallet.Id}' must be tracked by the current DbContext.");
+                $"Tutor wallet '{tutorWallet.Id}' must be tracked by the current DbContext.");
         }
 
         if (wallet.TutorProfileId is null)

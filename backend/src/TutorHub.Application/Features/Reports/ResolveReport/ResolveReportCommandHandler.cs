@@ -1,7 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Features.Bookings.DTOs;
 using TutorHub.Application.Features.Notifications;
@@ -15,7 +14,6 @@ namespace TutorHub.Application.Features.Reports.ResolveReport;
 public class ResolveReportCommandHandler : IRequestHandler<ResolveReportCommand, AdminReportDetailDto>
 {
     private readonly NotificationService _notifications;
-    private readonly ITransactionLock _transactionLock;
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly IAuditLogService _auditLogService;
@@ -26,10 +24,8 @@ public class ResolveReportCommandHandler : IRequestHandler<ResolveReportCommand,
         IAppDbContext context,
         IClock clock,
         IAuditLogService auditLogService,
-        ICurrentUserService currentUserService,
-        ITransactionLock transactionLock)
+        ICurrentUserService currentUserService)
     {
-        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
         _notifications = notifications;
         _context = context;
         _clock = clock;
@@ -40,11 +36,6 @@ public class ResolveReportCommandHandler : IRequestHandler<ResolveReportCommand,
     public async Task<AdminReportDetailDto> Handle(ResolveReportCommand request, CancellationToken cancellationToken)
     {
         var userId = _currentUserService.UserIdOrThrow();
-
-        await using var transaction = await _transactionLock.BeginTransactionAsync(_context, cancellationToken);
-        await _transactionLock.LockRowAsync(_context,
-            $"SELECT 1 FROM \"Reports\" WHERE \"Id\" = {request.Id} FOR UPDATE",
-            cancellationToken);
 
         var report = await _context.Reports
             .Include(r => r.ReporterUser)
@@ -89,14 +80,12 @@ public class ResolveReportCommandHandler : IRequestHandler<ResolveReportCommand,
 
         // 2. Pure Trust & Safety Enforcement - Zero Financial Mutation
         // Uses domain transitions + revokes refresh tokens so suspend/ban takes effect immediately.
-        // Lock order: Reports (already held) -> Users (Admin set ORDER BY Id for Admins, or target row for Student/Tutor).
         if (report.ReportedUserId.HasValue &&
             (request.Decision == ReportDecision.SuspendUser || request.Decision == ReportDecision.BanUser))
         {
             var actionVerb = request.Decision == ReportDecision.SuspendUser ? "suspend" : "ban";
-            var reportedUser = await UserModerationLockHelper.LockAndValidateTargetForDisableAsync(
+            var reportedUser = await UserModerationHelper.LoadAndValidateTargetForDisableAsync(
                 _context,
-                _transactionLock,
                 report.ReportedUserId.Value,
                 userId,
                 actionVerb,
@@ -219,13 +208,9 @@ public class ResolveReportCommandHandler : IRequestHandler<ResolveReportCommand,
         try
         {
             await _context.SaveChangesAsync(cancellationToken);
-            if (transaction != null)
-                await transaction.CommitAsync(cancellationToken);
         }
         catch (DbUpdateConcurrencyException)
         {
-            if (transaction != null)
-                await transaction.RollbackAsync(cancellationToken);
             throw new ConflictException("The reported review was already removed concurrently. Please retry.");
         }
 

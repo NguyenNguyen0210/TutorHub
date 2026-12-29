@@ -35,7 +35,7 @@ public class ResolveReportCommandHandlerTests
         _contextMock.Setup(c => c.Notifications).Returns(MockDbSetHelper.CreateMockDbSet(_notifications).Object);
         _contextMock.Setup(c => c.Services).Returns(MockDbSetHelper.CreateMockDbSet(_services).Object);
 
-        _handler = new ResolveReportCommandHandler(new RecordingEmailSender().CreateService(_contextMock.Object), _contextMock.Object, StubClock.Instance, _auditLogServiceMock.Object, _currentUser, NoOpTransactionLock.Instance);
+        _handler = new ResolveReportCommandHandler(new RecordingEmailSender().CreateService(_contextMock.Object), _contextMock.Object, StubClock.Instance, _auditLogServiceMock.Object, _currentUser);
     }
 
     [Fact]

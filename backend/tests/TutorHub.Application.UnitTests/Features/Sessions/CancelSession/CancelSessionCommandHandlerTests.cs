@@ -40,7 +40,7 @@ public class CancelSessionCommandHandlerTests : IDisposable
 
     private CancelSessionCommandHandler CreateHandler() =>
         new(new RecordingEmailSender().CreateService(_context), _context, _clock, _auditLogService.Object, _currentUserService,
-            _studentWalletService.Object, new SessionSchedulePolicy(_schedulingOptions, _clock), NoOpTransactionLock.Instance);
+            _studentWalletService.Object, new SessionSchedulePolicy(_schedulingOptions, _clock));
 
     private async Task<(Session session, User studentUser, User tutorUser)> SeedAggregateAsync(
         DateTime? scheduledStart = null)
@@ -66,8 +66,7 @@ public class CancelSessionCommandHandlerTests : IDisposable
         };
         enrollment.Activate();
 
-        // SessionPrice = 0 keeps the handler off the finance/wallet path so the
-        // InMemory provider never sees the relational FOR UPDATE query.
+        // SessionPrice = 0 keeps the test focused on schedule/notice rules rather than wallet refunds.
         var session = new Session
         {
             Id = Guid.NewGuid(),

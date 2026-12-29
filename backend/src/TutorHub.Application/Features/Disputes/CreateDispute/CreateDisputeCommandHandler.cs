@@ -1,6 +1,5 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Features.Disputes.DTOs;
 using TutorHub.Application.Features.Notifications;
@@ -16,35 +15,29 @@ public class CreateDisputeCommandHandler : IRequestHandler<CreateDisputeCommand,
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly ICurrentUserService _currentUserService;
-    private readonly ITransactionLock _transactionLock;
 
     public CreateDisputeCommandHandler(
         NotificationService notifications,
         IAppDbContext context,
         IClock clock,
-        ICurrentUserService currentUserService,
-        ITransactionLock transactionLock)
+        ICurrentUserService currentUserService)
     {
         _notifications = notifications;
         _context = context;
         _clock = clock;
         _currentUserService = currentUserService;
-        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
     }
 
     public async Task<DisputeDto> Handle(CreateDisputeCommand request, CancellationToken cancellationToken)
     {
         var userId = _currentUserService.UserIdOrThrow();
 
-        await using var tx = await _transactionLock.BeginTransactionAsync(_context, cancellationToken);
+        await using var tx = _context.Database?.IsRelational() == true
+            ? await _context.Database.BeginTransactionAsync(cancellationToken)
+            : null;
 
         try
         {
-        await _transactionLock.LockRowAsync(
-            _context,
-            $"SELECT 1 FROM \"Sessions\" WHERE \"Id\" = {request.SessionId} FOR UPDATE",
-            cancellationToken);
-
         var session = await _context.Sessions
             .Include(s => s.Enrollment).ThenInclude(e => e.StudentProfile).ThenInclude(sp => sp.User)
             .Include(s => s.Enrollment).ThenInclude(e => e.TutorProfile).ThenInclude(tp => tp.User)

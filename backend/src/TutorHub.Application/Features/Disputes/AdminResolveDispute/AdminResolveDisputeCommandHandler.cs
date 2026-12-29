@@ -1,13 +1,11 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Features.Disputes.DTOs;
 using TutorHub.Application.Features.Notifications;
 using TutorHub.Application.Features.Reminders;
 using TutorHub.Application.Features.StudentWallets.Services;
-using TutorHub.Application.Features.Wallets.Common;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Domain.Services;
@@ -17,7 +15,6 @@ namespace TutorHub.Application.Features.Disputes.AdminResolveDispute;
 public class AdminResolveDisputeCommandHandler : IRequestHandler<AdminResolveDisputeCommand, DisputeDto>
 {
     private readonly NotificationService _notifications;
-    private readonly ITransactionLock _transactionLock;
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly IAuditLogService _auditLogService;
@@ -30,10 +27,8 @@ public class AdminResolveDisputeCommandHandler : IRequestHandler<AdminResolveDis
         IClock clock,
         IAuditLogService auditLogService,
         ICurrentUserService currentUserService,
-        IStudentWalletService studentWalletService,
-        ITransactionLock transactionLock)
+        IStudentWalletService studentWalletService)
     {
-        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
         _notifications = notifications;
         _context = context;
         _clock = clock;
@@ -46,10 +41,12 @@ public class AdminResolveDisputeCommandHandler : IRequestHandler<AdminResolveDis
     {
         var adminId = _currentUserService.UserIdOrThrow();
 
-        await using var tx = await _context.Database.BeginTransactionAsync(cancellationToken);
+        await using var tx = _context.Database?.IsRelational() == true
+            ? await _context.Database.BeginTransactionAsync(cancellationToken)
+            : null;
         try
         {
-            var dispute = await LoadAndLockDisputeAsync(request.DisputeId, cancellationToken);
+            var dispute = await LoadDisputeAsync(request.DisputeId, cancellationToken);
             var previousStatus = dispute.Status;
             var session = dispute.Session;
             var enrollment = session.Enrollment;
@@ -69,41 +66,21 @@ public class AdminResolveDisputeCommandHandler : IRequestHandler<AdminResolveDis
 
             var resolution = await RecordResolutionAsync(dispute, enrollment, previousStatus, request, adminId, cancellationToken);
 
-            if (_context.CurrentRequest is { } intent) intent.ResultId = dispute.Id;
             await _context.SaveChangesAsync(cancellationToken);
-            await tx.CommitAsync(cancellationToken);
+            if (tx is not null) await tx.CommitAsync(cancellationToken);
             await _notifications.SendAsync([.. refundMessages, .. resolution], cancellationToken);
 
             return MapToDto(dispute, session);
         }
         catch
         {
-            await tx.RollbackAsync(CancellationToken.None);
+            if (tx is not null) await tx.RollbackAsync(CancellationToken.None);
             throw;
         }
     }
 
-    private async Task<Dispute> LoadAndLockDisputeAsync(Guid disputeId, CancellationToken cancellationToken)
+    private async Task<Dispute> LoadDisputeAsync(Guid disputeId, CancellationToken cancellationToken)
     {
-        // Global lock order: Session -> Enrollment -> Dispute (-> Wallet when financial).
-        var sessionId = await _context.Disputes.AsNoTracking()
-            .Where(d => d.Id == disputeId)
-            .Select(d => (Guid?)d.SessionId)
-            .FirstOrDefaultAsync(cancellationToken)
-            ?? throw new NotFoundException(nameof(Dispute), disputeId);
-
-        var lockedSession = await _context.Sessions
-            .FromSqlInterpolated($"SELECT * FROM \"Sessions\" WHERE \"Id\" = {sessionId} FOR UPDATE")
-            .FirstOrDefaultAsync(cancellationToken)
-            ?? throw new NotFoundException(nameof(Session), sessionId);
-
-        await _transactionLock.LockEnrollmentForSessionAsync(_context, lockedSession.Id, cancellationToken);
-
-        // Separate SELECT 1 ... FOR UPDATE because Disputes xmin breaks FromSql+Include on Npgsql.
-        await _context.Database.ExecuteSqlInterpolatedAsync(
-            $"SELECT 1 FROM \"Disputes\" WHERE \"Id\" = {disputeId} FOR UPDATE",
-            cancellationToken);
-
         // Load full Enrollment.Sessions so EvaluateCompletion sees every sibling session.
         return await _context.Disputes
             .Include(d => d.Session).ThenInclude(s => s.Enrollment).ThenInclude(e => e.Sessions)
@@ -171,11 +148,9 @@ public class AdminResolveDisputeCommandHandler : IRequestHandler<AdminResolveDis
             throw new BadRequestException(ex.Message);
         }
 
-        // Lock only the wallets actually mutated by this verdict in deterministic ORDER BY Id order:
-        // TutorWins locks only Tutor wallet (never creating/locking student wallet); refund verdicts
-        // pre-provision the student wallet before locking both wallets together in one ordered pass.
-        var lockStudentWallet = allocation.StudentRefund > 0;
-        if (lockStudentWallet)
+        // Provision the student wallet only when this verdict actually credits a refund.
+        var needStudentWallet = allocation.StudentRefund > 0;
+        if (needStudentWallet)
         {
             await _studentWalletService.EnsureWalletExistsAsync(
                 enrollment.StudentProfileId,
@@ -184,23 +159,19 @@ public class AdminResolveDisputeCommandHandler : IRequestHandler<AdminResolveDis
                 cancellationToken);
         }
 
-        var secondUserIdToLock = lockStudentWallet
-            ? enrollment.StudentProfile.UserId
-            : enrollment.TutorProfile.UserId;
-        var lockedWallets = await WalletLockHelper.LockByUserIdsAsync(
-            _context,
-            _transactionLock,
-            enrollment.TutorProfile.UserId,
-            secondUserIdToLock,
-            cancellationToken);
+        var tutorUserId = enrollment.TutorProfile.UserId;
+        var studentUserId = enrollment.StudentProfile.UserId;
+        var wallets = await _context.Wallets
+            .Where(w => w.UserId == tutorUserId || (needStudentWallet && w.UserId == studentUserId))
+            .ToListAsync(cancellationToken);
 
-        var tutorWallet = lockedWallets.FirstOrDefault(w => w.UserId == enrollment.TutorProfile.UserId)
+        var tutorWallet = wallets.FirstOrDefault(w => w.UserId == tutorUserId)
             ?? throw new NotFoundException(nameof(Wallet), enrollment.TutorProfileId);
 
         if (tutorWallet.TutorProfileId.HasValue && tutorWallet.TutorProfileId.Value != enrollment.TutorProfileId)
         {
             throw new InvalidOperationException(
-                $"Locked tutor wallet '{tutorWallet.Id}' does not belong to TutorProfile '{enrollment.TutorProfileId}' (User '{enrollment.TutorProfile.UserId}').");
+                $"Tutor wallet '{tutorWallet.Id}' does not belong to TutorProfile '{enrollment.TutorProfileId}' (User '{tutorUserId}').");
         }
 
         if (tutorWallet.TutorProfileId is null)
@@ -208,8 +179,8 @@ public class AdminResolveDisputeCommandHandler : IRequestHandler<AdminResolveDis
             tutorWallet.TutorProfileId = enrollment.TutorProfileId;
         }
 
-        var lockedStudentWallet = lockStudentWallet
-            ? lockedWallets.FirstOrDefault(w => w.UserId == enrollment.StudentProfile.UserId)
+        var studentWallet = needStudentWallet
+            ? wallets.FirstOrDefault(w => w.UserId == studentUserId)
             : null;
 
         // Remove the session's gross slice from Pending escrow before crediting either party.
@@ -264,7 +235,7 @@ public class AdminResolveDisputeCommandHandler : IRequestHandler<AdminResolveDis
         if (allocation.StudentRefund > 0)
         {
             await _studentWalletService.CreditRefundAsync(
-                lockedStudentWallet,
+                studentWallet,
                 enrollment.StudentProfileId,
                 enrollment.StudentProfile.UserId,
                 allocation.StudentRefund,

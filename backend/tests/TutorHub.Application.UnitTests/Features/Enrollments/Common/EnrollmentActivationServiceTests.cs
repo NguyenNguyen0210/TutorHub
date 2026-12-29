@@ -220,7 +220,7 @@ public class EnrollmentActivationServiceTests
         };
         _wallets.Add(mismatchedWallet);
 
-        var act = () => sut.ActivateAsync(booking, Now, lockedTutorWallet: null, CancellationToken.None);
+        var act = () => sut.ActivateAsync(booking, Now, tutorWallet: null, CancellationToken.None);
 
         await act.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("*does not belong to TutorProfile*");

@@ -4,7 +4,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Common.Notifications;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
@@ -66,27 +65,20 @@ public sealed class SessionPayoutService : ISessionPayoutService
         var count = 0;
         foreach (var sessionId in endedSessionIds)
         {
-            // Cancellation also locks Sessions first. Re-read after taking the row lock
-            // in an isolated scope so an enrollment refund cannot race a grace-period transition.
             using var sessionScope = _scopeFactory.CreateScope();
             var sessionContext = sessionScope.ServiceProvider.GetRequiredService<IAppDbContext>();
-            var transactionLock = sessionScope.ServiceProvider.GetRequiredService<ITransactionLock>();
 
-            await using var tx = await transactionLock.BeginTransactionAsync(sessionContext, cancellationToken);
+            await using var tx = sessionContext.Database?.IsRelational() == true
+                ? await sessionContext.Database.BeginTransactionAsync(cancellationToken)
+                : null;
             try
             {
-                await transactionLock.LockRowAsync(
-                    sessionContext,
-                    $"SELECT 1 FROM \"Sessions\" WHERE \"Id\" = {sessionId} FOR UPDATE",
-                    cancellationToken);
-
                 var session = await sessionContext.Sessions
                     .Where(s => s.Id == sessionId)
                     .Include(s => s.Enrollment).ThenInclude(e => e.StudentProfile)
                     .Include(s => s.Enrollment).ThenInclude(e => e.TutorProfile)
                     .FirstOrDefaultAsync(cancellationToken);
 
-                // Read clock AFTER acquiring the row lock so boundary decisions reflect post-lock time.
                 var now = _clock.UtcNow;
 
                 if (session == null || !session.TryStartGracePeriod(now, GraceDuration))
@@ -162,20 +154,13 @@ public sealed class SessionPayoutService : ISessionPayoutService
             // A failed transaction must not leave tracked changes for the next session.
             using var sessionScope = _scopeFactory.CreateScope();
             var sessionContext = sessionScope.ServiceProvider.GetRequiredService<IAppDbContext>();
-            var transactionLock = sessionScope.ServiceProvider.GetRequiredService<ITransactionLock>();
             var auditLogService = sessionScope.ServiceProvider.GetRequiredService<IAuditLogService>();
 
-            await using var tx = await transactionLock.BeginTransactionAsync(sessionContext, cancellationToken);
+            await using var tx = sessionContext.Database?.IsRelational() == true
+                ? await sessionContext.Database.BeginTransactionAsync(cancellationToken)
+                : null;
             try
             {
-                // Global lock order: Session -> Enrollment -> Wallet.
-                // CreateDispute locks Sessions first; recheck under the same lock.
-                await transactionLock.LockRowAsync(
-                    sessionContext,
-                    $"SELECT 1 FROM \"Sessions\" WHERE \"Id\" = {sessionId} FOR UPDATE",
-                    cancellationToken);
-                await transactionLock.LockEnrollmentForSessionAsync(sessionContext, sessionId, cancellationToken);
-
                 var session = await sessionContext.Sessions
                     .Where(s => s.Id == sessionId)
                     .Include(s => s.Enrollment).ThenInclude(e => e.StudentProfile)
@@ -183,8 +168,6 @@ public sealed class SessionPayoutService : ISessionPayoutService
                     .Include(s => s.Enrollment).ThenInclude(e => e.Sessions)
                     .FirstOrDefaultAsync(cancellationToken);
 
-                // Read clock AFTER acquiring locks; Payout runs when now >= GracePeriodEndsAt
-                // (mutually exclusive with CreateDispute which requires now < GracePeriodEndsAt).
                 var now = _clock.UtcNow;
 
                 var eligible = session != null
@@ -211,11 +194,6 @@ public sealed class SessionPayoutService : ISessionPayoutService
                 var gross = session.SessionPrice;
                 var commissionRate = session.Enrollment.PlatformFeeRate;
                 var (commissionAmount, netPayout) = PlatformFeeCalculator.SplitGross(gross, commissionRate);
-
-                await transactionLock.LockRowAsync(
-                    sessionContext,
-                    $"SELECT 1 FROM \"Wallets\" WHERE \"TutorProfileId\" = {session.Enrollment.TutorProfileId} FOR UPDATE",
-                    cancellationToken);
 
                 var wallet = await sessionContext.Wallets
                     .FirstOrDefaultAsync(w => w.TutorProfileId == session.Enrollment.TutorProfileId, cancellationToken);

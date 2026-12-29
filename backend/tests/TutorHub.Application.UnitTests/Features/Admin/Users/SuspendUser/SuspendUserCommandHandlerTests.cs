@@ -20,7 +20,7 @@ public class SuspendUserCommandHandlerTests
 
     public SuspendUserCommandHandlerTests()
     {
-        _handler = new SuspendUserCommandHandler(_contextMock.Object, StubClock.Instance, _auditLogServiceMock.Object, _currentUser, NoOpTransactionLock.Instance);
+        _handler = new SuspendUserCommandHandler(_contextMock.Object, StubClock.Instance, _auditLogServiceMock.Object, _currentUser);
     }
 
     [Fact]

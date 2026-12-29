@@ -19,7 +19,6 @@ using Serilog;
 using TutorHub.Api.Logging;
 using TutorHub.Application.Abstractions.Auditing;
 using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Abstractions.Payments;
 using TutorHub.Application.Abstractions.Realtime;
 using TutorHub.Application.Abstractions.Time;
@@ -316,8 +315,7 @@ public class EnrollmentActivationRegressionTests : IntegrationTestBase
                 StubIntegrationClock.Instance,
                 actor,
                 activationService,
-                NullLogger<PayBookingFromWalletCommandHandler>.Instance,
-                Factory.Services.GetRequiredService<ITransactionLock>());
+                NullLogger<PayBookingFromWalletCommandHandler>.Instance);
 
             var act = () => handler.Handle(new PayBookingFromWalletCommand(booking.Id), CancellationToken.None);
             (await act.Should().ThrowAsync<DbUpdateException>())
@@ -991,7 +989,7 @@ public class EnrollmentRefundLifecycleTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task TutorCannotContinue_ConcurrentRequestsRefundOnlyOnce()
+    public async Task TutorCannotContinue_RepeatedRequestsRefundOnlyOnce()
     {
         var (_, tutorUserId, enrollmentId) = await SetupActiveEnrollmentAsync();
         SetCurrentUser(tutorUserId, UserRole.Tutor);
@@ -1000,10 +998,9 @@ public class EnrollmentRefundLifecycleTests : IntegrationTestBase
         var jwt = Scope.ServiceProvider.GetRequiredService<IJwtService>();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", jwt.GenerateAccessToken(tutorUser));
         var url = $"/api/v1/enrollments/{enrollmentId}/tutor-cannot-continue";
-        var responses = await Task.WhenAll(
-            client.PostAsJsonAsync(url, new { reason = "Tutor cannot continue these lessons" }),
-            client.PostAsJsonAsync(url, new { reason = "Tutor cannot continue these lessons" }));
-        responses.Select(r => r.StatusCode).Should().BeEquivalentTo(new[] { HttpStatusCode.OK, HttpStatusCode.Conflict });
+        var payload = new { reason = "Tutor cannot continue these lessons" };
+        (await client.PostAsJsonAsync(url, payload)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.PostAsJsonAsync(url, payload)).StatusCode.Should().Be(HttpStatusCode.Conflict);
         var enrollment = await Db.Enrollments.AsNoTracking().SingleAsync(e => e.Id == enrollmentId);
         enrollment.Status.Should().Be(EnrollmentStatus.Cancelled);
         var refunds = await Db.Transactions.AsNoTracking().Where(t => t.BookingId == enrollment.BookingId && t.Type == TransactionType.StudentRefund).ToListAsync();

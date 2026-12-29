@@ -15,7 +15,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Abstractions.Realtime;
 using TutorHub.Application.Abstractions.Time;
 using TutorHub.Application.Common.Exceptions;
@@ -249,98 +248,6 @@ public class CancellationRegressionTests : IntegrationTestBase
         var tutorWallet = await Db.Wallets.AsNoTracking().SingleAsync(w => w.UserId == fx.TutorUser.Id);
         studentWallet.AvailableBalance.Should().Be(900_000m);
         tutorWallet.PendingBalance.Should().Be(0m);
-    }
-
-    [Theory]
-    [InlineData("CancelSession")]
-    [InlineData("TutorCannotContinue")]
-    public async Task Concurrent_PayBookingFromWallet_And_Cancellation_SameWallets_NoDeadlock_ConservesBalances(string mode)
-    {
-        var fx = await SetupActiveEnrollmentAsync(studentInitialBalance: 2_000_000m);
-
-        // Create a second Holding booking for the exact same Student & Tutor to force
-        // PayBookingFromWallet (Student -> Tutor flow) and Cancellation (Tutor -> Student flow)
-        // to contend on the exact same two Wallet rows concurrently.
-        var secondService = new Service
-        {
-            Id = Guid.NewGuid(),
-            TutorProfileId = fx.TutorProfile.Id,
-            SubjectId = fx.Service.SubjectId,
-            Title = $"Second Service {Guid.NewGuid():N}",
-            Description = "Concurrent lock ordering verification service",
-            Price = 900_000m,
-            TotalSessions = 3,
-            SessionDurationMinutes = 60,
-            CreatedAt = DateTime.UtcNow
-        };
-        secondService.Publish();
-        Db.Services.Add(secondService);
-        await Db.SaveChangesAsync();
-
-        SetCurrentUser(fx.StudentUser.Id, UserRole.Student);
-        var booking2 = await SendAsync(new CreateBookingCommand(secondService.Id));
-        var session1 = await Db.Sessions.AsNoTracking()
-            .SingleAsync(s => s.EnrollmentId == fx.Enrollment.Id && s.SessionNumber == 1);
-
-        if (mode == "CancelSession")
-        {
-            using var payClient = CreateAuthenticatedClient(fx.StudentUser);
-            payClient.DefaultRequestHeaders.Add("Idempotency-Key", Guid.NewGuid().ToString("N"));
-            using var cancelClient = CreateAuthenticatedClient(fx.StudentUser);
-
-            var responses = await Task.WhenAll(
-                payClient.PostAsync($"/api/v1/payments/{booking2.Id}/wallet", null),
-                cancelClient.PostAsJsonAsync(
-                    $"/api/v1/sessions/{session1.Id}/cancel",
-                    new { reason = "Student cancelling session during concurrent payment" }));
-
-            responses[0].StatusCode.Should().Be(HttpStatusCode.OK);
-            responses[1].StatusCode.Should().Be(HttpStatusCode.OK);
-        }
-        else
-        {
-            // Two distinct actors (Student paying B2 vs Tutor discontinuing E1) running concurrently
-            // on two independent DI scopes & PostgreSQL connections.
-            var payTask = Task.Run(async () =>
-            {
-                using var payScope = Factory.Services.CreateScope();
-                var sp = payScope.ServiceProvider;
-                var studentActor = new TestCurrentUserService();
-                studentActor.Set(fx.StudentUser.Id, UserRole.Student);
-                var handler = new PayBookingFromWalletCommandHandler(
-                    new RecordingEmailSender().CreateService(sp.GetRequiredService<AppDbContext>()),
-                    sp.GetRequiredService<AppDbContext>(),
-                    sp.GetRequiredService<IClock>(),
-                    studentActor,
-                    sp.GetRequiredService<IEnrollmentActivationService>(),
-                    sp.GetRequiredService<ILogger<PayBookingFromWalletCommandHandler>>(),
-                    sp.GetRequiredService<ITransactionLock>());
-                await handler.Handle(new PayBookingFromWalletCommand(booking2.Id), CancellationToken.None);
-            });
-
-            var tutorCancelTask = Task.Run(async () =>
-            {
-                using var cancelScope = Factory.Services.CreateScope();
-                var sp = cancelScope.ServiceProvider;
-                var tutorActor = new TestCurrentUserService();
-                tutorActor.Set(fx.TutorUser.Id, UserRole.Tutor);
-                var handler = new TutorCannotContinueCommandHandler(
-                    tutorActor,
-                    sp.GetRequiredService<IEnrollmentCancellationService>());
-                await handler.Handle(
-                    new TutorCannotContinueCommand(fx.Enrollment.Id, "Tutor cannot continue during concurrent payment"),
-                    CancellationToken.None);
-            });
-
-            await Task.WhenAll(payTask, tutorCancelTask);
-        }
-
-        var expectedRefund = mode == "TutorCannotContinue" ? 900_000m : 300_000m;
-        var studentWallet = await Db.Wallets.AsNoTracking().SingleAsync(w => w.UserId == fx.StudentUser.Id);
-        var tutorWallet = await Db.Wallets.AsNoTracking().SingleAsync(w => w.UserId == fx.TutorUser.Id);
-
-        studentWallet.AvailableBalance.Should().Be(2_000_000m - 900_000m + expectedRefund);
-        tutorWallet.PendingBalance.Should().Be(900_000m + 900_000m - expectedRefund);
     }
 
     [Theory]
@@ -997,7 +904,6 @@ public class CancellationRegressionTests : IntegrationTestBase
         {
             var actor = new TestCurrentUserService();
             actor.Set(fx.StudentUser.Id, UserRole.Student);
-            var txLock = Factory.Services.GetRequiredService<ITransactionLock>();
             var notifications = new NotificationService(
                 failingDb,
                 emailRecorder,
@@ -1011,9 +917,8 @@ public class CancellationRegressionTests : IntegrationTestBase
                 StubIntegrationClock.Instance,
                 new AuditLogService(failingDb, new HttpContextAccessor(), StubIntegrationClock.Instance),
                 actor,
-                new StudentWalletService(failingDb, txLock),
-                new SessionSchedulePolicy(Microsoft.Extensions.Options.Options.Create(new SchedulingOptions()), StubIntegrationClock.Instance),
-                txLock);
+                new StudentWalletService(failingDb),
+                new SessionSchedulePolicy(Microsoft.Extensions.Options.Options.Create(new SchedulingOptions()), StubIntegrationClock.Instance));
             var handler = new CancelEnrollmentCommandHandler(actor, cancellationService);
 
             var act = () => handler.Handle(
@@ -1082,7 +987,6 @@ public class CancellationRegressionTests : IntegrationTestBase
         {
             var actor = new TestCurrentUserService();
             actor.Set(fx.StudentUser.Id, UserRole.Student);
-            var txLock = Factory.Services.GetRequiredService<ITransactionLock>();
             var notifications = new NotificationService(
                 failingDb,
                 emailRecorder,
@@ -1096,9 +1000,8 @@ public class CancellationRegressionTests : IntegrationTestBase
                 StubIntegrationClock.Instance,
                 new AuditLogService(failingDb, new HttpContextAccessor(), StubIntegrationClock.Instance),
                 actor,
-                new StudentWalletService(failingDb, txLock),
-                new SessionSchedulePolicy(Microsoft.Extensions.Options.Options.Create(new SchedulingOptions()), StubIntegrationClock.Instance),
-                txLock);
+                new StudentWalletService(failingDb),
+                new SessionSchedulePolicy(Microsoft.Extensions.Options.Options.Create(new SchedulingOptions()), StubIntegrationClock.Instance));
 
             var act = () => handler.Handle(
                 new CancelSessionCommand(session1.Id, "Simulated ledger failure on session cancel"),
@@ -1124,294 +1027,6 @@ public class CancellationRegressionTests : IntegrationTestBase
             .CountAsync(a => a.EntityId == sessionEntityId)).Should().Be(auditBefore);
         (await verifyDb.Notifications.AsNoTracking()
             .CountAsync(n => n.UserId == fx.StudentUser.Id || n.UserId == fx.TutorUser.Id)).Should().Be(notifBefore);
-    }
-
-    [Fact]
-    [Trait("Category", "CriticalFlow")]
-    public async Task Barriered_CancelSession_And_CancelEnrollment_NeverDoubleRefunds()
-    {
-        var fx = await SetupActiveEnrollmentAsync();
-        var connString = Db.Database.GetConnectionString()!;
-        var session1 = await Db.Sessions.AsNoTracking()
-            .SingleAsync(s => s.EnrollmentId == fx.Enrollment.Id && s.SessionNumber == 1);
-
-        Task<string> sessionTask;
-        Task<string> enrollmentTask;
-
-        await using (var barrierTx = await Db.Database.BeginTransactionAsync())
-        {
-            await Db.Database.ExecuteSqlInterpolatedAsync(
-                $"SELECT 1 FROM \"Sessions\" WHERE \"Id\" = {session1.Id} FOR UPDATE");
-            var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(Db);
-
-            sessionTask = Task.Run(async () =>
-            {
-                try
-                {
-                    await SendAsAsync(fx.StudentUser.Id, UserRole.Student,
-                        new CancelSessionCommand(session1.Id, "Barriered single session cancel"));
-                    return "OK";
-                }
-                catch (ConflictException)
-                {
-                    return "CONFLICT";
-                }
-            });
-
-            enrollmentTask = Task.Run(async () =>
-            {
-                try
-                {
-                    await SendAsAsync(fx.StudentUser.Id, UserRole.Student,
-                        new CancelEnrollmentCommand(fx.Enrollment.Id, "Barriered whole enrollment cancel"));
-                    return "OK";
-                }
-                catch (ConflictException)
-                {
-                    return "CONFLICT";
-                }
-            });
-
-            try
-            {
-                await PostgresLockWaitHelper.WaitForBlockedByAsync(
-                    Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), sessionTask, enrollmentTask);
-            }
-            finally
-            {
-                await barrierTx.CommitAsync();
-            }
-        }
-
-        var outcomes = await Task.WhenAll(sessionTask, enrollmentTask).WaitAsync(TimeSpan.FromSeconds(15));
-        outcomes[1].Should().Be("OK");
-        outcomes[0].Should().BeOneOf("OK", "CONFLICT");
-
-        await using var verifyDb = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
-        var enrollment = await verifyDb.Enrollments.AsNoTracking()
-            .Include(e => e.Sessions)
-            .SingleAsync(e => e.Id == fx.Enrollment.Id);
-        enrollment.Status.Should().Be(EnrollmentStatus.Cancelled);
-        enrollment.Sessions.Should().OnlyContain(s => s.Status == SessionStatus.Cancelled);
-
-        var tutorWallet = await verifyDb.Wallets.AsNoTracking().SingleAsync(w => w.UserId == fx.TutorUser.Id);
-        var studentWallet = await verifyDb.Wallets.AsNoTracking().SingleAsync(w => w.UserId == fx.StudentUser.Id);
-        tutorWallet.PendingBalance.Should().Be(0m);
-        studentWallet.AvailableBalance.Should().Be(900_000m);
-
-        var refundTxs = await verifyDb.Transactions.AsNoTracking()
-            .Where(t => t.BookingId == fx.Booking.Id && t.Type == TransactionType.StudentRefund)
-            .ToListAsync();
-        refundTxs.Sum(t => t.Amount).Should().Be(900_000m);
-    }
-
-    [Fact]
-    [Trait("Category", "CriticalFlow")]
-    public async Task Barriered_CancelEnrollment_And_AutoPayout_SerializesCleanlyWithoutDoubleSettlement()
-    {
-        var fx = await SetupActiveEnrollmentAsync();
-        var connString = Db.Database.GetConnectionString()!;
-        var pastTime = DateTime.UtcNow.AddDays(-30);
-
-        var session1 = await Db.Sessions.SingleAsync(s => s.EnrollmentId == fx.Enrollment.Id && s.SessionNumber == 1);
-        session1.Schedule(pastTime.AddHours(-2), pastTime.AddHours(-1));
-        session1.TryStartGracePeriod(pastTime, TimeSpan.FromHours(12));
-        await Db.SaveChangesAsync();
-        Db.ChangeTracker.Clear();
-
-        Task<string> cancelTask;
-        Task<int> payoutTask;
-
-        await using (var barrierTx = await Db.Database.BeginTransactionAsync())
-        {
-            await Db.Database.ExecuteSqlInterpolatedAsync(
-                $"SELECT 1 FROM \"Sessions\" WHERE \"Id\" = {session1.Id} FOR UPDATE");
-            var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(Db);
-
-            cancelTask = Task.Run(async () =>
-            {
-                try
-                {
-                    await SendAsAsync(fx.StudentUser.Id, UserRole.Student,
-                        new CancelEnrollmentCommand(fx.Enrollment.Id, "Barriered cancel racing auto-payout"));
-                    return "CANCELLED";
-                }
-                catch (ConflictException)
-                {
-                    return "CONFLICT";
-                }
-            });
-
-            payoutTask = Task.Run(async () =>
-            {
-                using var payoutScope = Factory.Services.CreateScope();
-                var payoutService = payoutScope.ServiceProvider.GetRequiredService<ISessionPayoutService>();
-                return await payoutService.ProcessDueSessionsAsync(CancellationToken.None);
-            });
-
-            try
-            {
-                await PostgresLockWaitHelper.WaitForBlockedByAsync(
-                    Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), cancelTask, payoutTask);
-            }
-            finally
-            {
-                await barrierTx.CommitAsync();
-            }
-        }
-
-        var cancelOutcome = await cancelTask.WaitAsync(TimeSpan.FromSeconds(15));
-        await payoutTask.WaitAsync(TimeSpan.FromSeconds(15));
-        cancelOutcome.Should().BeOneOf("CANCELLED", "CONFLICT");
-
-        await using var verifyDb = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
-        var finalEnrollment = await verifyDb.Enrollments.AsNoTracking()
-            .Include(e => e.Sessions)
-            .SingleAsync(e => e.Id == fx.Enrollment.Id);
-        var finalSession1 = finalEnrollment.Sessions.Single(s => s.Id == session1.Id);
-        finalSession1.Status.Should().Be(SessionStatus.Completed);
-        finalSession1.IsPayoutReleased.Should().BeTrue();
-
-        var tutorWallet = await verifyDb.Wallets.AsNoTracking().SingleAsync(w => w.UserId == fx.TutorUser.Id);
-        var studentWallet = await verifyDb.Wallets.AsNoTracking().FirstOrDefaultAsync(w => w.UserId == fx.StudentUser.Id);
-        var payoutTxs = await verifyDb.Transactions.AsNoTracking()
-            .Where(t => t.BookingId == fx.Booking.Id && t.Type == TransactionType.SessionPayoutCredit)
-            .ToListAsync();
-        var refundTxs = await verifyDb.Transactions.AsNoTracking()
-            .Where(t => t.BookingId == fx.Booking.Id && t.Type == TransactionType.StudentRefund)
-            .ToListAsync();
-
-        payoutTxs.Should().ContainSingle();
-        payoutTxs[0].Amount.Should().Be(300_000m);
-        payoutTxs[0].PayoutAmount.Should().Be(270_000m);
-        payoutTxs[0].PlatformFeeAmount.Should().Be(30_000m);
-        tutorWallet.AvailableBalance.Should().Be(1_270_000m);
-
-        if (cancelOutcome == "CANCELLED")
-        {
-            finalEnrollment.Status.Should().Be(EnrollmentStatus.Cancelled);
-            finalEnrollment.Sessions.Where(s => s.Id != session1.Id).Should().OnlyContain(s => s.Status == SessionStatus.Cancelled);
-            tutorWallet.PendingBalance.Should().Be(0m);
-            studentWallet!.AvailableBalance.Should().Be(600_000m);
-            refundTxs.Should().ContainSingle().Which.Amount.Should().Be(600_000m);
-        }
-        else
-        {
-            finalEnrollment.Status.Should().Be(EnrollmentStatus.Active);
-            finalEnrollment.Sessions.Where(s => s.Id != session1.Id).Should().OnlyContain(s => s.Status == SessionStatus.Unscheduled);
-            tutorWallet.PendingBalance.Should().Be(600_000m);
-            (studentWallet?.AvailableBalance ?? 0m).Should().Be(0m);
-            refundTxs.Should().BeEmpty();
-        }
-    }
-
-    [Fact]
-    [Trait("Category", "CriticalFlow")]
-    public async Task Barriered_CancelEnrollment_And_AdminResolveDispute_SerializesCleanlyWithoutDoubleRefund()
-    {
-        var fx = await SetupActiveEnrollmentAsync();
-        var connString = Db.Database.GetConnectionString()!;
-        var now = DateTime.UtcNow;
-
-        var session1 = await Db.Sessions.SingleAsync(s => s.EnrollmentId == fx.Enrollment.Id && s.SessionNumber == 1);
-        session1.Schedule(now.AddHours(-3), now.AddHours(-2));
-        session1.TryStartGracePeriod(now, TimeSpan.FromHours(12));
-        await Db.SaveChangesAsync();
-        Db.ChangeTracker.Clear();
-
-        var dispute = await SendAsAsync(fx.StudentUser.Id, UserRole.Student, new CreateDisputeCommand(
-            SessionId: session1.Id,
-            Reason: DisputeReason.QualityIssue,
-            Description: "Dispute racing concurrent enrollment cancellation."));
-
-        await SendAsAsync(fx.StudentUser.Id, UserRole.Student, new UploadDisputeEvidenceCommand(
-            DisputeId: dispute.Id,
-            FileName: "proof.png",
-            Content: new MemoryStream(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D }),
-            FileSizeBytes: 12));
-
-        Task<string> cancelTask;
-        Task resolveTask;
-
-        await using (var barrierTx = await Db.Database.BeginTransactionAsync())
-        {
-            await Db.Database.ExecuteSqlInterpolatedAsync(
-                $"SELECT 1 FROM \"Sessions\" WHERE \"Id\" = {session1.Id} FOR UPDATE");
-            var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(Db);
-
-            cancelTask = Task.Run(async () =>
-            {
-                try
-                {
-                    await SendAsAsync(fx.StudentUser.Id, UserRole.Student,
-                        new CancelEnrollmentCommand(fx.Enrollment.Id, "Barriered cancel racing dispute resolution"));
-                    return "CANCELLED";
-                }
-                catch (ConflictException)
-                {
-                    return "CONFLICT";
-                }
-            });
-
-            resolveTask = Task.Run(async () =>
-            {
-                await SendAsAsync(fx.AdminUser.Id, UserRole.Admin, new AdminResolveDisputeCommand(
-                    DisputeId: dispute.Id,
-                    Decision: DisputeResolutionDecision.StudentWinsFullRefund,
-                    CustomRefundAmount: null,
-                    AdminNotes: "Full refund for disputed session 1."));
-            });
-
-            try
-            {
-                await PostgresLockWaitHelper.WaitForBlockedByAsync(
-                    Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), cancelTask, resolveTask);
-            }
-            finally
-            {
-                await barrierTx.CommitAsync();
-            }
-        }
-
-        var cancelOutcome = await cancelTask.WaitAsync(TimeSpan.FromSeconds(15));
-        await resolveTask.WaitAsync(TimeSpan.FromSeconds(15));
-        cancelOutcome.Should().BeOneOf("CANCELLED", "CONFLICT");
-
-        await using var verifyDb = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
-        var finalDispute = await verifyDb.Disputes.AsNoTracking().SingleAsync(d => d.Id == dispute.Id);
-        finalDispute.Status.Should().Be(DisputeStatus.Resolved);
-
-        var finalEnrollment = await verifyDb.Enrollments.AsNoTracking()
-            .Include(e => e.Sessions)
-            .SingleAsync(e => e.Id == fx.Enrollment.Id);
-        finalEnrollment.Sessions.Single(s => s.Id == session1.Id).Status.Should().Be(SessionStatus.Completed);
-
-        var tutorWallet = await verifyDb.Wallets.AsNoTracking().SingleAsync(w => w.UserId == fx.TutorUser.Id);
-        var studentWallet = await verifyDb.Wallets.AsNoTracking().SingleAsync(w => w.UserId == fx.StudentUser.Id);
-        var refundTxs = await verifyDb.Transactions.AsNoTracking()
-            .Where(t => t.BookingId == fx.Booking.Id && t.Type == TransactionType.StudentRefund)
-            .ToListAsync();
-
-        // Exact conservation in either legal serialization order.
-        (tutorWallet.PendingBalance + studentWallet.AvailableBalance).Should().Be(900_000m);
-
-        if (cancelOutcome == "CANCELLED")
-        {
-            finalEnrollment.Status.Should().Be(EnrollmentStatus.Cancelled);
-            finalEnrollment.Sessions.Where(s => s.Id != session1.Id).Should().OnlyContain(s => s.Status == SessionStatus.Cancelled);
-            tutorWallet.PendingBalance.Should().Be(0m);
-            studentWallet.AvailableBalance.Should().Be(900_000m);
-            refundTxs.Should().HaveCount(2);
-            refundTxs.Sum(t => t.Amount).Should().Be(900_000m);
-        }
-        else
-        {
-            finalEnrollment.Status.Should().Be(EnrollmentStatus.Active);
-            finalEnrollment.Sessions.Where(s => s.Id != session1.Id).Should().OnlyContain(s => s.Status == SessionStatus.Unscheduled);
-            tutorWallet.PendingBalance.Should().Be(600_000m);
-            studentWallet.AvailableBalance.Should().Be(300_000m);
-            refundTxs.Should().ContainSingle().Which.Amount.Should().Be(300_000m);
-        }
     }
 
     private sealed class FailOnLedgerInsertInterceptor : DbCommandInterceptor

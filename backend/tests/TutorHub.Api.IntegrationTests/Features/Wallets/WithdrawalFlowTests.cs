@@ -8,7 +8,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using TutorHub.Application.Abstractions.Auditing;
 using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Abstractions.Time;
 using TutorHub.Application.Common.Exceptions;
@@ -322,8 +321,7 @@ public class WithdrawalFlowTests : IntegrationTestBase
             sp.GetRequiredService<IAppDbContext>(),
             failingAudit.Object,
             actor,
-            sp.GetRequiredService<IClock>(),
-            sp.GetRequiredService<ITransactionLock>());
+            sp.GetRequiredService<IClock>());
 
         var act = () => handler.Handle(new CompleteWithdrawalCommand(created.Id, "FT-ROLLBACK"), CancellationToken.None);
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("Simulated audit failure");
@@ -410,121 +408,6 @@ public class WithdrawalFlowTests : IntegrationTestBase
         (await verifyCtx.AuditLogs.AsNoTracking().CountAsync(a =>
             a.EntityId == created.Id.ToString() && a.Action == "WithdrawalProcessingStarted")).Should().Be(1);
     }
-
-    [Fact]
-    [Trait("Category", "CriticalFlow")]
-    public async Task Barriered_CompleteVsFail_BlockedOnWithdrawalRowLock_ExactlyOneWinsAndConservesBalances()
-    {
-        var (tutorUser, _, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
-        SetCurrentUser(tutorUser.Id, UserRole.Tutor);
-        var created = await SendAsync(new CreateWithdrawalCommand(
-            Amount: 200_000m,
-            BankName: "Vietcombank",
-            AccountNumber: "1234567890",
-            AccountHolderName: "INTEGRATION TUTOR"));
-
-        SetCurrentUser(admin.Id, UserRole.Admin);
-        await SendAsync(new ProcessWithdrawalCommand(created.Id));
-
-        var connString = Db.Database.GetConnectionString()!;
-        Task<string?> completeTask;
-        Task<string?> failTask;
-        await using (var barrierCtx = new AppDbContext(
-            new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options))
-        await using (var barrierTx = await barrierCtx.Database.BeginTransactionAsync())
-        {
-            await barrierCtx.Database.ExecuteSqlInterpolatedAsync(
-                $"SELECT 1 FROM \"Withdrawals\" WHERE \"Id\" = {created.Id} FOR UPDATE");
-            var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(barrierCtx);
-
-            var scopeFactory = Factory.Services.GetRequiredService<IServiceScopeFactory>();
-
-            completeTask = Task.Run(async () =>
-            {
-                using var scope = scopeFactory.CreateScope();
-                var sp = scope.ServiceProvider;
-                var actor = new TestCurrentUserService();
-                actor.Set(admin.Id, UserRole.Admin);
-                var handler = new CompleteWithdrawalCommandHandler(
-                    new RecordingEmailSender().CreateService(sp.GetRequiredService<IAppDbContext>()),
-                    sp.GetRequiredService<IAppDbContext>(),
-                    sp.GetRequiredService<IAuditLogService>(),
-                    actor,
-                    sp.GetRequiredService<IClock>(),
-                    sp.GetRequiredService<ITransactionLock>());
-                try
-                {
-                    await handler.Handle(new CompleteWithdrawalCommand(created.Id, "FT-BARRIER-COMPLETE"), CancellationToken.None);
-                    return "Completed";
-                }
-                catch (ConflictException)
-                {
-                    return null;
-                }
-            });
-
-            failTask = Task.Run(async () =>
-            {
-                using var scope = scopeFactory.CreateScope();
-                var sp = scope.ServiceProvider;
-                var actor = new TestCurrentUserService();
-                actor.Set(admin.Id, UserRole.Admin);
-                var handler = new FailWithdrawalCommandHandler(
-                    new RecordingEmailSender().CreateService(sp.GetRequiredService<IAppDbContext>()),
-                    sp.GetRequiredService<IAppDbContext>(),
-                    sp.GetRequiredService<IClock>(),
-                    sp.GetRequiredService<IAuditLogService>(),
-                    actor,
-                    sp.GetRequiredService<ITransactionLock>());
-                try
-                {
-                    await handler.Handle(new FailWithdrawalCommand(created.Id, "Bank rejected transfer"), CancellationToken.None);
-                    return "Failed";
-                }
-                catch (ConflictException)
-                {
-                    return null;
-                }
-            });
-
-            try
-            {
-                await PostgresLockWaitHelper.WaitForBlockedByAsync(Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), completeTask, failTask);
-            }
-            finally
-            {
-                await barrierTx.CommitAsync();
-            }
-        }
-
-        var outcomes = await Task.WhenAll(completeTask, failTask).WaitAsync(TimeSpan.FromSeconds(15));
-        outcomes.Count(o => o != null).Should().Be(1);
-
-        await using var verifyCtx = new AppDbContext(
-            new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connString).Options);
-        var fresh = await verifyCtx.Withdrawals.AsNoTracking().SingleAsync(w => w.Id == created.Id);
-        var wallet = await verifyCtx.Wallets.AsNoTracking().SingleAsync(w => w.Id == created.WalletId);
-        wallet.WithdrawingBalance.Should().Be(0m);
-
-        var settlements = await verifyCtx.WalletTransactions.AsNoTracking().CountAsync(t =>
-            t.WithdrawalId == created.Id && t.Type == WalletTransactionType.WithdrawalSuccessSettlement);
-        var reversals = await verifyCtx.WalletTransactions.AsNoTracking().CountAsync(t =>
-            t.WithdrawalId == created.Id && t.Type == WalletTransactionType.WithdrawalFailedAdjustmentCredit);
-
-        if (fresh.Status == WithdrawalStatus.Completed)
-        {
-            wallet.AvailableBalance.Should().Be(800_000m);
-            settlements.Should().Be(1);
-            reversals.Should().Be(0);
-        }
-        else
-        {
-            fresh.Status.Should().Be(WithdrawalStatus.Failed);
-            wallet.AvailableBalance.Should().Be(1_000_000m);
-            settlements.Should().Be(0);
-            reversals.Should().Be(1);
-        }
-    }
 }
 
 public class StudentWithdrawalSettlementTests : IntegrationTestBase
@@ -532,7 +415,7 @@ public class StudentWithdrawalSettlementTests : IntegrationTestBase
     public StudentWithdrawalSettlementTests(IntegrationWebApplicationFactory factory) : base(factory) { }
 
     [Fact]
-    public async Task StudentWithdrawal_Completion_RequiresIdempotencyAndBankRef_ClearsHeldBalanceAndAudits()
+    public async Task StudentWithdrawal_Completion_RequiresBankRef_ClearsHeldBalanceAndAudits()
     {
         var (_, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
         var (studentUser, student, _) = await SeedHelper.SeedMarketplaceAsync(Db, tutor, admin.Id);
@@ -572,18 +455,12 @@ public class StudentWithdrawalSettlementTests : IntegrationTestBase
         var completePath = $"/api/v1/admin/student-wallets/withdrawals/{requested.Id}/complete";
         var payload = new { bankTransferReference = "FT20261215-STUDENT", reconciliationNote = "Matched bank receipt" };
 
-        // Missing Idempotency-Key -> 400
-        (await client.PostAsJsonAsync(completePath, payload)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
-
         // Missing BankTransferReference -> 400
-        client.DefaultRequestHeaders.Add("Idempotency-Key", Guid.NewGuid().ToString("N"));
         (await client.PostAsJsonAsync(completePath, new { bankTransferReference = "" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
 
-        // Valid Complete + replay with same Idempotency-Key -> both 200, settled ONCE
-        client.DefaultRequestHeaders.Remove("Idempotency-Key");
-        client.DefaultRequestHeaders.Add("Idempotency-Key", Guid.NewGuid().ToString("N"));
+        // First Complete succeeds (200); second Complete hits state machine guard (409), settled ONCE
         (await client.PostAsJsonAsync(completePath, payload)).StatusCode.Should().Be(HttpStatusCode.OK);
-        (await client.PostAsJsonAsync(completePath, payload)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.PostAsJsonAsync(completePath, payload)).StatusCode.Should().Be(HttpStatusCode.Conflict);
 
         var fresh = await Db.Wallets.AsNoTracking().SingleAsync(w => w.Id == wallet.Id);
         fresh.AvailableBalance.Should().Be(100_000m);

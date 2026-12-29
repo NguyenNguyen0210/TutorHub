@@ -7,7 +7,7 @@ namespace TutorHub.ArchitectureTests;
 public class PaymentRouteTests
 {
     [Fact]
-    public void Controllers_ExposeVnPayIpn_WithoutPaymentSimulator()
+    public void Controllers_ExposeVnPayIpn_WithoutPaymentSimulatorOrIdempotencyOutcome()
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -19,5 +19,6 @@ public class PaymentRouteTests
 
         routes.Should().Contain("api/v1/payments/vnpay/ipn");
         routes.Should().NotContain("api/v1/dev/payments/simulate-ipn");
+        routes.Should().NotContain("api/v1/idempotency/outcome");
     }
 }

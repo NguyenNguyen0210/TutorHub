@@ -573,7 +573,7 @@ public class ConversationPipelineIntegrationTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task SendMessageHttp_RequiresIdempotencyKey_ReplaysIdenticalRetry_AndRejectsMismatch()
+    public async Task SendMessageHttp_SucceedsWithoutIdempotencyKey_AndKeepsAttachmentSchemaDropped()
     {
         var (tutorUser, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
         var (studentUser, _, _) = await SeedHelper.SeedMarketplaceAsync(Db, tutor, admin.Id);
@@ -587,47 +587,22 @@ public class ConversationPipelineIntegrationTests : IntegrationTestBase
 
         var endpoint = $"/api/v1/conversations/{conv.Id}/messages";
 
-        // 1. Missing Idempotency-Key header is rejected with 400 Bad Request.
-        var missingKeyResp = await client.PostAsJsonAsync(endpoint, new { content = "No key" });
-        missingKeyResp.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-
-        // 2. First request with Idempotency-Key creates 1 message.
-        var key = $"msg-{Guid.NewGuid()}";
-        using var req1 = new HttpRequestMessage(HttpMethod.Post, endpoint)
-        {
-            Content = JsonContent.Create(new { content = "Idempotent hello" })
-        };
-        req1.Headers.Add("Idempotency-Key", key);
-        var resp1 = await client.SendAsync(req1);
+        // 1. Sending without Idempotency-Key succeeds with 200 OK.
+        var resp1 = await client.PostAsJsonAsync(endpoint, new { content = "Hello without key" });
         resp1.StatusCode.Should().Be(HttpStatusCode.OK);
+        resp1.Headers.Contains("Idempotency-Replay").Should().BeFalse();
         using var doc1 = JsonDocument.Parse(await resp1.Content.ReadAsStringAsync());
         var firstMessageId = doc1.RootElement.GetProperty("data").GetProperty("id").GetGuid();
 
-        // 3. Exact retry with same Idempotency-Key replays cached 200 response without inserting a second message.
-        using var req2 = new HttpRequestMessage(HttpMethod.Post, endpoint)
-        {
-            Content = JsonContent.Create(new { content = "Idempotent hello" })
-        };
-        req2.Headers.Add("Idempotency-Key", key);
-        var resp2 = await client.SendAsync(req2);
+        // 2. Subsequent message with identical content creates a distinct message normally.
+        var resp2 = await client.PostAsJsonAsync(endpoint, new { content = "Hello without key" });
         resp2.StatusCode.Should().Be(HttpStatusCode.OK);
-        resp2.Headers.TryGetValues("Idempotency-Replay", out var replayHeader).Should().BeTrue();
-        replayHeader.Should().Contain("true");
         using var doc2 = JsonDocument.Parse(await resp2.Content.ReadAsStringAsync());
-        doc2.RootElement.GetProperty("data").GetProperty("id").GetGuid().Should().Be(firstMessageId);
+        doc2.RootElement.GetProperty("data").GetProperty("id").GetGuid().Should().NotBe(firstMessageId);
 
-        (await Db.Messages.AsNoTracking().CountAsync(m => m.ConversationId == conv.Id)).Should().Be(1);
+        (await Db.Messages.AsNoTracking().CountAsync(m => m.ConversationId == conv.Id)).Should().Be(2);
 
-        // 4. Reusing same Idempotency-Key with a different payload returns 422 Unprocessable Entity.
-        using var req3 = new HttpRequestMessage(HttpMethod.Post, endpoint)
-        {
-            Content = JsonContent.Create(new { content = "Different text" })
-        };
-        req3.Headers.Add("Idempotency-Key", key);
-        var resp3 = await client.SendAsync(req3);
-        resp3.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
-
-        // 5. EF Core model snapshot has no pending model changes and legacy attachment schema is dropped.
+        // 3. EF Core model snapshot has no pending model changes and legacy attachment schema is dropped.
         Db.Database.HasPendingModelChanges().Should().BeFalse();
         var attachmentTable = await Db.Database
             .SqlQueryRaw<string>(@"SELECT COALESCE(to_regclass('public.""ConversationAttachments""')::text, '') AS ""Value""")

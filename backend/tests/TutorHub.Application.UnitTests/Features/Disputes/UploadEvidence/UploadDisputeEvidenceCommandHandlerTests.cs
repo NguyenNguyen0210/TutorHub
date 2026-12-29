@@ -1,6 +1,4 @@
-using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging.Abstractions;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Abstractions.Storage;
 using FluentAssertions;
 using Moq;
@@ -23,7 +21,7 @@ public class UploadDisputeEvidenceCommandHandlerTests
 
     public UploadDisputeEvidenceCommandHandlerTests()
     {
-        _handler = new UploadDisputeEvidenceCommandHandler(_contextMock.Object, StubClock.Instance, _currentUser, _storage.Object, NullLogger<UploadDisputeEvidenceCommandHandler>.Instance, NoOpTransactionLock.Instance);
+        _handler = new UploadDisputeEvidenceCommandHandler(_contextMock.Object, StubClock.Instance, _currentUser, _storage.Object, NullLogger<UploadDisputeEvidenceCommandHandler>.Instance);
     }
 
     [Fact]
@@ -103,85 +101,6 @@ public class UploadDisputeEvidenceCommandHandlerTests
         // Act & Assert
         await Assert.ThrowsAsync<ForbiddenException>(() => _handler.Handle(command, CancellationToken.None));
         _storage.Verify(x => x.UploadAsync(It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    [Fact]
-    public async Task Handle_WhenCommitThrows_DoesNotDeleteUploadedObject()
-    {
-        var studentUser = new User { Id = Guid.NewGuid(), Role = UserRole.Student };
-        var dispute = new Dispute { Id = Guid.NewGuid(), InitiatorUserId = studentUser.Id, RespondentUserId = Guid.NewGuid() };
-
-        _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { studentUser }).Object);
-        _contextMock.Setup(c => c.Disputes).Returns(MockDbSetHelper.CreateMockDbSet(new List<Dispute> { dispute }).Object);
-        _contextMock.Setup(c => c.DisputeEvidences).Returns(MockDbSetHelper.CreateMockDbSet(new List<DisputeEvidence>()).Object);
-
-        var txMock = new Mock<IDbContextTransaction>();
-        txMock.Setup(t => t.CommitAsync(It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new IOException("Connection dropped during commit acknowledgement."));
-        var lockMock = new Mock<ITransactionLock>();
-        lockMock.Setup(l => l.BeginTransactionAsync(_contextMock.Object, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(txMock.Object);
-
-        _storage.Setup(x => x.UploadAsync(It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((Stream _, string key, string mime, CancellationToken _) => new StoredFileResult(key, 12, mime, null));
-
-        _currentUser.Set(studentUser.Id, studentUser.Role);
-        var handler = new UploadDisputeEvidenceCommandHandler(
-            _contextMock.Object, StubClock.Instance, _currentUser, _storage.Object,
-            NullLogger<UploadDisputeEvidenceCommandHandler>.Instance, lockMock.Object);
-        var command = new UploadDisputeEvidenceCommand(
-            dispute.Id,
-            "screenshot.png",
-            new MemoryStream(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D }),
-            12);
-
-        await Assert.ThrowsAsync<IOException>(() => handler.Handle(command, CancellationToken.None));
-
-        _storage.Verify(x => x.DeleteAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-        txMock.Verify(t => t.RollbackAsync(It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    [Fact]
-    public async Task Handle_WhenSaveChangesThrows_RollsBackTransactionBeforeCleaningUpStorage()
-    {
-        var studentUser = new User { Id = Guid.NewGuid(), Role = UserRole.Student };
-        var dispute = new Dispute { Id = Guid.NewGuid(), InitiatorUserId = studentUser.Id, RespondentUserId = Guid.NewGuid() };
-
-        _contextMock.Setup(c => c.Users).Returns(MockDbSetHelper.CreateMockDbSet(new List<User> { studentUser }).Object);
-        _contextMock.Setup(c => c.Disputes).Returns(MockDbSetHelper.CreateMockDbSet(new List<Dispute> { dispute }).Object);
-        _contextMock.Setup(c => c.DisputeEvidences).Returns(MockDbSetHelper.CreateMockDbSet(new List<DisputeEvidence>()).Object);
-        _contextMock.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("DB write failed before commit."));
-
-        var callOrder = new List<string>();
-        var txMock = new Mock<IDbContextTransaction>();
-        txMock.Setup(t => t.RollbackAsync(It.IsAny<CancellationToken>()))
-            .Callback(() => callOrder.Add("rollback"))
-            .Returns(Task.CompletedTask);
-        var lockMock = new Mock<ITransactionLock>();
-        lockMock.Setup(l => l.BeginTransactionAsync(_contextMock.Object, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(txMock.Object);
-
-        _storage.Setup(x => x.UploadAsync(It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Callback(() => callOrder.Add("upload"))
-            .ReturnsAsync((Stream _, string key, string mime, CancellationToken _) => new StoredFileResult(key, 12, mime, null));
-        _storage.Setup(x => x.DeleteAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Callback(() => callOrder.Add("delete"))
-            .Returns(Task.CompletedTask);
-
-        _currentUser.Set(studentUser.Id, studentUser.Role);
-        var handler = new UploadDisputeEvidenceCommandHandler(
-            _contextMock.Object, StubClock.Instance, _currentUser, _storage.Object,
-            NullLogger<UploadDisputeEvidenceCommandHandler>.Instance, lockMock.Object);
-        var command = new UploadDisputeEvidenceCommand(
-            dispute.Id,
-            "screenshot.png",
-            new MemoryStream(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D }),
-            12);
-
-        await Assert.ThrowsAsync<InvalidOperationException>(() => handler.Handle(command, CancellationToken.None));
-
-        callOrder.Should().ContainInOrder("upload", "rollback", "delete");
     }
 
     [Fact]

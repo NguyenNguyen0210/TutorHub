@@ -1,6 +1,5 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Features.Bookings.DTOs;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
@@ -9,7 +8,6 @@ namespace TutorHub.Application.Features.Bookings.CreateBooking;
 
 public class CreateBookingCommandHandler : IRequestHandler<CreateBookingCommand, BookingDto>
 {
-    private readonly ITransactionLock _transactionLock;
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly ICurrentUserService _currentUserService;
@@ -17,10 +15,8 @@ public class CreateBookingCommandHandler : IRequestHandler<CreateBookingCommand,
     public CreateBookingCommandHandler(
         IAppDbContext context,
         IClock clock,
-        ICurrentUserService currentUserService,
-        ITransactionLock transactionLock)
+        ICurrentUserService currentUserService)
     {
-        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
         _context = context;
         _clock = clock;
         _currentUserService = currentUserService;
@@ -31,25 +27,10 @@ public class CreateBookingCommandHandler : IRequestHandler<CreateBookingCommand,
         var userId = _currentUserService.UserIdOrThrow();
 
         // 1. Load or lazily create StudentProfile (legacy compatibility).
-        // On PostgreSQL, persist the profile before acquiring the StudentProfiles row lock so
-        // concurrent requests for a legacy account converge on the same committed StudentProfile.Id
-        // via the IX_StudentProfiles_UserId unique constraint.
         var student = await GetOrCreateStudentProfileAsync(userId, cancellationToken);
+        var now = _clock.UtcNow;
 
-        await using var transaction = await _transactionLock.BeginTransactionAsync(_context, cancellationToken);
-        // Lock the StudentProfile row so concurrent booking attempts for this student serialize
-        // even when no Holding booking row exists yet (locking an empty Bookings query would not block).
-        await _transactionLock.LockRowAsync(
-            _context,
-            $"SELECT 1 FROM \"StudentProfiles\" WHERE \"Id\" = {student.Id} FOR UPDATE",
-            cancellationToken);
-
-        // Read clock AFTER acquiring the student lock so hold expiry checks use the
-        // actual decision timestamp rather than a stale pre-wait timestamp.
-        var holdCheckNow = _clock.UtcNow;
-
-        // 2. Idempotency (RM13): Return any still-valid holding booking unchanged (never altering
-        // its locked price/terms or extending its expiry even if the service was later paused/repriced).
+        // 2. Reuse any still-valid holding booking unchanged (RM13).
         var existingHolding = await _context.Bookings
             .AsNoTracking()
             .Include(b => b.TutorProfile).ThenInclude(t => t.User)
@@ -58,30 +39,14 @@ public class CreateBookingCommandHandler : IRequestHandler<CreateBookingCommand,
                                    && b.ServiceId == request.ServiceId
                                    && b.Status == BookingStatus.Holding
                                    && b.HoldingExpiresAt.HasValue
-                                   && b.HoldingExpiresAt.Value > holdCheckNow, cancellationToken);
+                                   && b.HoldingExpiresAt.Value > now, cancellationToken);
         if (existingHolding != null)
         {
-            if (_context.CurrentRequest is { } existingRequest)
-            {
-                existingRequest.ResultId = existingHolding.Id;
-                await _context.SaveChangesAsync(cancellationToken);
-            }
-            if (transaction != null)
-                await transaction.CommitAsync(cancellationToken);
             existingHolding.StudentProfile = student;
             return BookingMapper.ToDto(existingHolding, transaction: null);
         }
 
-        // 3. For a new booking, take a shared row lock on Services (global order: StudentProfiles -> Services).
-        // FOR SHARE conflicts with PauseService/UpdateService/AdminForceUnpublish UPDATEs without blocking
-        // other students booking the same service concurrently.
-        await _transactionLock.LockRowAsync(
-            _context,
-            $"SELECT 1 FROM \"Services\" WHERE \"Id\" = {request.ServiceId} FOR SHARE",
-            cancellationToken);
-
-        // Load fresh, non-tracked service and eligibility data after both locks are held
-        // so we never reuse a stale entity from EF Core's ChangeTracker.
+        // 3. Load service and eligibility data.
         var service = await _context.Services
             .AsNoTracking()
             .Include(s => s.TutorProfile).ThenInclude(t => t.User)
@@ -134,11 +99,7 @@ public class CreateBookingCommandHandler : IRequestHandler<CreateBookingCommand,
             throw new BadRequestException("Tutors cannot book their own services.");
         }
 
-        // Read clock again AFTER the final lock wait (Services FOR SHARE) so the new booking
-        // receives a full 15-minute hold from creation time rather than a pre-wait timestamp.
-        var now = _clock.UtcNow;
-
-        // 5. Pure Service Checkout Holding Snapshot (15m expiration lock)
+        // 5. Pure Service Checkout Holding Snapshot (15m hold)
         var booking = new Booking
         {
             Id = Guid.NewGuid(),
@@ -154,10 +115,7 @@ public class CreateBookingCommandHandler : IRequestHandler<CreateBookingCommand,
         };
 
         _context.Bookings.Add(booking);
-        if (_context.CurrentRequest is { } intent) intent.ResultId = booking.Id;
         await _context.SaveChangesAsync(cancellationToken);
-        if (transaction != null)
-            await transaction.CommitAsync(cancellationToken);
 
         // Attach non-tracked navs after SaveChanges so EF never attempts to re-insert them.
         booking.StudentProfile = student;
@@ -190,11 +148,6 @@ public class CreateBookingCommandHandler : IRequestHandler<CreateBookingCommand,
             User = user
         };
         _context.StudentProfiles.Add(student);
-
-        if (!_transactionLock.IsPostgres(_context))
-        {
-            return student;
-        }
 
         try
         {
