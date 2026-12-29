@@ -2,7 +2,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Abstractions.Time;
 using TutorHub.Application.Common.Notifications;
@@ -73,14 +72,8 @@ public sealed class SessionReminderJob(
     {
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<IAppDbContext>();
-        var locks = scope.ServiceProvider.GetRequiredService<ITransactionLock>();
         var notifications = scope.ServiceProvider.GetRequiredService<NotificationService>();
 
-        await using var tx = await locks.BeginTransactionAsync(db, cancellationToken)
-            ?? throw new InvalidOperationException("Reminder processing requires a transaction.");
-        // Lock only the parent Session: every reminder mutation (schedule, reschedule, cancel,
-        // dispute, grace period, payout, and reminder delivery) coordinates through Sessions.Id.
-        await locks.LockRowAsync(db, $"SELECT 1 FROM \"Sessions\" WHERE \"Id\" = {sessionId} FOR UPDATE", cancellationToken);
         var item = await db.Reminders
             .Where(r => r.Id == id && r.SessionId == sessionId && r.Status == ReminderStatus.Pending)
             .Select(r => new
@@ -119,7 +112,6 @@ public sealed class SessionReminderJob(
         }
 
         await db.SaveChangesAsync(cancellationToken);
-        await tx.CommitAsync(cancellationToken);
         await notifications.SendAsync(messages, cancellationToken);
     }
 }

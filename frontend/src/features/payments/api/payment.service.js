@@ -6,7 +6,6 @@
  * - GET  /payments/vnpay/return      → PaymentResultDto (read-only verification)
  */
 import { api } from '../../../shared/api/api.js';
-import { idempotencyHeaders } from '../../../shared/api/idempotency.js';
 
 function normalizeRedirect(raw = {}) {
   return {
@@ -28,9 +27,8 @@ export const paymentService = {
   /**
    * POST /payments/vnpay/create-url → PaymentRedirectDto
    */
-  async createVnPayUrl(bookingId, idempotencyKey = null) {
-    const headers = idempotencyHeaders(idempotencyKey);
-    const res = await api.post('/payments/vnpay/create-url', { bookingId }, { headers, errorPresentation: 'local' });
+  async createVnPayUrl(bookingId) {
+    const res = await api.post('/payments/vnpay/create-url', { bookingId }, { errorPresentation: 'local' });
     return normalizeRedirect(res);
   },
 

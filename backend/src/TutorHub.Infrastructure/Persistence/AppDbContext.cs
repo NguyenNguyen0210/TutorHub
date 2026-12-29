@@ -59,8 +59,6 @@ public class AppDbContext : DbContext, IAppDbContext
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<LearningRecord> LearningRecords => Set<LearningRecord>();
     public DbSet<ExternalLogin> ExternalLogins => Set<ExternalLogin>();
-    public IdempotencyRecord? CurrentRequest { get; set; }
-    public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
 
     public override int SaveChanges()
     {

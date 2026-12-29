@@ -6,9 +6,7 @@ import { userFacingError } from '@/shared/utils/userFacingError';
 import chatService from '@/features/conversations/api/chat.service';
 import { useMarkConversationRead } from '@/features/conversations/hooks/useMarkConversationRead';
 import {
-  getOrCreateDraftIdempotencyKey,
   includeActiveConversation,
-  shouldKeepSendIdempotencyKey,
   sortMessages,
   upsertMessageInChatCache,
 } from '@/features/conversations/utils/chatInbox';
@@ -51,7 +49,6 @@ export default function Messages() {
 
   const scrollToBottomRef = useRef(true);
   const currentConversationRef = useRef(activeConversationId);
-  const sendIdempotencyKeysRef = useRef(new Map());
   const sendingRef = useRef(false);
   const triggeredContactRef = useRef(null);
 
@@ -111,10 +108,6 @@ export default function Messages() {
     const timer = window.setTimeout(() => setDebouncedSearch(trimmed), SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
   }, [search]);
-
-  useEffect(() => {
-    sendIdempotencyKeysRef.current.clear();
-  }, [currentUserId]);
 
   const conversationQuery = useInfiniteQuery({
     queryKey: conversationKey,
@@ -199,15 +192,8 @@ export default function Messages() {
   });
 
   const sendMutation = useMutation({
-    mutationFn: ({ conversationId, content, idempotencyKey }) => (
-      chatService.sendMessage(conversationId, content, { idempotencyKey })
-    ),
-    onSuccess: (message, { ownerId, conversationId, draft, idempotencyKey }) => {
-      const scopeKey = `${ownerId}:${conversationId}`;
-      if (sendIdempotencyKeysRef.current.get(scopeKey)?.key === idempotencyKey) {
-        sendIdempotencyKeysRef.current.delete(scopeKey);
-      }
-
+    mutationFn: ({ conversationId, content }) => chatService.sendMessage(conversationId, content),
+    onSuccess: (message, { ownerId, conversationId, draft }) => {
       const latestUserId = useAuthStore.getState().user?.id || useAuthStore.getState().user?.userId;
       if (latestUserId !== ownerId) return;
 
@@ -219,11 +205,7 @@ export default function Messages() {
       setDrafts((prev) => (prev[conversationId] === draft ? { ...prev, [conversationId]: '' } : prev));
       setSendErrors((prev) => ({ ...prev, [conversationId]: null }));
     },
-    onError: (err, { ownerId, conversationId, idempotencyKey }) => {
-      const scopeKey = `${ownerId}:${conversationId}`;
-      if (!shouldKeepSendIdempotencyKey(err) && sendIdempotencyKeysRef.current.get(scopeKey)?.key === idempotencyKey) {
-        sendIdempotencyKeysRef.current.delete(scopeKey);
-      }
+    onError: (err, { conversationId }) => {
       setSendErrors((prev) => ({
         ...prev,
         [conversationId]: userFacingError(err, 'Chưa gửi được tin nhắn. Vui lòng thử lại.'),
@@ -245,17 +227,11 @@ export default function Messages() {
     sendingRef.current = true;
     scrollToBottomRef.current = true;
     const trimmedContent = draft.trim();
-    const idempotencyKey = getOrCreateDraftIdempotencyKey(sendIdempotencyKeysRef.current, {
-      ownerId: currentUserId,
-      conversationId: activeConversationId,
-      content: trimmedContent,
-    });
     sendMutation.mutate({
       ownerId: currentUserId,
       conversationId: activeConversationId,
       content: trimmedContent,
       draft,
-      idempotencyKey,
     });
   };
 

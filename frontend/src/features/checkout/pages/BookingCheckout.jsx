@@ -1,8 +1,6 @@
-import { requirePaymentRedirect } from '@/shared/api/financialRecovery';
 import { userFacingError } from '@/shared/utils/userFacingError';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useFinancialRequest } from '@/shared/hooks/useIdempotencyKey';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { cn } from '@/shared/lib/cn';
 import { useAuthStore } from '@/features/auth/store/authStore';
@@ -32,7 +30,6 @@ export default function BookingCheckout() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const userId = useAuthStore((s) => s.user?.id ?? s.user?.userId ?? null);
-  const runFinancial = useFinancialRequest();
 
   const [selectedMethod, setSelectedMethod] = useState('vnpay');
   const [paymentError, setPaymentError] = useState(null);
@@ -98,13 +95,13 @@ export default function BookingCheckout() {
   }, [booking, navigate, toast]);
 
   const walletPayMutation = useMutation({
-    mutationFn: ({ bookingId, key }) => studentWalletService.payBookingFromWallet(bookingId, key),
+    mutationFn: (bookingId) => studentWalletService.payBookingFromWallet(bookingId),
     networkMode: 'always',
     retry: false,
   });
 
   const vnpayMutation = useMutation({
-    mutationFn: ({ bookingId, key }) => paymentService.createVnPayUrl(bookingId, key),
+    mutationFn: (bookingId) => paymentService.createVnPayUrl(bookingId),
     networkMode: 'always',
     retry: false,
   });
@@ -179,8 +176,7 @@ export default function BookingCheckout() {
     try {
       setPaymentError(null);
 
-      await runFinancial(`booking:${booking.id}`, 'wallet',
-        key => walletPayMutation.mutateAsync({ bookingId: booking.id, key }), `/payments/${booking.id}/wallet`);
+      await walletPayMutation.mutateAsync(booking.id);
       handledPaidRef.current = true;
       await invalidateAfterBookingPaid(queryClient, ownerId, booking.id, { includeWalletBalance: true });
       toast.success("Thanh toán thành công từ Ví học viên! Hợp đồng đã được kích hoạt.");
@@ -203,8 +199,10 @@ export default function BookingCheckout() {
     try {
       setPaymentError(null);
 
-      const redirect = await runFinancial(`booking:${booking.id}`, 'vnpay',
-        key => vnpayMutation.mutateAsync({ bookingId: booking.id, key }).then(requirePaymentRedirect), '/payments/vnpay/create-url');
+      const redirect = await vnpayMutation.mutateAsync(booking.id);
+      if (!redirect?.paymentUrl) {
+        throw new Error('Không tạo được đường dẫn thanh toán VNPAY.');
+      }
       window.location.href = redirect.paymentUrl;
     } catch (err) {
       setPaymentError(userFacingError(err, "Không tạo được đường dẫn thanh toán VNPAY."));

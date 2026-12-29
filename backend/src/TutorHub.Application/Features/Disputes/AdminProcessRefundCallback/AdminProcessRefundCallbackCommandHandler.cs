@@ -39,8 +39,7 @@ public class AdminProcessRefundCallbackCommandHandler : IRequestHandler<AdminPro
         try
         {
             var refundTx = await _context.Transactions
-                .FromSqlInterpolated($"SELECT * FROM \"Transactions\" WHERE \"Id\" = {request.RefundTransactionId} FOR UPDATE")
-                .FirstOrDefaultAsync(cancellationToken);
+                .FirstOrDefaultAsync(t => t.Id == request.RefundTransactionId, cancellationToken);
 
             if (refundTx == null)
             {

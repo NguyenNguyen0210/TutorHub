@@ -1,7 +1,5 @@
 import { userFacingError } from '@/shared/utils/userFacingError';
 import React, { useState, useEffect, useRef } from 'react';
-import { useFinancialRequest } from '@/shared/hooks/useIdempotencyKey';
-import { requirePaymentRedirect } from '@/shared/api/financialRecovery';
 import { Link } from 'react-router-dom';
 import { cn } from '@/shared/lib/cn';
 import studentWalletService from '@/features/student-wallets/api/studentWallet.service';
@@ -23,7 +21,6 @@ const PRESET_AMOUNTS = [100000, 200000, 500000, 1000000, 2000000, 5000000];
  */
 export default function StudentWalletTopUp() {
   const toast = useToast();
-  const runFinancial = useFinancialRequest();
 
   const [topUpAmount, setTopUpAmount] = useState(200000);
   const [customTopUpInput, setCustomTopUpInput] = useState('');
@@ -47,9 +44,10 @@ export default function StudentWalletTopUp() {
     submittingRef.current = true;
     try {
       setSubmitting(true);
-      const res = await runFinancial('student-top-up', finalAmount,
-        key => studentWalletService.createVnPayTopUp({ amount: finalAmount }, key).then(requirePaymentRedirect),
-        '/wallets/me/top-up/vnpay');
+      const res = await studentWalletService.createVnPayTopUp({ amount: finalAmount });
+      if (!res?.paymentUrl) {
+        throw new Error('Chưa tạo được yêu cầu nạp tiền. Vui lòng thử lại.');
+      }
       window.location.href = res.paymentUrl;
     } catch (err) {
       toast.error(userFacingError(err, 'Chưa tạo được yêu cầu nạp tiền. Vui lòng thử lại.'));

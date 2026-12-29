@@ -8,7 +8,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Abstractions.Time;
 using TutorHub.Application.Common.Notifications;
@@ -94,10 +93,9 @@ public class AutoPayoutIsolationTests : IntegrationTestBase
             Factory, jwt.GenerateAccessToken(student), timeout.Token);
         await using var tutorTab = closing ? null : await SignalRRealtimeDeliveryTests.TestSignalRClient.ConnectAsync(
             Factory, jwt.GenerateAccessToken(tutor), timeout.Token);
-        var jobs = Enumerable.Range(0, 3).Select(_ =>
-            new SessionReminderJob(scopes, new MutableClock(now), NullLogger<SessionReminderJob>.Instance)).ToList();
-        await Task.WhenAll(jobs.Select(job => job.ProcessDueAsync(CancellationToken.None)));
-        await jobs[0].ProcessDueAsync(CancellationToken.None);
+        var job = new SessionReminderJob(scopes, new MutableClock(now), NullLogger<SessionReminderJob>.Instance);
+        await job.ProcessDueAsync(CancellationToken.None);
+        await job.ProcessDueAsync(CancellationToken.None);
 
         var type = closing ? NotificationTypes.GracePeriodClosingSoon : NotificationTypes.SessionReminderDue;
         var reminders = await Db.Notifications.Where(n => n.Type == type &&
@@ -163,43 +161,6 @@ public class AutoPayoutIsolationTests : IntegrationTestBase
         (await Db.Reminders.SingleAsync(r => r.Id == moved.Id)).Status.Should().Be(ReminderStatus.Cancelled);
         (await Db.Notifications.AnyAsync(n => n.Type == NotificationTypes.SessionReminderDue &&
             (n.UserId == student.Id || n.UserId == tutor.Id))).Should().BeFalse();
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task MissingLock_PreventsGraceTransitionAndPayout(bool expired)
-    {
-        var (_, _, tutor, _, _, sessions) = await SeedPaidEnrollmentAsync();
-        await using var transaction = await Db.Database.BeginTransactionAsync();
-        var session = sessions[0];
-        // Scan only past sessions, not other tests' current bookings.
-        var now = DateTime.UtcNow.AddYears(-1);
-        session.Schedule(now.AddHours(-16), now.AddHours(-15));
-        if (expired)
-            session.TryStartGracePeriod(now.AddHours(-14), TimeSpan.FromHours(12)).Should().BeTrue();
-        await Db.SaveChangesAsync();
-        var expectedStatus = session.Status;
-        var before = await Db.Wallets.AsNoTracking().SingleAsync(w => w.TutorProfileId == tutor.Id);
-        Db.ChangeTracker.Clear();
-
-        using var services = new ServiceCollection()
-            .AddSingleton<IAppDbContext>(Db)
-            .BuildServiceProvider();
-        var job = new SessionPayoutService(services.GetRequiredService<IServiceScopeFactory>(),
-            new MutableClock(now), NullLogger<SessionPayoutService>.Instance);
-
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            job.ProcessDueSessionsAsync(CancellationToken.None));
-        Assert.Contains(nameof(ITransactionLock), error.Message);
-
-        var saved = await Db.Sessions.AsNoTracking().SingleAsync(s => s.Id == session.Id);
-        saved.Status.Should().Be(expectedStatus);
-        saved.IsPayoutReleased.Should().BeFalse();
-        var after = await Db.Wallets.AsNoTracking().SingleAsync(w => w.Id == before.Id);
-        after.AvailableBalance.Should().Be(before.AvailableBalance);
-        after.PendingBalance.Should().Be(before.PendingBalance);
-        (await Db.WalletTransactions.AnyAsync(t => t.ReferenceId == session.Id)).Should().BeFalse();
     }
 
     [Fact]
@@ -372,8 +333,7 @@ public class AutoPayoutIsolationTests : IntegrationTestBase
                 new RecordingEmailSender().CreateService(disputeScope.ServiceProvider.GetRequiredService<IAppDbContext>()),
                 disputeScope.ServiceProvider.GetRequiredService<IAppDbContext>(),
                 beforeDeadlineClock,
-                actor,
-                disputeScope.ServiceProvider.GetRequiredService<ITransactionLock>());
+                actor);
             var created = await disputeHandler.Handle(
                 new CreateDisputeCommand(sessions[1].Id, DisputeReason.Other, "Reported 1 second before 12h deadline"),
                 CancellationToken.None);
@@ -391,8 +351,7 @@ public class AutoPayoutIsolationTests : IntegrationTestBase
                 new RecordingEmailSender().CreateService(disputeScope.ServiceProvider.GetRequiredService<IAppDbContext>()),
                 disputeScope.ServiceProvider.GetRequiredService<IAppDbContext>(),
                 atDeadlineClock,
-                actor,
-                disputeScope.ServiceProvider.GetRequiredService<ITransactionLock>());
+                actor);
 
             var actDispute = () => disputeHandler.Handle(
                 new CreateDisputeCommand(sessions[0].Id, DisputeReason.Other, "Too late dispute at exact deadline"),
@@ -411,87 +370,6 @@ public class AutoPayoutIsolationTests : IntegrationTestBase
         var session1After = await Db.Sessions.AsNoTracking().SingleAsync(s => s.Id == sessions[1].Id);
         session1After.Status.Should().Be(SessionStatus.AwaitingPayout);
         session1After.IsPayoutReleased.Should().BeFalse();
-    }
-
-    [Fact]
-    [Trait("Category", "CriticalFlow")]
-    public async Task Concurrent_CreateDispute_And_AutoPayout_AreMutuallyExclusive()
-    {
-        var (studentUser, _, tutor, _, _, sessions) = await SeedPaidEnrollmentAsync();
-        var session = sessions[0];
-        var graceStart = DateTime.UtcNow.AddHours(-12);
-        session.Schedule(graceStart.AddHours(-2), graceStart.AddHours(-1));
-        session.TryStartGracePeriod(graceStart, TimeSpan.FromHours(12)).Should().BeTrue();
-        await Db.SaveChangesAsync();
-        Db.ChangeTracker.Clear();
-
-        var scopeFactory = Factory.Services.GetRequiredService<IServiceScopeFactory>();
-        var deadline = session.GracePeriodEndsAt!.Value;
-
-        // Race two independent Postgres transactions locking the same Session row:
-        // CreateDispute tries right before deadline while Payout tries at deadline.
-        var reportSucceeded = false;
-        var reportTask = Task.Run(async () =>
-        {
-            using var scope = scopeFactory.CreateScope();
-            var actor = new TestCurrentUserService();
-            actor.Set(studentUser.Id, UserRole.Student);
-            var handler = new CreateDisputeCommandHandler(
-                new RecordingEmailSender().CreateService(scope.ServiceProvider.GetRequiredService<IAppDbContext>()),
-                scope.ServiceProvider.GetRequiredService<IAppDbContext>(),
-                new MutableClock(deadline.AddMilliseconds(-50)),
-                actor,
-                scope.ServiceProvider.GetRequiredService<ITransactionLock>());
-            try
-            {
-                await handler.Handle(
-                    new CreateDisputeCommand(session.Id, DisputeReason.Other, "Concurrent dispute filing before deadline."),
-                    CancellationToken.None);
-                reportSucceeded = true;
-            }
-            catch (Exception ex) when (ex is BadRequestException or ConflictException or InvalidOperationException)
-            {
-                reportSucceeded = false;
-            }
-        });
-
-        var payoutTask = Task.Run(async () =>
-        {
-            var payoutService = new SessionPayoutService(
-                scopeFactory,
-                new MutableClock(deadline.AddSeconds(1)),
-                NullLogger<SessionPayoutService>.Instance);
-            await payoutService.ProcessDueSessionsAsync(CancellationToken.None);
-        });
-
-        await Task.WhenAll(reportTask, payoutTask);
-
-        var finalSession = await Db.Sessions.AsNoTracking().SingleAsync(s => s.Id == session.Id);
-        var payoutCount = await Db.Transactions.AsNoTracking()
-            .CountAsync(t => t.SessionId == session.Id && t.Type == TransactionType.SessionPayoutCredit);
-        var disputeCount = await Db.Disputes.AsNoTracking().CountAsync(d => d.SessionId == session.Id);
-        var tutorWallet = await Db.Wallets.AsNoTracking().SingleAsync(w => w.TutorProfileId == tutor.Id);
-
-        if (reportSucceeded)
-        {
-            // Report acquired lock first -> payout must NOT have released
-            finalSession.Status.Should().Be(SessionStatus.AwaitingPayout);
-            finalSession.HasIssueReport.Should().BeTrue();
-            finalSession.IsPayoutReleased.Should().BeFalse();
-            disputeCount.Should().Be(1);
-            payoutCount.Should().Be(0);
-            tutorWallet.PendingBalance.Should().Be(900_000m);
-        }
-        else
-        {
-            // Payout acquired lock first -> report must NOT have created a dispute
-            finalSession.Status.Should().Be(SessionStatus.Completed);
-            finalSession.IsPayoutReleased.Should().BeTrue();
-            finalSession.HasIssueReport.Should().BeFalse();
-            disputeCount.Should().Be(0);
-            payoutCount.Should().Be(1);
-            tutorWallet.PendingBalance.Should().Be(600_000m);
-        }
     }
 
     [Fact]
@@ -599,9 +477,9 @@ public class AutoPayoutIsolationTests : IntegrationTestBase
 
     [Fact]
     [Trait("Category", "CriticalFlow")]
-    public async Task ConcurrentReminderJobs_BarrieredOnSessionLock_NotifyParticipantsOnce_AndRescheduleOrCancelSuppressesStaleNotice()
+    public async Task ReminderJob_NotifiesParticipantsOnce_AndRescheduleOrCancelSuppressesStaleNotice()
     {
-        // Case 1: Two workers blocked on the same Session FOR UPDATE lock process the due reminder only once.
+        // Case 1: Processing the due reminder notifies participants once and marks Processed.
         var (student, tutor, _, _, _, sessions) = await SeedPaidEnrollmentAsync();
         var session1 = sessions[0];
         var now = DateTime.UtcNow;
@@ -612,31 +490,9 @@ public class AutoPayoutIsolationTests : IntegrationTestBase
         Db.ChangeTracker.Clear();
 
         var scopes = Factory.Services.GetRequiredService<IServiceScopeFactory>();
-        var worker1 = new SessionReminderJob(scopes, new MutableClock(now), NullLogger<SessionReminderJob>.Instance);
-        var worker2 = new SessionReminderJob(scopes, new MutableClock(now), NullLogger<SessionReminderJob>.Instance);
-
-        await using (var barrier = await Db.Database.BeginTransactionAsync())
-        {
-            await Db.Sessions
-                .FromSqlInterpolated($"SELECT * FROM \"Sessions\" WHERE \"Id\" = {session1.Id} FOR UPDATE")
-                .AsNoTracking()
-                .FirstAsync();
-            var barrierPid = await PostgresLockWaitHelper.GetBackendPidAsync(Db);
-
-            var run1 = worker1.ProcessDueAsync(CancellationToken.None);
-            var run2 = worker2.ProcessDueAsync(CancellationToken.None);
-
-            try
-            {
-                await PostgresLockWaitHelper.WaitForBlockedByAsync(Db, barrierPid, minimumWaiters: 2, timeout: TimeSpan.FromSeconds(10), run1, run2);
-            }
-            finally
-            {
-                await barrier.CommitAsync();
-            }
-
-            await Task.WhenAll(run1, run2).WaitAsync(TimeSpan.FromSeconds(15));
-        }
+        var worker = new SessionReminderJob(scopes, new MutableClock(now), NullLogger<SessionReminderJob>.Instance);
+        await worker.ProcessDueAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(15));
+        await worker.ProcessDueAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(15));
 
         var notices = await Db.Notifications.AsNoTracking()
             .Where(n => n.Type == NotificationTypes.SessionReminderDue

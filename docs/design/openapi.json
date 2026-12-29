@@ -828,16 +828,6 @@
               "type": "string",
               "format": "uuid"
             }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "maxLength": 128,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -5125,16 +5115,6 @@
               "type": "string",
               "format": "uuid"
             }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "maxLength": 128,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -6474,16 +6454,6 @@
               "type": "string",
               "format": "uuid"
             }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "maxLength": 128,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -6603,16 +6573,6 @@
             "schema": {
               "type": "string",
               "format": "uuid"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "maxLength": 128,
-              "minLength": 1,
-              "type": "string"
             }
           }
         ],
@@ -6965,18 +6925,6 @@
           "AdminStudentWallet"
         ],
         "summary": "Admin financial adjustment on student wallet (credit/debit with reason and audit trail).",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "maxLength": 128,
-              "minLength": 1,
-              "type": "string"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -7066,18 +7014,6 @@
           "AdminStudentWallet"
         ],
         "summary": "Admin financial adjustment on student wallet (credit/debit with reason and audit trail).",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "maxLength": 128,
-              "minLength": 1,
-              "type": "string"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -8319,18 +8255,6 @@
           "Bookings"
         ],
         "summary": "Create a new service package booking with a 15-minute temporary checkout hold (Student only).",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "maxLength": 128,
-              "minLength": 1,
-              "type": "string"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -8393,26 +8317,6 @@
           },
           "401": {
             "description": "Unauthorized",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict",
             "content": {
               "text/plain": {
                 "schema": {
@@ -9288,16 +9192,6 @@
               "type": "string",
               "format": "uuid"
             }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "maxLength": 128,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -9382,46 +9276,6 @@
           },
           "404": {
             "description": "Not Found",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Unprocessable Content",
             "content": {
               "text/plain": {
                 "schema": {
@@ -10289,115 +10143,6 @@
               "text/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/idempotency/outcome": {
-      "get": {
-        "tags": [
-          "Idempotency"
-        ],
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "maxLength": 128,
-              "type": "string"
-            }
-          },
-          {
-            "name": "endpoint",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "maxLength": 256,
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/Microsoft.AspNetCore.Mvc.ProblemDetails"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Microsoft.AspNetCore.Mvc.ProblemDetails"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Microsoft.AspNetCore.Mvc.ProblemDetails"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/Microsoft.AspNetCore.Mvc.ProblemDetails"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Microsoft.AspNetCore.Mvc.ProblemDetails"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Microsoft.AspNetCore.Mvc.ProblemDetails"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/Microsoft.AspNetCore.Mvc.ProblemDetails"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Microsoft.AspNetCore.Mvc.ProblemDetails"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Microsoft.AspNetCore.Mvc.ProblemDetails"
-                }
-              }
-            }
-          },
-          "200": {
-            "description": "OK",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Abstractions.Idempotency.RequestOutcome]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Abstractions.Idempotency.RequestOutcome]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Abstractions.Idempotency.RequestOutcome]"
                 }
               }
             }
@@ -11294,18 +11039,6 @@
           "Payments"
         ],
         "summary": "Generate a secured VNPay Sandbox Payment URL for a holding booking (Student only).",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "maxLength": 128,
-              "minLength": 1,
-              "type": "string"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -11463,16 +11196,6 @@
             "schema": {
               "type": "string",
               "format": "uuid"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "maxLength": 128,
-              "minLength": 1,
-              "type": "string"
             }
           }
         ],
@@ -16319,18 +16042,6 @@
           "Wallets"
         ],
         "summary": "Submit a new withdrawal request to payout bank account.",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "maxLength": 128,
-              "minLength": 1,
-              "type": "string"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -16758,18 +16469,6 @@
           "Wallets"
         ],
         "summary": "Initiate an automated wallet top-up via VNPay (generates hosted payment URL).",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "maxLength": 128,
-              "minLength": 1,
-              "type": "string"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -17262,7 +16961,7 @@
             "nullable": true
           }
         },
-        "additionalProperties": { }
+        "additionalProperties": {}
       },
       "TutorHub.Api.Contracts.Auth.ChangePasswordRequest": {
         "type": "object",
@@ -18418,25 +18117,6 @@
         },
         "additionalProperties": false
       },
-      "TutorHub.Application.Abstractions.Idempotency.RequestOutcome": {
-        "type": "object",
-        "properties": {
-          "state": {
-            "type": "string",
-            "nullable": true
-          },
-          "resultId": {
-            "type": "string",
-            "format": "uuid",
-            "nullable": true
-          },
-          "paymentUrl": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
       "TutorHub.Application.Common.Models.ApiResponse`1[System.Boolean]": {
         "type": "object",
         "properties": {
@@ -18947,41 +18627,6 @@
           "data": {
             "type": "string",
             "nullable": true
-          },
-          "errors": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "nullable": true
-          },
-          "traceId": {
-            "type": "string",
-            "nullable": true
-          },
-          "timestamp": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "additionalProperties": false
-      },
-      "TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Abstractions.Idempotency.RequestOutcome]": {
-        "type": "object",
-        "properties": {
-          "code": {
-            "type": "string",
-            "nullable": true
-          },
-          "success": {
-            "type": "boolean"
-          },
-          "message": {
-            "type": "string",
-            "nullable": true
-          },
-          "data": {
-            "$ref": "#/components/schemas/TutorHub.Application.Abstractions.Idempotency.RequestOutcome"
           },
           "errors": {
             "type": "array",
@@ -21596,7 +21241,7 @@
         "properties": {
           "items": {
             "type": "array",
-            "items": { },
+            "items": {},
             "nullable": true
           },
           "pageNumber": {
@@ -27515,7 +27160,7 @@
   },
   "security": [
     {
-      "Bearer": [ ]
+      "Bearer": []
     }
   ]
 }

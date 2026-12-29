@@ -9,7 +9,6 @@ using Moq;
 using TutorHub.Api.Realtime;
 using TutorHub.Application.Abstractions.Auditing;
 using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Abstractions.Time;
 using TutorHub.Application.Common.Exceptions;
@@ -268,8 +267,7 @@ public class DisputeFlowTests : IntegrationTestBase
                 new RecordingEmailSender().CreateService(scope.ServiceProvider.GetRequiredService<IAppDbContext>()),
                 scope.ServiceProvider.GetRequiredService<IAppDbContext>(),
                 scope.ServiceProvider.GetRequiredService<IClock>(),
-                actor,
-                scope.ServiceProvider.GetRequiredService<ITransactionLock>());
+                actor);
             try
             {
                 await handler.Handle(new CreateDisputeCommand(session.Id, DisputeReason.QualityIssue, desc), CancellationToken.None);
@@ -486,8 +484,7 @@ public class DisputeResponseTests(IntegrationWebApplicationFactory factory) : In
             var handler = new SubmitDisputeResponseCommandHandler(
                 scope.ServiceProvider.GetRequiredService<TutorHub.Application.Abstractions.Persistence.IAppDbContext>(),
                 actor,
-                scope.ServiceProvider.GetRequiredService<TutorHub.Application.Abstractions.Time.IClock>(),
-                scope.ServiceProvider.GetRequiredService<TutorHub.Application.Abstractions.Concurrency.ITransactionLock>());
+                scope.ServiceProvider.GetRequiredService<TutorHub.Application.Abstractions.Time.IClock>());
             try
             {
                 await handler.Handle(new SubmitDisputeResponseCommand(disputeId, sharedSubmissionId, content), CancellationToken.None);
@@ -545,8 +542,7 @@ public class DisputeCompletionRegressionTests : IntegrationTestBase
         await using var requestContext = new AppDbContext(options);
         var user = new TestCurrentUserService();
         user.Set(admin.Id, UserRole.Admin);
-        var transactionLock = Scope.ServiceProvider.GetRequiredService<ITransactionLock>();
-        var handler = new AdminResolveDisputeCommandHandler(new RecordingEmailSender().CreateService(requestContext), requestContext, new SystemClock(), new Mock<IAuditLogService>().Object, user, new TutorHub.Application.Features.StudentWallets.Services.StudentWalletService(requestContext, transactionLock), transactionLock);
+        var handler = new AdminResolveDisputeCommandHandler(new RecordingEmailSender().CreateService(requestContext), requestContext, new SystemClock(), new Mock<IAuditLogService>().Object, user, new TutorHub.Application.Features.StudentWallets.Services.StudentWalletService(requestContext));
         await handler.Handle(new AdminResolveDisputeCommand(dispute.Id, decision, decision == DisputeResolutionDecision.StudentWinsPartialRefund ? 50_000m : null, "Audit resolution"), CancellationToken.None);
 
         await using var verify = new AppDbContext(options);
@@ -595,14 +591,13 @@ public class DisputeCompletionRegressionTests : IntegrationTestBase
         await using var requestContext = new AppDbContext(options);
         var user = new TestCurrentUserService();
         user.Set(admin.Id, UserRole.Admin);
-        var transactionLock = Scope.ServiceProvider.GetRequiredService<ITransactionLock>();
         var handler = new AdminResolveDisputeCommandHandler(
             new RecordingEmailSender().CreateService(requestContext),
             requestContext,
             new SystemClock(),
             new Mock<IAuditLogService>().Object,
             user,
-            new StudentWalletService(requestContext, transactionLock), transactionLock);
+            new StudentWalletService(requestContext));
 
         await handler.Handle(
             new AdminResolveDisputeCommand(dispute.Id, DisputeResolutionDecision.StudentWinsFullRefund, null, "Refund session 1 while session 2 stays scheduled."),

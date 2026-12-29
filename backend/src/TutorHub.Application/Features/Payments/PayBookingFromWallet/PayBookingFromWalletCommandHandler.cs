@@ -2,12 +2,10 @@ using System.Data;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Features.Bookings;
 using TutorHub.Application.Features.Enrollments.Common;
 using TutorHub.Application.Features.Notifications;
-using TutorHub.Application.Features.Wallets.Common;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 
@@ -21,7 +19,6 @@ public class PayBookingFromWalletCommandHandler : IRequestHandler<PayBookingFrom
     private readonly ICurrentUserService _currentUserService;
     private readonly IEnrollmentActivationService _activationService;
     private readonly ILogger<PayBookingFromWalletCommandHandler> _logger;
-    private readonly ITransactionLock _transactionLock;
 
     public PayBookingFromWalletCommandHandler(
         NotificationService notifications,
@@ -29,8 +26,7 @@ public class PayBookingFromWalletCommandHandler : IRequestHandler<PayBookingFrom
         IClock clock,
         ICurrentUserService currentUserService,
         IEnrollmentActivationService activationService,
-        ILogger<PayBookingFromWalletCommandHandler> logger,
-        ITransactionLock transactionLock)
+        ILogger<PayBookingFromWalletCommandHandler> logger)
     {
         _notifications = notifications;
         _context = context;
@@ -38,18 +34,18 @@ public class PayBookingFromWalletCommandHandler : IRequestHandler<PayBookingFrom
         _currentUserService = currentUserService;
         _activationService = activationService;
         _logger = logger;
-        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
     }
 
     public async Task<PayBookingFromWalletResultDto> Handle(PayBookingFromWalletCommand request, CancellationToken cancellationToken)
     {
         var userId = _currentUserService.UserIdOrThrow();
 
-        await using var tx = await _context.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+        await using var tx = _context.Database?.IsRelational() == true
+            ? await _context.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken)
+            : null;
 
-        // Serialize every payment method for this booking before reading its status.
         var booking = await _context.Bookings
-            .FromSqlInterpolated($"SELECT * FROM \"Bookings\" WHERE \"Id\" = {request.BookingId} FOR UPDATE")
+            .Where(b => b.Id == request.BookingId)
             .Include(b => b.StudentProfile).ThenInclude(s => s.User)
             .Include(b => b.TutorProfile).ThenInclude(t => t.User)
             .Include(b => b.Service)
@@ -61,8 +57,6 @@ public class PayBookingFromWalletCommandHandler : IRequestHandler<PayBookingFrom
             throw new NotFoundException("Booking", request.BookingId);
         }
 
-        // Read clock AFTER acquiring the booking row lock so lock-wait time
-        // cannot make an expired hold look still valid.
         var now = _clock.UtcNow;
 
         // 1. Ownership validation
@@ -83,19 +77,20 @@ public class PayBookingFromWalletCommandHandler : IRequestHandler<PayBookingFrom
             throw new BadRequestException("Booking holding time has expired. Please create a new booking.");
         }
 
-        // 4. Lock both Student and Tutor wallets in a single deterministic ORDER BY Id pass
-        // without any secondary FOR UPDATE fallback that could lock wallets out of order.
-        var lockedWallets = await WalletLockHelper.LockByUserIdsAsync(
-            _context, _transactionLock, userId, booking.TutorProfile.UserId, cancellationToken);
-        var wallet = lockedWallets.FirstOrDefault(w => w.UserId == userId);
-        var lockedTutorWallet = lockedWallets.FirstOrDefault(w => w.UserId == booking.TutorProfile.UserId);
+        // 4. Load both Student and Tutor wallets
+        var tutorUserId = booking.TutorProfile.UserId;
+        var wallets = await _context.Wallets
+            .Where(w => w.UserId == userId || w.UserId == tutorUserId)
+            .ToListAsync(cancellationToken);
+        var wallet = wallets.FirstOrDefault(w => w.UserId == userId);
+        var tutorWallet = wallets.FirstOrDefault(w => w.UserId == tutorUserId);
 
         if (wallet != null &&
             wallet.StudentProfileId.HasValue &&
             wallet.StudentProfileId.Value != booking.StudentProfileId)
         {
             throw new InvalidOperationException(
-                $"Locked student wallet '{wallet.Id}' does not belong to StudentProfile '{booking.StudentProfileId}' (User '{userId}').");
+                $"Student wallet '{wallet.Id}' does not belong to StudentProfile '{booking.StudentProfileId}' (User '{userId}').");
         }
 
         if (wallet == null || wallet.AvailableBalance < booking.TotalPrice)
@@ -138,23 +133,22 @@ public class PayBookingFromWalletCommandHandler : IRequestHandler<PayBookingFrom
         // 8. Update Booking Status to Paid
         booking.MarkPaid(now);
 
-        // 9. Activate Enrollment (reuses the tutor wallet already locked by WalletLockHelper above)
-        var activated = await _activationService.ActivateAsync(booking, now, lockedTutorWallet, cancellationToken);
+        // 9. Activate Enrollment (reuses the tutor wallet already loaded above)
+        var activated = await _activationService.ActivateAsync(booking, now, tutorWallet, cancellationToken);
         var messages = await _notifications.CreateActivationAsync(booking, activated, cancellationToken);
 
         try
         {
-            if (_context.CurrentRequest is { } intent) intent.ResultId = paymentTx.Id;
             await _context.SaveChangesAsync(cancellationToken);
         }
         catch (DbUpdateException ex) when (ex.IsUniqueViolation(DbUpdateExceptionExtensions.EnrollmentsBookingIdIndex))
         {
-            await tx.RollbackAsync(cancellationToken);
+            if (tx is not null) await tx.RollbackAsync(cancellationToken);
             _logger.LogInformation("Wallet payment: concurrent activation for Booking #{BookingId}; treated as already paid.", booking.Id);
             throw new ConflictException("This booking has already been paid and activated. No duplicate charge was applied.");
         }
 
-        await tx.CommitAsync(cancellationToken);
+        if (tx is not null) await tx.CommitAsync(cancellationToken);
         await _notifications.SendAsync(messages, cancellationToken);
 
         _logger.LogInformation("Wallet payment {Outcome} | BookingId={BookingId} TransactionId={TransactionId}",

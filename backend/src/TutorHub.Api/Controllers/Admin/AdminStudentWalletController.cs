@@ -15,7 +15,6 @@ using TutorHub.Application.Features.Wallets.DTOs;
 using TutorHub.Application.Features.Wallets.FailWithdrawal;
 using TutorHub.Application.Features.Wallets.ProcessWithdrawal;
 using TutorHub.Domain.Enums;
-using TutorHub.Api.Idempotency;
 using TutorHub.Application.Features.StudentWallets.AdminFindStudentWallets;
 
 namespace TutorHub.Api.Controllers.Admin;
@@ -131,7 +130,6 @@ public class AdminStudentWalletController : ControllerBase
     /// Complete student withdrawal and finalize debit (Admin only).
     /// </summary>
     [HttpPost("withdrawals/{id:guid}/complete")]
-    [Idempotent]
     [ProducesResponseType(typeof(ApiResponse<StudentWithdrawalDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
@@ -191,7 +189,6 @@ public class AdminStudentWalletController : ControllerBase
     /// Admin financial adjustment on student wallet (credit/debit with reason and audit trail).
     /// </summary>
     [HttpPost("adjust")]
-    [Idempotent]
     [ProducesResponseType(typeof(ApiResponse<StudentWalletDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]

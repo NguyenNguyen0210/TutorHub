@@ -1,4 +1,3 @@
-import WithdrawalRecovery from '@/shared/components/common/WithdrawalRecovery';
 import React, { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
@@ -10,7 +9,6 @@ import {
   useTutorPayoutAccount,
   useTutorWallet,
 } from '@/features/tutor-wallets/hooks/useTutorWallet';
-import { useFinancialRequest } from '@/shared/hooks/useIdempotencyKey';
 import { userFacingError } from '@/shared/utils/userFacingError';
 import { formatCurrency, formatDateTime } from '@/shared/utils/formatters';
 import { maskBankAccount, MIN_TUTOR_WITHDRAWAL, withdrawalBlocker } from '@/features/tutor-wallets/utils/tutorWallet';
@@ -55,7 +53,6 @@ export default function TutorWithdraw() {
   const [phase, setPhase] = useState(null);
   const [saveError, setSaveError] = useState('');
   const busy = useRef(false);
-  const runFinancial = useFinancialRequest();
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -85,9 +82,7 @@ export default function TutorWithdraw() {
       });
       if (!approved || !mounted.current) return;
       setPhase('sending');
-      const created = await runFinancial('tutor-withdraw', payload,
-        key => walletService.createWithdrawal(payload, key),
-        '/wallets/me/withdrawals');
+      const created = await walletService.createWithdrawal(payload);
       await invalidateTutorWallet(queryClient, ownerId);
       if (!mounted.current) return;
       toast.success('Đã gửi yêu cầu rút tiền. Bạn có thể theo dõi trạng thái trong lịch sử ví.');
@@ -110,7 +105,6 @@ export default function TutorWithdraw() {
   return <div className="mx-auto max-w-5xl space-y-6">
     <Button as={Link} to="/tutor/wallet" variant="ghost" disabled={Boolean(phase)} icon={<Icon name="arrow_back" size="sm" />}>Về ví gia sư</Button>
     <WorkspacePageHeader title="Rút tiền về ngân hàng" description="Kiểm tra số tiền và tài khoản nhận trước khi gửi yêu cầu." />
-    <WithdrawalRecovery operation="tutor-withdraw" disabled={Boolean(phase)} />
     <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1.7fr)_minmax(240px,1fr)]">
       <Card padding="lg" variant="outlined" className="space-y-5 rounded-2xl">
         <div className="rounded-xl border border-success/20 bg-success-subtle p-4">

@@ -26,8 +26,7 @@ Explore **[tutorhub.id.vn](https://tutorhub.id.vn/)** with these shared demo acc
 
 | Problem | Solution |
 | --- | --- |
-| Concurrent financial requests must not settle the same funds twice | PostgreSQL transactions, row locks, and advisory locks (`ITransactionLock`) serialize wallet and settlement updates; integration tests exercise financial concurrency. |
-| Client retries can repeat a completed operation | `[Idempotent]` filter with SHA-256 request fingerprinting prevents duplicate processing. |
+| Multi-step financial writes must remain atomic | PostgreSQL transactions, `CHECK` constraints, unique indexes, and optimistic concurrency tokens protect financial transitions and ledger writes. |
 | Notifications must follow committed business changes | In-app notifications commit with the change. Handlers await email and SignalR after commit. [Delivery and reminders](docs/adr/0008-direct-notifications.md) |
 | Chat and notifications need live connections | Run one API instance. Both SignalR hubs deliver to connections on that instance. Redis stores password reset codes, tokens and request limits. |
 | Tuition needs a review period before release | Booking reservation -> payment activation -> scheduled lesson -> 12-hour post-lesson review window -> settlement or dispute handling. |
@@ -58,7 +57,7 @@ flowchart LR
 | `backend/src/TutorHub.Domain` | Entities, lifecycle transitions, and domain services (zero external dependencies). |
 | `backend/src/TutorHub.Application` | Vertical-slice commands, queries, validation, policies, and abstractions. |
 | `backend/src/TutorHub.Infrastructure` | EF Core persistence, Redis, background workers, and external integrations. |
-| `backend/src/TutorHub.Api` | REST controllers, SignalR hubs, authentication, logging, idempotency, and DI composition. |
+| `backend/src/TutorHub.Api` | REST controllers, SignalR hubs, authentication, logging, and DI composition. |
 | `frontend/` | Feature-based React client (`app/`, `features/`, `shared/`). |
 
 ## Tech stack

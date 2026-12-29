@@ -2,7 +2,6 @@
  * Student Wallet Service — /api/v1/wallets/me and /api/v1/admin/student-wallets
  */
 import api from '../../../shared/api/api.js';
-import { idempotencyHeaders } from '../../../shared/api/idempotency.js';
 
 function toNumber(value, fallback = 0) {
   const parsed = Number(value);
@@ -53,9 +52,8 @@ export const studentWalletService = {
     return normalizePaged(res);
   },
 
-  async createVnPayTopUp({ amount }, idempotencyKey = null) {
-    const headers = idempotencyHeaders(idempotencyKey);
-    const res = await api.post('/wallets/me/top-up/vnpay', { amount: Number(amount) }, { headers, errorPresentation: 'local' });
+  async createVnPayTopUp({ amount }) {
+    const res = await api.post('/wallets/me/top-up/vnpay', { amount: Number(amount) }, { errorPresentation: 'local' });
     return res;
   },
 
@@ -69,8 +67,7 @@ export const studentWalletService = {
     return normalizePaged(res);
   },
 
-  async requestWithdrawal(payload, idempotencyKey = null) {
-    const headers = idempotencyHeaders(idempotencyKey);
+  async requestWithdrawal(payload) {
     const res = await api.post('/wallets/me/withdrawals', {
       amount: Number(payload.amount),
       bankName: payload.bankName,
@@ -78,7 +75,7 @@ export const studentWalletService = {
       accountNumber: payload.accountNumber,
       accountHolderName: payload.accountHolderName,
       note: payload.note || null,
-    }, { headers, errorPresentation: 'local' });
+    }, { errorPresentation: 'local' });
     return res;
   },
   async getMyWithdrawals({ pageNumber = 1, pageSize = 20, recordId, signal } = {}) {
@@ -91,9 +88,8 @@ export const studentWalletService = {
     return normalizePaged(res);
   },
 
-  async payBookingFromWallet(bookingId, idempotencyKey = null) {
-    const headers = idempotencyHeaders(idempotencyKey);
-    const res = await api.post(`/payments/${bookingId}/wallet`, {}, { headers, errorPresentation: 'local' });
+  async payBookingFromWallet(bookingId) {
+    const res = await api.post(`/payments/${bookingId}/wallet`, {}, { errorPresentation: 'local' });
     return res;
   },
 
@@ -128,11 +124,11 @@ export const studentWalletService = {
     return res;
   },
 
-  async adminCompleteWithdrawal(id, payload = {}, idempotencyKey = null) {
+  async adminCompleteWithdrawal(id, payload = {}) {
     const res = await api.post(`/admin/student-wallets/withdrawals/${id}/complete`, {
       bankTransferReference: payload.bankTransferReference,
       reconciliationNote: payload.reconciliationNote || null,
-    }, { headers: idempotencyHeaders(idempotencyKey) });
+    });
     return res;
   },
 
@@ -145,7 +141,7 @@ export const studentWalletService = {
     return normalizePaged(await api.get('/admin/student-wallets', { params: { search, pageNumber }, signal }));
   },
 
-  async adminAdjustWallet({ studentWalletId, amount, direction, reason, referenceId = null, expectedAvailableBalance }, idempotencyKey) {
+  async adminAdjustWallet({ studentWalletId, amount, direction, reason, referenceId = null, expectedAvailableBalance }) {
     const res = await api.post('/admin/student-wallets/adjust', {
       studentWalletId,
       amount: Number(amount),
@@ -153,7 +149,7 @@ export const studentWalletService = {
       reason,
       referenceId,
       expectedAvailableBalance,
-    }, { headers: idempotencyHeaders(idempotencyKey) });
+    });
     return res;
   },
 };

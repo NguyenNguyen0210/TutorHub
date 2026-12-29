@@ -2,7 +2,6 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Features.Bookings.ProcessBookingTimeouts;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
@@ -12,24 +11,6 @@ namespace TutorHub.Api.IntegrationTests;
 public class BookingTimeoutAndLockIntegrationTests : IntegrationTestBase
 {
     public BookingTimeoutAndLockIntegrationTests(IntegrationWebApplicationFactory factory) : base(factory) { }
-
-    [Fact]
-    public async Task PostgresTransactionLock_WithoutActiveTransaction_ThrowsInvalidOperationException()
-    {
-        var txLock = Factory.Services.GetRequiredService<ITransactionLock>();
-
-        var actRow = () => txLock.LockRowAsync(Db, $"SELECT 1", CancellationToken.None);
-        var actRowIds = () => txLock.LockRowIdsAsync(Db, $"SELECT \"Id\" AS \"Value\" FROM \"Users\" WHERE FALSE", CancellationToken.None);
-
-        await actRow.Should().ThrowAsync<InvalidOperationException>();
-        await actRowIds.Should().ThrowAsync<InvalidOperationException>();
-
-        await using var tx = await txLock.BeginTransactionAsync(Db, CancellationToken.None);
-        await txLock.LockRowAsync(Db, $"SELECT 1", CancellationToken.None);
-        var locked = await txLock.LockRowIdsAsync(Db, $"SELECT \"Id\" AS \"Value\" FROM \"Users\" WHERE FALSE", CancellationToken.None);
-        locked.Should().BeEmpty();
-        await tx!.CommitAsync();
-    }
 
     [Fact]
     public async Task ProcessBookingTimeouts_ConcurrentWithPayment_DoesNotOverwritePaidBooking()

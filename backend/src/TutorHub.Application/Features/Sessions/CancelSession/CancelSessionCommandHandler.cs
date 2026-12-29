@@ -1,14 +1,12 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Features.Bookings.DTOs;
 using TutorHub.Application.Features.Notifications;
 using TutorHub.Application.Features.Reminders;
 using TutorHub.Application.Features.Sessions.Scheduling;
 using TutorHub.Application.Features.StudentWallets.Services;
-using TutorHub.Application.Features.Wallets.Common;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 
@@ -17,7 +15,6 @@ namespace TutorHub.Application.Features.Sessions.CancelSession;
 public class CancelSessionCommandHandler : IRequestHandler<CancelSessionCommand, SessionDto>
 {
     private readonly NotificationService _notifications;
-    private readonly ITransactionLock _transactionLock;
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly IAuditLogService _auditLogService;
@@ -32,10 +29,8 @@ public class CancelSessionCommandHandler : IRequestHandler<CancelSessionCommand,
         IAuditLogService auditLogService,
         ICurrentUserService currentUserService,
         IStudentWalletService studentWalletService,
-        SessionSchedulePolicy policy,
-        ITransactionLock transactionLock)
+        SessionSchedulePolicy policy)
     {
-        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
         _notifications = notifications;
         _context = context;
         _clock = clock;
@@ -50,12 +45,9 @@ public class CancelSessionCommandHandler : IRequestHandler<CancelSessionCommand,
         var userId = _currentUserService.UserIdOrThrow();
         var trimmedReason = request.Reason?.Trim() ?? string.Empty;
 
-        // Lock order: Session -> Enrollment -> Wallets (ORDER BY Id FOR UPDATE).
-        await using var tx = await _context.Database.BeginTransactionAsync(cancellationToken);
-        await _transactionLock.LockRowAsync(_context,
-            $"SELECT 1 FROM \"Sessions\" WHERE \"Id\" = {request.SessionId} FOR UPDATE", cancellationToken);
-
-        await _transactionLock.LockEnrollmentForSessionAsync(_context, request.SessionId, cancellationToken);
+        await using var tx = _context.Database?.IsRelational() == true
+            ? await _context.Database.BeginTransactionAsync(cancellationToken)
+            : null;
 
         var session = await _context.Sessions
             .Include(s => s.Enrollment).ThenInclude(e => e.StudentProfile)
@@ -122,15 +114,16 @@ public class CancelSessionCommandHandler : IRequestHandler<CancelSessionCommand,
             IReadOnlyList<NotificationMessage> refundMessages = [];
             if (session.SessionPrice > 0)
             {
-                // Ensure the student wallet row exists BEFORE acquiring the first wallet lock so both
-                // wallets are locked together in a single ORDER BY "Id" FOR UPDATE pass.
                 await _studentWalletService.EnsureWalletExistsAsync(
                     enrollment.StudentProfileId, enrollment.StudentProfile.UserId, now, cancellationToken);
 
-                var lockedWallets = await WalletLockHelper.LockByUserIdsAsync(
-                    _context, _transactionLock, enrollment.TutorProfile.UserId, enrollment.StudentProfile.UserId, cancellationToken);
+                var tutorUserId = enrollment.TutorProfile.UserId;
+                var studentUserId = enrollment.StudentProfile.UserId;
+                var wallets = await _context.Wallets
+                    .Where(w => w.UserId == tutorUserId || w.UserId == studentUserId)
+                    .ToListAsync(cancellationToken);
 
-                var tutorWallet = lockedWallets.FirstOrDefault(w => w.UserId == enrollment.TutorProfile.UserId);
+                var tutorWallet = wallets.FirstOrDefault(w => w.UserId == tutorUserId);
 
                 if (tutorWallet == null)
                 {
@@ -140,7 +133,7 @@ public class CancelSessionCommandHandler : IRequestHandler<CancelSessionCommand,
                 if (tutorWallet.TutorProfileId.HasValue && tutorWallet.TutorProfileId.Value != enrollment.TutorProfileId)
                 {
                     throw new InvalidOperationException(
-                        $"Locked tutor wallet '{tutorWallet.Id}' does not belong to TutorProfile '{enrollment.TutorProfileId}' (User '{enrollment.TutorProfile.UserId}').");
+                        $"Tutor wallet '{tutorWallet.Id}' does not belong to TutorProfile '{enrollment.TutorProfileId}' (User '{tutorUserId}').");
                 }
 
                 if (tutorWallet.TutorProfileId is null)
@@ -160,7 +153,7 @@ public class CancelSessionCommandHandler : IRequestHandler<CancelSessionCommand,
                         CreatedByUserId: userId));
                 _context.WalletTransactions.Add(escrowLedger);
 
-                var studentWallet = lockedWallets.FirstOrDefault(w => w.UserId == enrollment.StudentProfile.UserId);
+                var studentWallet = wallets.FirstOrDefault(w => w.UserId == studentUserId);
 
                 await _studentWalletService.CreditRefundAsync(
                     studentWallet,
@@ -214,12 +207,12 @@ public class CancelSessionCommandHandler : IRequestHandler<CancelSessionCommand,
                 cancellationToken: cancellationToken);
 
             await _context.SaveChangesAsync(cancellationToken);
-            await tx.CommitAsync(cancellationToken);
+            if (tx is not null) await tx.CommitAsync(cancellationToken);
             await _notifications.SendAsync([.. refundMessages, .. messages], cancellationToken);
         }
         catch
         {
-            await tx.RollbackAsync(cancellationToken);
+            if (tx is not null) await tx.RollbackAsync(cancellationToken);
             throw;
         }
 

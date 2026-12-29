@@ -4,12 +4,10 @@ import { QueryClient } from '@tanstack/react-query';
 import {
   compareMessageOrder,
   getOldestLoadedMessage,
-  getOrCreateDraftIdempotencyKey,
   getReadCutoffMessage,
   hasUnreadIncomingMessages,
   markMessagesReadInCache,
   mergeAckedReadRange,
-  shouldKeepSendIdempotencyKey,
   shouldSendReadReceipt,
   sortMessages,
   upsertMessageInChatCache,
@@ -191,25 +189,4 @@ test('markMessagesReadInCache respects both cutoff and lowerBound for >50 unread
   assert.equal(shouldSendReadReceipt({
     isDocumentHidden: false, conversationId: convId, cutoff: newerArrival, lowerBound: null, hasUnread: true, ackedRange: acked,
   }), false);
-});
-
-test('send message idempotency key stays stable for retries after ambiguous failures and rotates on draft edit or definitive error', () => {
-  const store = new Map();
-
-  const key1 = getOrCreateDraftIdempotencyKey(store, { ownerId: 'u1', conversationId: 'c1', content: 'Hello' });
-  assert.match(key1, /^msg-/);
-
-  const retryKey = getOrCreateDraftIdempotencyKey(store, { ownerId: 'u1', conversationId: 'c1', content: 'Hello' });
-  assert.equal(retryKey, key1);
-
-  const editedTextKey = getOrCreateDraftIdempotencyKey(store, { ownerId: 'u1', conversationId: 'c1', content: 'Hello!' });
-  assert.notEqual(editedTextKey, key1);
-
-  assert.equal(shouldKeepSendIdempotencyKey({ status: 0 }), true);
-  assert.equal(shouldKeepSendIdempotencyKey({ status: 504 }), true);
-  assert.equal(shouldKeepSendIdempotencyKey({ status: 409, code: 'IDEMPOTENCY_PROCESSING' }), true);
-  assert.equal(shouldKeepSendIdempotencyKey({ status: 409, code: 'IDEMPOTENCY_FAILED' }), false);
-  assert.equal(shouldKeepSendIdempotencyKey({ status: 400 }), false);
-  assert.equal(shouldKeepSendIdempotencyKey({ status: 403 }), false);
-  assert.equal(shouldKeepSendIdempotencyKey({ status: 500 }), false);
 });

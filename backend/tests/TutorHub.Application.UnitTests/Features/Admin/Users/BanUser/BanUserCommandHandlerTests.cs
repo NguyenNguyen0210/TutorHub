@@ -20,7 +20,7 @@ public class BanUserCommandHandlerTests
 
     public BanUserCommandHandlerTests()
     {
-        _handler = new BanUserCommandHandler(_contextMock.Object, StubClock.Instance, _auditLogServiceMock.Object, _currentUser, NoOpTransactionLock.Instance);
+        _handler = new BanUserCommandHandler(_contextMock.Object, StubClock.Instance, _auditLogServiceMock.Object, _currentUser);
     }
 
     [Theory]

@@ -8,7 +8,6 @@
  * - POST /bookings/{id}/cancel    body { reason } → BookingDto
  */
 import { api } from '../../../shared/api/api.js';
-import { idempotencyHeaders } from '../../../shared/api/idempotency.js';
 
 export const bookingService = {
   /**
@@ -25,9 +24,8 @@ export const bookingService = {
   },
 
   /** POST /bookings → BookingDto (tạo hold 15 phút) */
-  async createBooking(serviceId, idempotencyKey = null) {
-    const headers = idempotencyHeaders(idempotencyKey);
-    const res = await api.post('/bookings', { serviceId }, { headers });
+  async createBooking(serviceId) {
+    const res = await api.post('/bookings', { serviceId });
     return res;
   },
 

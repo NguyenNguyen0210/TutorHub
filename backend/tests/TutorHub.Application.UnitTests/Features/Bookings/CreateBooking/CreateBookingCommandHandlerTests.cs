@@ -1,7 +1,6 @@
 using FluentAssertions;
 using Moq;
 using TutorHub.Application.Common.Exceptions;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Abstractions.Time;
 using TutorHub.Application.Features.Bookings.CreateBooking;
@@ -15,7 +14,6 @@ namespace TutorHub.Application.UnitTests.Features.Bookings.CreateBooking;
 public class CreateBookingCommandHandlerTests
 {
     private readonly Mock<IAppDbContext> _contextMock = new();
-    private readonly Mock<ITransactionLock> _transactionLock = new();
     private readonly StubCurrentUserService _currentUser = new();
     private readonly CreateBookingCommandHandler _handler;
 
@@ -25,8 +23,7 @@ public class CreateBookingCommandHandlerTests
         _handler = new CreateBookingCommandHandler(
             _contextMock.Object,
             Mock.Of<TutorHub.Application.Abstractions.Time.IClock>(c => c.UtcNow == new DateTime(2026, 9, 6, 0, 0, 0, DateTimeKind.Utc)),
-            _currentUser,
-            _transactionLock.Object);
+            _currentUser);
     }
 
     private static (Service service, StudentProfile studentProfile, TutorProfile tutorProfile, User studentUser, User tutorUser, TutorApplication tutorApp, TutorSubject tutorSubject) CreateTestAggregate(
@@ -105,20 +102,6 @@ public class CreateBookingCommandHandlerTests
         // Assert
         result.Should().NotBeNull();
         result.ServiceId.Should().Be(service.Id);
-        _transactionLock.Verify(l => l.LockRowAsync(
-            _contextMock.Object,
-            It.Is<FormattableString>(sql =>
-                sql.Format.Contains("\"StudentProfiles\"") &&
-                sql.Format.Contains("FOR UPDATE") &&
-                sql.GetArguments().Contains(studentProfile.Id)),
-            CancellationToken.None), Times.Once);
-        _transactionLock.Verify(l => l.LockRowAsync(
-            _contextMock.Object,
-            It.Is<FormattableString>(sql =>
-                sql.Format.Contains("\"Services\"") &&
-                sql.Format.Contains("FOR SHARE") &&
-                sql.GetArguments().Contains(service.Id)),
-            CancellationToken.None), Times.Once);
         result.TotalPrice.Should().Be(3_500_000m);
         result.TotalSessions.Should().Be(10);
         result.SessionDurationMinutes.Should().Be(60);
@@ -331,10 +314,6 @@ public class CreateBookingCommandHandlerTests
         result.Status.Should().Be(BookingStatus.Holding);
         bookingsList.Should().HaveCount(1);
         _contextMock.Verify(c => c.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
-        _transactionLock.Verify(l => l.LockRowAsync(
-            _contextMock.Object,
-            It.Is<FormattableString>(sql => sql.Format.Contains("\"Services\"")),
-            CancellationToken.None), Times.Never);
     }
 
     [Fact]

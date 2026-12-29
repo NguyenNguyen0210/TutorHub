@@ -1,9 +1,7 @@
-import WithdrawalRecovery from '@/shared/components/common/WithdrawalRecovery';
 import { userFacingError } from '@/shared/utils/userFacingError';
 import React, { useState, useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useFinancialRequest } from '@/shared/hooks/useIdempotencyKey';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import studentWalletService from '@/features/student-wallets/api/studentWallet.service';
 import { invalidateStudentWallet, useStudentWallet } from '@/features/student-wallets/hooks/useStudentWallet';
@@ -27,10 +25,8 @@ const MIN_WITHDRAW = 50000;
 export default function StudentWalletWithdraw() {
   const toast = useToast();
   const confirm = useConfirm();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const userId = useAuthStore((s) => s.user?.id ?? s.user?.userId ?? null);
-  const runFinancial = useFinancialRequest();
 
   const walletQuery = useStudentWallet(userId);
   const wallet = walletQuery.data ?? null;
@@ -95,12 +91,9 @@ export default function StudentWalletWithdraw() {
         accountHolderName: accountHolderName.trim().toUpperCase(),
         note: withdrawNote.trim() || 'Rút tiền từ Ví Học Viên',
       };
-      const result = await runFinancial('student-withdraw', payload,
-        key => studentWalletService.requestWithdrawal(payload, key),
-        '/wallets/me/withdrawals');
+      const result = await studentWalletService.requestWithdrawal(payload);
       await invalidateStudentWallet(queryClient, ownerId);
-      if (result.recovered) navigate(`/student/wallet?tab=withdrawals&recordId=${result.id}`);
-      else setWithdrawalResult(result);
+      setWithdrawalResult(result);
     } catch (err) {
       setSubmissionError(userFacingError(err, 'Không thể gửi yêu cầu rút tiền. Vui lòng kiểm tra thông tin và thử lại.'));
     } finally {
@@ -150,7 +143,6 @@ export default function StudentWalletWithdraw() {
         </p>
       </div>
 
-      <WithdrawalRecovery operation="student-withdraw" disabled={submitting} />
       {withdrawalResult ? (
         <Card padding="lg" variant="outlined" className="space-y-5 rounded-2xl">
           <div className="flex items-start gap-3">

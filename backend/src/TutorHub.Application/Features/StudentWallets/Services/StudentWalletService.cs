@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 
@@ -8,13 +7,17 @@ namespace TutorHub.Application.Features.StudentWallets.Services;
 public class StudentWalletService : IStudentWalletService
 {
     private readonly IAppDbContext _context;
-    private readonly ITransactionLock _transactionLock;
 
-    public StudentWalletService(IAppDbContext context, ITransactionLock transactionLock)
+    public StudentWalletService(IAppDbContext context)
     {
         _context = context;
-        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
     }
+
+    private static bool IsPostgres(IAppDbContext context) =>
+        context.Database != null && string.Equals(
+            context.Database.ProviderName,
+            "Npgsql.EntityFrameworkCore.PostgreSQL",
+            StringComparison.Ordinal);
 
     public async Task EnsureWalletExistsAsync(
         Guid studentProfileId,
@@ -32,16 +35,8 @@ public class StudentWalletService : IStudentWalletService
             throw new ArgumentException("Student user ID must not be empty.", nameof(studentUserId));
         }
 
-        if (_transactionLock.IsPostgres(_context))
+        if (IsPostgres(_context))
         {
-            if (_context.Database?.CurrentTransaction is null)
-            {
-                throw new InvalidOperationException(
-                    "An active database transaction is required before provisioning a student wallet ahead of pair locking.");
-            }
-
-            // Provision the row only if missing; never update an existing wallet's StudentProfileId
-            // before the ordered pair lock in WalletLockHelper.
             await InsertWalletIfMissingAsync(studentProfileId, studentUserId, now, cancellationToken);
             return;
         }
@@ -76,9 +71,8 @@ public class StudentWalletService : IStudentWalletService
             throw new NotFoundException(nameof(StudentProfile), studentProfileId);
         }
 
-        if (_transactionLock.IsPostgres(_context))
+        if (IsPostgres(_context))
         {
-            // Fast path: valid linked wallet already exists — read only the ID, no FOR UPDATE lock.
             var existing = await _context.Wallets
                 .AsNoTracking()
                 .Where(w => w.UserId == userId.Value)
@@ -104,7 +98,7 @@ public class StudentWalletService : IStudentWalletService
 
             if (existing.StudentProfileId is null)
             {
-                // Backfill missing StudentProfileId on legacy unified wallets without locking or touching balances.
+                // Backfill missing StudentProfileId on legacy unified wallets without touching balances.
                 await _context.Wallets
                     .Where(w => w.Id == existing.Id && w.StudentProfileId == null)
                     .ExecuteUpdateAsync(setters => setters
@@ -120,7 +114,7 @@ public class StudentWalletService : IStudentWalletService
     }
 
     public Task CreditRefundAsync(
-        Wallet? lockedStudentWallet,
+        Wallet? studentWallet,
         Guid studentProfileId,
         Guid studentUserId,
         decimal amount,
@@ -159,32 +153,32 @@ public class StudentWalletService : IStudentWalletService
             throw new ArgumentException("Student user ID must not be empty.", nameof(studentUserId));
         }
 
-        if (lockedStudentWallet is null)
+        if (studentWallet is null)
         {
             throw new InvalidOperationException(
-                $"A pre-locked student wallet for User '{studentUserId}' is required before crediting a positive refund. " +
-                "Call EnsureWalletExistsAsync and WalletLockHelper.LockByUserIdsAsync in ORDER BY \"Id\" order first.");
+                $"A tracked student wallet for User '{studentUserId}' is required before crediting a positive refund. " +
+                "Call EnsureWalletExistsAsync and load the wallet first.");
         }
 
-        if (lockedStudentWallet.UserId != studentUserId ||
-            (lockedStudentWallet.StudentProfileId.HasValue && lockedStudentWallet.StudentProfileId.Value != studentProfileId))
+        if (studentWallet.UserId != studentUserId ||
+            (studentWallet.StudentProfileId.HasValue && studentWallet.StudentProfileId.Value != studentProfileId))
         {
             throw new InvalidOperationException(
-                $"Locked student wallet '{lockedStudentWallet.Id}' does not belong to StudentProfile '{studentProfileId}' (User '{studentUserId}').");
+                $"Student wallet '{studentWallet.Id}' does not belong to StudentProfile '{studentProfileId}' (User '{studentUserId}').");
         }
 
-        if (_context is DbContext efContext && efContext.Entry(lockedStudentWallet).State == EntityState.Detached)
+        if (_context is DbContext efContext && efContext.Entry(studentWallet).State == EntityState.Detached)
         {
             throw new InvalidOperationException(
-                $"Locked student wallet '{lockedStudentWallet.Id}' must be tracked by the current DbContext.");
+                $"Student wallet '{studentWallet.Id}' must be tracked by the current DbContext.");
         }
 
-        if (lockedStudentWallet.StudentProfileId is null)
+        if (studentWallet.StudentProfileId is null)
         {
-            lockedStudentWallet.StudentProfileId = studentProfileId;
+            studentWallet.StudentProfileId = studentProfileId;
         }
 
-        var ledger = lockedStudentWallet.CreditAvailable(amount, now, entry);
+        var ledger = studentWallet.CreditAvailable(amount, now, entry);
         _context.WalletTransactions.Add(ledger);
         return Task.CompletedTask;
     }

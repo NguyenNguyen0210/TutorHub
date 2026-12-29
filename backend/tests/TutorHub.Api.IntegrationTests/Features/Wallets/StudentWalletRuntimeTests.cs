@@ -9,7 +9,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using TutorHub.Application.Abstractions.Authentication;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Common.Models;
@@ -22,7 +21,6 @@ using TutorHub.Application.Features.StudentWallets.CreateVnPayTopUp;
 using TutorHub.Application.Features.StudentWallets.GetMyTopUpRequests;
 using TutorHub.Application.Features.StudentWallets.Services;
 using TutorHub.Application.Features.Users.GetAdminUserById;
-using TutorHub.Application.Features.Wallets.Common;
 using TutorHub.Application.Features.Wallets.CompleteWithdrawal;
 using TutorHub.Application.Features.Wallets.CreateWithdrawal;
 using TutorHub.Application.Features.Wallets.DTOs;
@@ -57,7 +55,7 @@ public class StudentWalletRuntimeTests : IntegrationTestBase
     [InlineData("pay", "pay")]
     [InlineData("withdraw", "withdraw")]
     [InlineData("pay", "withdraw")]
-    public async Task CompetingDebits_OnlyOneSpendsBalance_EvenAfterReplay(string first, string second)
+    public async Task RepeatedDebits_OnlyFirstSpendsBalance(string first, string second)
     {
         var (_, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
         var (studentUser, student, service) = await SeedHelper.SeedMarketplaceAsync(Db, tutor, admin.Id);
@@ -72,7 +70,7 @@ public class StudentWalletRuntimeTests : IntegrationTestBase
         Db.Wallets.Add(wallet);
         await Db.SaveChangesAsync();
 
-        async Task<HttpResponseMessage> DebitAsync(string operation, string key)
+        async Task<HttpResponseMessage> DebitAsync(string operation)
         {
             using var request = operation == "pay"
                 ? new HttpRequestMessage(HttpMethod.Post, $"/api/v1/payments/{booking.Id}/wallet")
@@ -81,22 +79,14 @@ public class StudentWalletRuntimeTests : IntegrationTestBase
                     Content = JsonContent.Create(new CreateWithdrawalCommand(
                         booking.TotalPrice, "Vietcombank", "VCB", "1234567890", "INTEGRATION STUDENT"))
                 };
-            request.Headers.Add("Idempotency-Key", key);
             return await client.SendAsync(request);
         }
 
-        var firstKey = Guid.NewGuid().ToString("N");
-        var secondKey = Guid.NewGuid().ToString("N");
-        var results = await Task.WhenAll(DebitAsync(first, firstKey), DebitAsync(second, secondKey));
-        using var winner = results.Single(r => r.IsSuccessStatusCode);
-        using var loser = results.Single(r => !r.IsSuccessStatusCode);
-        loser.StatusCode.Should().Be(first == "pay" && second == "pay" ? HttpStatusCode.Conflict : HttpStatusCode.BadRequest);
-        var (operation, key) = winner == results[0] ? (first, firstKey) : (second, secondKey);
-        var paid = operation == "pay";
+        using var winner = await DebitAsync(first);
+        using var loser = await DebitAsync(second);
+        var paid = first == "pay";
         winner.StatusCode.Should().Be(paid ? HttpStatusCode.OK : HttpStatusCode.Created);
-        using var replay = await DebitAsync(operation, key);
-        replay.StatusCode.Should().Be(winner.StatusCode);
-        replay.Headers.GetValues("Idempotency-Replay").Should().ContainSingle().Which.Should().Be("true");
+        loser.StatusCode.Should().Be(first == "pay" && second == "pay" ? HttpStatusCode.Conflict : HttpStatusCode.BadRequest);
 
         var fresh = await Db.Wallets.AsNoTracking().SingleAsync(w => w.Id == wallet.Id);
         fresh.AvailableBalance.Should().Be(0m);
@@ -190,111 +180,6 @@ public class StudentWalletRuntimeTests : IntegrationTestBase
     }
 
     [Fact]
-    [Trait("Category", "CriticalFlow")]
-    public async Task ConcurrentRefunds_WhenStudentWalletDoesNotYetExist_ProvisionOnceAndConserveTotal()
-    {
-        var (_, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
-        var (studentUser, student, _) = await SeedHelper.SeedMarketplaceAsync(Db, tutor, admin.Id);
-        // Intentionally NO wallet row seeded for studentUser!
-        (await Db.Wallets.AsNoTracking().AnyAsync(w => w.UserId == studentUser.Id)).Should().BeFalse();
-
-        var connString = Db.Database.GetConnectionString()!;
-        var txLock = Factory.Services.GetRequiredService<ITransactionLock>();
-        var gateA = new SqlMatchGateInterceptor("INSERT INTO \"Wallets\"");
-        var gateB = new SqlMatchGateInterceptor("INSERT INTO \"Wallets\"");
-        var pidA = new BackendPidCaptureInterceptor();
-        var pidB = new BackendPidCaptureInterceptor();
-        var holdBeforeCommitA = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var reachedBeforeCommitA = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        async Task RunRefundAsync(
-            decimal amount,
-            string tag,
-            SqlMatchGateInterceptor insertGate,
-            BackendPidCaptureInterceptor pidCapture,
-            bool holdBeforeCommit)
-        {
-            var opts = new DbContextOptionsBuilder<TutorHub.Infrastructure.Persistence.AppDbContext>()
-                .UseNpgsql(connString)
-                .AddInterceptors(insertGate, pidCapture)
-                .Options;
-            await using var db = new TutorHub.Infrastructure.Persistence.AppDbContext(opts);
-            var walletService = new StudentWalletService(db, txLock);
-
-            await using var tx = await txLock.BeginTransactionAsync(db, CancellationToken.None);
-            var now = DateTime.UtcNow;
-            await walletService.EnsureWalletExistsAsync(student.Id, studentUser.Id, now, CancellationToken.None);
-            var lockedWallets = await WalletLockHelper.LockByUserIdsAsync(db, txLock, studentUser.Id, studentUser.Id, CancellationToken.None);
-            await walletService.CreditRefundAsync(
-                lockedStudentWallet: lockedWallets.Single(),
-                studentProfileId: student.Id,
-                studentUserId: studentUser.Id,
-                amount: amount,
-                now: now,
-                entry: new WalletLedgerEntry(
-                    WalletTransactionType.RefundCredit,
-                    ReferenceType: "ConcurrentRefundTest",
-                    ReferenceId: Guid.NewGuid(),
-                    Description: $"Concurrent refund {tag}"),
-                cancellationToken: CancellationToken.None);
-            await db.SaveChangesAsync(CancellationToken.None);
-            if (holdBeforeCommit)
-            {
-                reachedBeforeCommitA.TrySetResult();
-                await holdBeforeCommitA.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            }
-            if (tx is not null) await tx.CommitAsync(CancellationToken.None);
-        }
-
-        var taskA = Task.Run(() => RunRefundAsync(200_000m, "A", gateA, pidA, holdBeforeCommit: true));
-        var taskB = Task.Run(() => RunRefundAsync(300_000m, "B", gateB, pidB, holdBeforeCommit: false));
-
-        try
-        {
-            // Prove both connections reached first-time wallet INSERT simultaneously while no wallet exists.
-            await Task.WhenAll(gateA.Arrived, gateB.Arrived).WaitAsync(TimeSpan.FromSeconds(10));
-
-            // Let A insert & hold the uncommitted unique index row lock, then release B and prove B genuinely
-            // blocks in PostgreSQL waiting on A's exact backend PID before A commits.
-            gateA.Release();
-            await reachedBeforeCommitA.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            gateB.Release();
-            await PostgresLockWaitHelper.WaitForWaitersBlockedByAsync(
-                Db,
-                pidA.CurrentPid,
-                () => [pidB.CurrentPid],
-                expectedWaiterCount: 1,
-                timeout: TimeSpan.FromSeconds(10),
-                taskA,
-                taskB);
-        }
-        finally
-        {
-            gateA.Release();
-            gateB.Release();
-            holdBeforeCommitA.TrySetResult();
-        }
-
-        await Task.WhenAll(taskA, taskB).WaitAsync(TimeSpan.FromSeconds(15));
-
-        await using var verifyDb = new TutorHub.Infrastructure.Persistence.AppDbContext(
-            new DbContextOptionsBuilder<TutorHub.Infrastructure.Persistence.AppDbContext>().UseNpgsql(connString).Options);
-        var wallet = await verifyDb.Wallets.AsNoTracking().SingleAsync(w => w.UserId == studentUser.Id);
-        wallet.StudentProfileId.Should().Be(student.Id);
-        wallet.AvailableBalance.Should().Be(500_000m);
-
-        var ledgers = await verifyDb.WalletTransactions.AsNoTracking()
-            .Where(t => t.WalletId == wallet.Id)
-            .OrderBy(t => t.BalanceBefore)
-            .ToListAsync();
-        ledgers.Should().HaveCount(2);
-        ledgers[0].BalanceBefore.Should().Be(0m);
-        ledgers[0].BalanceAfter.Should().Be(200_000m);
-        ledgers[1].BalanceBefore.Should().Be(200_000m);
-        ledgers[1].BalanceAfter.Should().Be(500_000m);
-    }
-
-    [Fact]
     public async Task CreditRefund_OnLegacyWalletMissingStudentProfileId_LinksProfileAndCreditsBalance()
     {
         var (_, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
@@ -311,17 +196,15 @@ public class StudentWalletRuntimeTests : IntegrationTestBase
         await Db.SaveChangesAsync();
         Db.ChangeTracker.Clear();
 
-        var txLock = Scope.ServiceProvider.GetRequiredService<ITransactionLock>();
         var walletService = Scope.ServiceProvider.GetRequiredService<IStudentWalletService>();
         var now = DateTime.UtcNow;
-        await using var tx = await txLock.BeginTransactionAsync(Db, CancellationToken.None);
         await walletService.EnsureWalletExistsAsync(student.Id, studentUser.Id, now, CancellationToken.None);
-        // EnsureWalletExistsAsync must NOT mutate an existing wallet's StudentProfileId before locking.
+        // EnsureWalletExistsAsync must NOT mutate an existing wallet's StudentProfileId.
         (await Db.Wallets.AsNoTracking().SingleAsync(w => w.Id == legacyWallet.Id)).StudentProfileId.Should().BeNull();
 
-        var lockedWallets = await WalletLockHelper.LockByUserIdsAsync(Db, txLock, studentUser.Id, studentUser.Id, CancellationToken.None);
+        var trackedWallet = await Db.Wallets.SingleAsync(w => w.UserId == studentUser.Id);
         await walletService.CreditRefundAsync(
-            lockedStudentWallet: lockedWallets.Single(),
+            studentWallet: trackedWallet,
             studentProfileId: student.Id,
             studentUserId: studentUser.Id,
             amount: 125_000m,
@@ -333,7 +216,6 @@ public class StudentWalletRuntimeTests : IntegrationTestBase
                 Description: "Refund to legacy wallet missing StudentProfileId"),
             cancellationToken: CancellationToken.None);
         await Db.SaveChangesAsync();
-        await tx!.CommitAsync();
 
         var fresh = await Db.Wallets.AsNoTracking().SingleAsync(w => w.Id == legacyWallet.Id);
         fresh.StudentProfileId.Should().Be(student.Id);
@@ -403,7 +285,7 @@ public class StudentWalletRuntimeTests : IntegrationTestBase
         var walletService = Scope.ServiceProvider.GetRequiredService<IStudentWalletService>();
 
         await walletService.CreditRefundAsync(
-            lockedStudentWallet: null,
+            studentWallet: null,
             studentProfileId: student.Id,
             studentUserId: studentUser.Id,
             amount: amount,
@@ -472,24 +354,19 @@ public class StudentWalletRuntimeTests : IntegrationTestBase
             .Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("*must be tracked by the current DbContext*");
 
-        // 4. Positive refund without a pre-locked wallet must fail rather than issuing an out-of-order fallback lock.
+        // 4. Positive refund without a tracked student wallet must fail.
         await FluentActions.Awaiting(() => walletService.CreditRefundAsync(
-                lockedStudentWallet: null, profileB.Id, studentB.Id, 100_000m, now, validEntry, CancellationToken.None))
+                studentWallet: null, profileB.Id, studentB.Id, 100_000m, now, validEntry, CancellationToken.None))
             .Should().ThrowAsync<InvalidOperationException>()
-            .WithMessage("*pre-locked student wallet*");
+            .WithMessage("*tracked student wallet*");
 
-        // 5. EnsureWalletExistsAsync + ordered pair lock must also refuse overwriting an existing mismatched StudentProfileId.
-        var txLock = Scope.ServiceProvider.GetRequiredService<ITransactionLock>();
-        await using (var tx = await txLock.BeginTransactionAsync(Db, CancellationToken.None))
-        {
-            await walletService.EnsureWalletExistsAsync(profileA.Id, studentB.Id, now, CancellationToken.None);
-            var lockedB = (await WalletLockHelper.LockByUserIdsAsync(Db, txLock, studentB.Id, studentB.Id, CancellationToken.None)).Single();
-            await FluentActions.Awaiting(() => walletService.CreditRefundAsync(
-                    lockedB, profileA.Id, studentB.Id, 100_000m, now, validEntry, CancellationToken.None))
-                .Should().ThrowAsync<InvalidOperationException>()
-                .WithMessage("*does not belong to StudentProfile*");
-            await tx!.RollbackAsync();
-        }
+        // 5. EnsureWalletExistsAsync + CreditRefundAsync must also refuse overwriting an existing mismatched StudentProfileId.
+        await walletService.EnsureWalletExistsAsync(profileA.Id, studentB.Id, now, CancellationToken.None);
+        var loadedB = await Db.Wallets.SingleAsync(w => w.UserId == studentB.Id);
+        await FluentActions.Awaiting(() => walletService.CreditRefundAsync(
+                loadedB, profileA.Id, studentB.Id, 100_000m, now, validEntry, CancellationToken.None))
+            .Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*does not belong to StudentProfile*");
 
         var freshWalletB = await Db.Wallets.AsNoTracking().SingleAsync(w => w.Id == walletB.Id);
         freshWalletB.StudentProfileId.Should().Be(profileB.Id);
@@ -524,7 +401,6 @@ public class StudentWalletRuntimeTests : IntegrationTestBase
         Db.ChangeTracker.Clear();
 
         using var adminClient = CreateAuthenticatedClient(admin);
-        adminClient.DefaultRequestHeaders.Add("Idempotency-Key", Guid.NewGuid().ToString("N"));
 
         var response = await adminClient.PostAsJsonAsync(
             "/api/v1/admin/student-wallets/adjust",
@@ -628,45 +504,35 @@ public class StudentWalletRuntimeTests : IntegrationTestBase
 
     [Fact]
     [Trait("Category", "CriticalFlow")]
-    public async Task CreateVnPayTopUp_DoesNotLockExistingWallet_HandlesConcurrentFirstTopUpsReplayAndLegacyWallet()
+    public async Task CreateVnPayTopUp_DoesNotLockExistingWallet_HandlesConcurrentFirstTopUpsAndLegacyWallet()
     {
         var (_, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
 
-        // 1. Two concurrent first-time top-up requests with DISTINCT Idempotency-Keys (student has NO wallet yet):
-        //    provisions exactly one wallet via ON CONFLICT, leaves balance 0, and replay returns cached response.
+        // 1. Two concurrent first-time top-up requests (student has NO wallet yet):
+        //    provisions exactly one wallet via ON CONFLICT and leaves balance 0.
         var (firstStudent, firstProfile, _) = await SeedHelper.SeedMarketplaceAsync(Db, tutor, admin.Id);
         (await Db.Wallets.AsNoTracking().AnyAsync(w => w.UserId == firstStudent.Id)).Should().BeFalse();
 
         using var client1 = CreateAuthenticatedClient(firstStudent);
         using var client2 = CreateAuthenticatedClient(firstStudent);
 
-        async Task<HttpResponseMessage> PostTopUpAsync(HttpClient client, string key, decimal amount = 150_000m)
+        async Task<HttpResponseMessage> PostTopUpAsync(HttpClient client, decimal amount = 150_000m)
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/wallets/me/top-up/vnpay")
             {
                 Content = JsonContent.Create(new { amount })
             };
-            req.Headers.Add("Idempotency-Key", key);
             return await client.SendAsync(req);
         }
 
-        var keyA = $"topup-{Guid.NewGuid():N}";
-        var keyB = $"topup-{Guid.NewGuid():N}";
         var firstResponses = await Task.WhenAll(
-            PostTopUpAsync(client1, keyA),
-            PostTopUpAsync(client2, keyB)).WaitAsync(TimeSpan.FromSeconds(15));
+            PostTopUpAsync(client1),
+            PostTopUpAsync(client2)).WaitAsync(TimeSpan.FromSeconds(15));
 
         firstResponses.Should().OnlyContain(r => r.StatusCode == HttpStatusCode.OK);
         var bodyA = await firstResponses[0].Content.ReadFromJsonAsync<ApiResponse<TutorHub.Application.Features.StudentWallets.DTOs.VnPayTopUpRedirectDto>>(JsonOptions);
         var bodyB = await firstResponses[1].Content.ReadFromJsonAsync<ApiResponse<TutorHub.Application.Features.StudentWallets.DTOs.VnPayTopUpRedirectDto>>(JsonOptions);
         bodyA!.Data!.TopUpRequestId.Should().NotBe(bodyB!.Data!.TopUpRequestId);
-
-        // Replay with keyA returns cached response without creating a 3rd TopUpRequest.
-        using var replayResp = await PostTopUpAsync(client1, keyA);
-        replayResp.StatusCode.Should().Be(HttpStatusCode.OK);
-        replayResp.Headers.GetValues("Idempotency-Replay").Should().ContainSingle().Which.Should().Be("true");
-        var replayBody = await replayResp.Content.ReadFromJsonAsync<ApiResponse<TutorHub.Application.Features.StudentWallets.DTOs.VnPayTopUpRedirectDto>>(JsonOptions);
-        replayBody!.Data!.TopUpRequestId.Should().Be(bodyA.Data.TopUpRequestId);
 
         var createdWallet = await Db.Wallets.AsNoTracking().SingleAsync(w => w.UserId == firstStudent.Id);
         createdWallet.StudentProfileId.Should().Be(firstProfile.Id);
@@ -685,7 +551,7 @@ public class StudentWalletRuntimeTests : IntegrationTestBase
                 .AsNoTracking()
                 .FirstAsync();
 
-            using var nonBlockingResp = await PostTopUpAsync(client1, $"topup-unlocked-{Guid.NewGuid():N}")
+            using var nonBlockingResp = await PostTopUpAsync(client1)
                 .WaitAsync(TimeSpan.FromSeconds(5));
             nonBlockingResp.StatusCode.Should().Be(HttpStatusCode.OK);
             await walletShareTx.CommitAsync();
@@ -700,9 +566,7 @@ public class StudentWalletRuntimeTests : IntegrationTestBase
         {
             var actor = new TestCurrentUserService();
             actor.Set(firstStudent.Id, UserRole.Student);
-            var walletService = new TutorHub.Application.Features.StudentWallets.Services.StudentWalletService(
-                recordedDb,
-                Factory.Services.GetRequiredService<ITransactionLock>());
+            var walletService = new TutorHub.Application.Features.StudentWallets.Services.StudentWalletService(recordedDb);
             var handler = new CreateVnPayTopUpCommandHandler(
                 recordedDb,
                 actor,
@@ -765,64 +629,16 @@ public class StudentWalletRuntimeTests : IntegrationTestBase
         lib.AddRequestData("vnp_TransactionNo", "654321987");
         var ipnUrl = lib.CreateRequestUrl("/api/v1/payments/vnpay/ipn", vnPayOpts.HashSecret);
 
-        using var ipnClient1 = Factory.CreateClient();
-        using var ipnClient2 = Factory.CreateClient();
+        using var ipnClient = Factory.CreateClient();
+        var ipn1 = await ipnClient.GetAsync(ipnUrl);
+        ipn1.EnsureSuccessStatusCode();
+        (await ipn1.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("RspCode").GetString().Should().Be("00");
 
-        await using (var ipnBarrier = await Db.Database.BeginTransactionAsync())
-        {
-            var blockerPid = await PostgresLockWaitHelper.GetBackendPidAsync(Db);
-            await Db.TopUpRequests
-                .FromSqlInterpolated($"SELECT * FROM \"TopUpRequests\" WHERE \"Id\" = {topUp.TopUpRequestId} FOR UPDATE")
-                .AsNoTracking()
-                .FirstAsync();
-
-            var ipn1 = ipnClient1.GetAsync(ipnUrl);
-            var ipn2 = ipnClient2.GetAsync(ipnUrl);
-            try
-            {
-                await PostgresLockWaitHelper.WaitForBlockedByAsync(Db, blockerPid, minimumWaiters: 2, expectedWaitingTasks: [ipn1, ipn2]);
-            }
-            finally
-            {
-                await ipnBarrier.CommitAsync();
-            }
-
-            var responses = await Task.WhenAll(ipn1, ipn2).WaitAsync(TimeSpan.FromSeconds(15));
-            var codes = new List<string>();
-            foreach (var r in responses)
-            {
-                r.EnsureSuccessStatusCode();
-                var json = await r.Content.ReadFromJsonAsync<JsonElement>();
-                codes.Add(json.GetProperty("RspCode").GetString()!);
-            }
-            codes.Should().BeEquivalentTo(["00", "02"]);
-        }
+        var ipn2 = await ipnClient.GetAsync(ipnUrl);
+        ipn2.EnsureSuccessStatusCode();
+        (await ipn2.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("RspCode").GetString().Should().Be("02");
 
         (await Db.Wallets.AsNoTracking().SingleAsync(w => w.Id == legacyWallet.Id)).AvailableBalance.Should().Be(200_000m);
         (await Db.WalletTransactions.AsNoTracking().CountAsync(t => t.ReferenceId == topUp.TopUpRequestId && t.Type == WalletTransactionType.TopUpCredit)).Should().Be(1);
-    }
-
-    private sealed class SqlMatchGateInterceptor(string sqlSubstring) : DbCommandInterceptor
-    {
-        private readonly TaskCompletionSource _arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public Task Arrived => _arrived.Task;
-        public void Release() => _release.TrySetResult();
-
-        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
-            DbCommand command,
-            CommandEventData eventData,
-            InterceptionResult<int> result,
-            CancellationToken cancellationToken = default)
-        {
-            if (command.CommandText.Contains(sqlSubstring, StringComparison.Ordinal))
-            {
-                _arrived.TrySetResult();
-                await _release.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
-            }
-
-            return result;
-        }
     }
 }

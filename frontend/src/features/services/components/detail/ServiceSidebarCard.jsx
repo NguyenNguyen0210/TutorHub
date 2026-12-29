@@ -69,7 +69,7 @@ export default function ServiceSidebarCard({
     try {
       const booking = await createBooking(service.id);
       if (booking?.id) {
-        if (!booking.recovered) toast.success('Đã khóa giữ chỗ trong 15 phút. Vui lòng hoàn tất thanh toán bên dưới.');
+        toast.success('Đã khóa giữ chỗ trong 15 phút. Vui lòng hoàn tất thanh toán bên dưới.');
         navigate(`/student/bookings/${booking.id}/checkout`);
       }
     } catch (err) {

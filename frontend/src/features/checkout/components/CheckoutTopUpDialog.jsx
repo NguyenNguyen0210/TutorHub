@@ -1,5 +1,3 @@
-import { useFinancialRequest } from '@/shared/hooks/useIdempotencyKey';
-import { requirePaymentRedirect } from '@/shared/api/financialRecovery';
 import { userFacingError } from '@/shared/utils/userFacingError';
 import React, { useEffect, useRef, useState } from 'react';
 import { Drawer } from '@/shared/components/ui/Avatar';
@@ -17,7 +15,6 @@ export default function CheckoutTopUpDialog({ open, onClose, shortfall, suggeste
   const [error, setError] = useState(null);
   const wasOpenRef = useRef(false);
   const submittingRef = useRef(false);
-  const runFinancial = useFinancialRequest();
 
   useEffect(() => {
     if (open && !wasOpenRef.current) {
@@ -43,9 +40,10 @@ export default function CheckoutTopUpDialog({ open, onClose, shortfall, suggeste
     setSubmitting(true);
     setError(null);
     try {
-      const result = await runFinancial('student-top-up', value,
-        key => studentWalletService.createVnPayTopUp({ amount: value }, key).then(requirePaymentRedirect),
-        '/wallets/me/top-up/vnpay');
+      const result = await studentWalletService.createVnPayTopUp({ amount: value });
+      if (!result?.paymentUrl) {
+        throw new Error('Không thể tạo yêu cầu nạp tiền. Vui lòng thử lại.');
+      }
       setPaymentUrl(result.paymentUrl);
       if (paymentTab) paymentTab.location.href = result.paymentUrl;
     } catch (err) {

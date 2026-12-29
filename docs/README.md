@@ -23,7 +23,7 @@ Welcome to the central documentation for **TutorHub**, structured as **Docs as C
 | [OpenAPI Snapshot](design/openapi.json) | Static OpenAPI JSON snapshot |
 | [UI/UX Design System](design/ui-ux.md) | Design System v3 tokens, typography, and layout principles |
 | [Threat Model](design/threat-model.md) | Attack surfaces, auth/payment/upload mitigations, and security invariants |
-| Architecture Decision Records | [0001 Clean Architecture](adr/0001-clean-architecture.md) · [0002 VSA](adr/0002-vertical-slice-architecture.md) · [0003 CQRS & MediatR](adr/0003-cqrs-and-mediatr.md) · [0004 Postgres Concurrency](adr/0004-postgresql-concurrency.md) · [0005 Outbox (superseded)](adr/0005-outbox-pattern.md) · [0006 Idempotency](adr/0006-payment-idempotency.md) · [0007 Structured Logging](adr/0007-structured-logging.md) · [0008 Notifications](adr/0008-direct-notifications.md) |
+| Architecture Decision Records | [0001 Clean Architecture](adr/0001-clean-architecture.md) · [0002 VSA](adr/0002-vertical-slice-architecture.md) · [0003 CQRS & MediatR](adr/0003-cqrs-and-mediatr.md) · [0004 Postgres Concurrency](adr/0004-postgresql-concurrency.md) · [0005 Outbox (superseded)](adr/0005-outbox-pattern.md) · [0006 Idempotency (retired)](adr/0006-payment-idempotency.md) · [0007 Structured Logging](adr/0007-structured-logging.md) · [0008 Notifications](adr/0008-direct-notifications.md) |
 
 ## 3. Development (`docs/development/`)
 | Document | Purpose |

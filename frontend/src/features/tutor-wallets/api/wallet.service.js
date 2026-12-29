@@ -11,7 +11,6 @@
  * - GET  /wallets/me/statement      → PagedResult<WalletTransactionDto>
  */
 import api from '../../../shared/api/api.js';
-import { idempotencyHeaders } from '../../../shared/api/idempotency.js';
 
 function toNumber(value, fallback = 0) {
   const parsed = Number(value);
@@ -82,9 +81,8 @@ export const walletService = {
    * POST /wallets/me/withdrawals → 201 Created + WithdrawalDto
    * Body: { amount, bankName, bankCode, accountNumber, accountHolderName, note }
    */
-  async createWithdrawal(payload, idempotencyKey = null) {
-    const headers = idempotencyHeaders(idempotencyKey);
-    return api.post('/wallets/me/withdrawals', payload, { headers, errorPresentation: 'local' });
+  async createWithdrawal(payload) {
+    return api.post('/wallets/me/withdrawals', payload, { errorPresentation: 'local' });
   },
 
   /**

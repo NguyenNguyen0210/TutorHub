@@ -1,13 +1,11 @@
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Common.Notifications;
 using TutorHub.Application.Features.Bookings.DTOs;
 using TutorHub.Application.Features.Notifications;
 using TutorHub.Application.Features.Reminders;
 using TutorHub.Application.Features.Sessions.Scheduling;
 using TutorHub.Application.Features.StudentWallets.Services;
-using TutorHub.Application.Features.Wallets.Common;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 
@@ -22,7 +20,6 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
     private readonly ICurrentUserService _currentUserService;
     private readonly IStudentWalletService _studentWalletService;
     private readonly SessionSchedulePolicy _policy;
-    private readonly ITransactionLock _transactionLock;
 
     public EnrollmentCancellationService(
         NotificationService notifications,
@@ -31,8 +28,7 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
         IAuditLogService auditLogService,
         ICurrentUserService currentUserService,
         IStudentWalletService studentWalletService,
-        SessionSchedulePolicy policy,
-        ITransactionLock transactionLock)
+        SessionSchedulePolicy policy)
     {
         _notifications = notifications;
         _context = context;
@@ -41,7 +37,6 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
         _currentUserService = currentUserService;
         _studentWalletService = studentWalletService;
         _policy = policy;
-        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
     }
 
     public async Task<EnrollmentDto> CancelAsync(EnrollmentCancellationRequest request, CancellationToken cancellationToken)
@@ -100,12 +95,9 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
 
         var trimmedReason = request.Reason?.Trim() ?? string.Empty;
 
-        // Lock order: Sessions (ORDER BY Id) -> Enrollment -> Wallets (ORDER BY Id).
-        await using var tx = await _context.Database.BeginTransactionAsync(cancellationToken);
-        await _transactionLock.LockRowAsync(_context,
-            $"SELECT 1 FROM \"Sessions\" WHERE \"EnrollmentId\" = {request.EnrollmentId} ORDER BY \"Id\" FOR UPDATE", cancellationToken);
-        await _transactionLock.LockRowAsync(_context,
-            $"SELECT 1 FROM \"Enrollments\" WHERE \"Id\" = {request.EnrollmentId} FOR UPDATE", cancellationToken);
+        await using var tx = _context.Database?.IsRelational() == true
+            ? await _context.Database.BeginTransactionAsync(cancellationToken)
+            : null;
 
         IQueryable<Enrollment> query = isAdmin
             ? _context.Enrollments.IgnoreQueryFilters()
@@ -124,7 +116,7 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
             throw new NotFoundException("Enrollment", request.EnrollmentId);
         }
 
-        // 1. Actor-specific authorization & enrollment status validation after acquiring row locks.
+        // 1. Actor-specific authorization & enrollment status validation.
         switch (request.CancelledBy)
         {
             case CancelledBy.Student:
@@ -223,15 +215,16 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
             IReadOnlyList<NotificationMessage> refundMessages = [];
             if (refundAmount > 0)
             {
-                // Ensure the student wallet row exists BEFORE acquiring the first wallet lock so both
-                // wallets are locked together in a single ORDER BY "Id" FOR UPDATE pass.
                 await _studentWalletService.EnsureWalletExistsAsync(
                     enrollment.StudentProfileId, enrollment.StudentProfile.UserId, now, cancellationToken);
 
-                var lockedWallets = await WalletLockHelper.LockByUserIdsAsync(
-                    _context, _transactionLock, enrollment.TutorProfile.UserId, enrollment.StudentProfile.UserId, cancellationToken);
+                var tutorUserId = enrollment.TutorProfile.UserId;
+                var studentUserId = enrollment.StudentProfile.UserId;
+                var wallets = await _context.Wallets
+                    .Where(w => w.UserId == tutorUserId || w.UserId == studentUserId)
+                    .ToListAsync(cancellationToken);
 
-                var tutorWallet = lockedWallets.FirstOrDefault(w => w.UserId == enrollment.TutorProfile.UserId);
+                var tutorWallet = wallets.FirstOrDefault(w => w.UserId == tutorUserId);
 
                 if (tutorWallet == null)
                 {
@@ -242,7 +235,7 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
                 if (tutorWallet.TutorProfileId.HasValue && tutorWallet.TutorProfileId.Value != enrollment.TutorProfileId)
                 {
                     throw new InvalidOperationException(
-                        $"Locked tutor wallet '{tutorWallet.Id}' does not belong to TutorProfile '{enrollment.TutorProfileId}' (User '{enrollment.TutorProfile.UserId}').");
+                        $"Tutor wallet '{tutorWallet.Id}' does not belong to TutorProfile '{enrollment.TutorProfileId}' (User '{tutorUserId}').");
                 }
 
                 if (tutorWallet.TutorProfileId is null)
@@ -262,7 +255,7 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
                         CreatedByUserId: request.ActorUserId));
                 _context.WalletTransactions.Add(escrowLedger);
 
-                var studentWallet = lockedWallets.FirstOrDefault(w => w.UserId == enrollment.StudentProfile.UserId);
+                var studentWallet = wallets.FirstOrDefault(w => w.UserId == studentUserId);
 
                 await _studentWalletService.CreditRefundAsync(
                     studentWallet,
@@ -316,12 +309,12 @@ public sealed class EnrollmentCancellationService : IEnrollmentCancellationServi
                 trimmedReason), cancellationToken);
 
             await _context.SaveChangesAsync(cancellationToken);
-            await tx.CommitAsync(cancellationToken);
+            if (tx is not null) await tx.CommitAsync(cancellationToken);
             await _notifications.SendAsync([.. refundMessages, .. messages], cancellationToken);
         }
         catch
         {
-            await tx.RollbackAsync(cancellationToken);
+            if (tx is not null) await tx.RollbackAsync(cancellationToken);
             throw;
         }
 

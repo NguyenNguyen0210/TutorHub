@@ -10,7 +10,6 @@ using TutorHub.Application.Features.Payments.PayBookingFromWallet;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 using TutorHub.Infrastructure.BackgroundJobs;
-using TutorHub.Infrastructure.Idempotency;
 
 namespace TutorHub.Api.IntegrationTests;
 
@@ -209,84 +208,5 @@ public class BackgroundJobsConcurrencyTests : IntegrationTestBase
             enrollmentCount.Should().Be(0);
             finalWallet.AvailableBalance.Should().Be(1_000_000m);
         }
-    }
-
-    [Fact]
-    public async Task ConcurrentIdempotencyCleanupWorkers_PurgeExpiredCompletedAndKeepUnresolvedRecords()
-    {
-        var now = DateTime.UtcNow;
-        var prefix = $"cleanup-race-{Guid.NewGuid():N}";
-
-        var expiredCompleted = Enumerable.Range(0, 5).Select(i =>
-        {
-            var r = new IdempotencyRecord
-            {
-                Id = Guid.NewGuid(),
-                Key = $"{prefix}-exp-{i}",
-                Endpoint = "/api/v1/bookings",
-                RequestHash = $"hash-exp-{i}",
-                CreatedAt = now.AddDays(-2),
-                ExpiresAt = now.AddMinutes(-10)
-            };
-            r.MarkCompleted(200, "application/json", "{}");
-            return r;
-        }).ToList();
-
-        var freshCompleted = new IdempotencyRecord
-        {
-            Id = Guid.NewGuid(),
-            Key = $"{prefix}-fresh",
-            Endpoint = "/api/v1/bookings",
-            RequestHash = "hash-fresh",
-            CreatedAt = now,
-            ExpiresAt = now.AddHours(23)
-        };
-        freshCompleted.MarkCompleted(200, "application/json", "{}");
-
-        var oldProcessing = new IdempotencyRecord
-        {
-            Id = Guid.NewGuid(),
-            Key = $"{prefix}-proc",
-            Endpoint = "/api/v1/bookings",
-            RequestHash = "hash-proc",
-            Status = IdempotencyRecordStatus.Processing,
-            CreatedAt = now.AddDays(-2),
-            ExpiresAt = now.AddDays(-1)
-        };
-
-        var oldFailed = new IdempotencyRecord
-        {
-            Id = Guid.NewGuid(),
-            Key = $"{prefix}-fail",
-            Endpoint = "/api/v1/bookings",
-            RequestHash = "hash-fail",
-            CreatedAt = now.AddDays(-2),
-            ExpiresAt = now.AddDays(-1)
-        };
-        oldFailed.MarkFailed();
-
-        Db.IdempotencyRecords.AddRange(expiredCompleted);
-        Db.IdempotencyRecords.AddRange(freshCompleted, oldProcessing, oldFailed);
-        await Db.SaveChangesAsync();
-        Db.ChangeTracker.Clear();
-
-        var scopeFactory = Factory.Services.GetRequiredService<IServiceScopeFactory>();
-        var workers = Enumerable.Range(0, 3)
-            .Select(_ => new IdempotencyCleanupJob(scopeFactory, NullLogger<IdempotencyCleanupJob>.Instance))
-            .ToArray();
-
-        await Task.WhenAll(workers.Select(w => w.PurgeExpiredRecordsAsync(CancellationToken.None)));
-
-        var remainingKeys = await Db.IdempotencyRecords.AsNoTracking()
-            .Where(r => r.Key.StartsWith(prefix))
-            .Select(r => r.Key)
-            .ToListAsync();
-
-        remainingKeys.Should().BeEquivalentTo(new[]
-        {
-            freshCompleted.Key,
-            oldProcessing.Key,
-            oldFailed.Key
-        });
     }
 }

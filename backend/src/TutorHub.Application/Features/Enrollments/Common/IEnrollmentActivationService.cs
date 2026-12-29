@@ -17,13 +17,13 @@ public interface IEnrollmentActivationService
 {
     /// <summary>
     /// Activates an enrollment and credits the tutor's pending escrow wallet.
-    /// Pass <paramref name="lockedTutorWallet"/> only when the caller already acquired a <c>FOR UPDATE</c>
-    /// lock on that wallet in the same <see cref="IAppDbContext"/> transaction (e.g. <c>PayBookingFromWallet</c>
-    /// via <c>WalletLockHelper</c>). When <c>null</c> (e.g. VNPay webhook), this method locks the tutor wallet itself.
+    /// Pass <paramref name="tutorWallet"/> when the caller already loaded and tracked that wallet
+    /// in the same <see cref="IAppDbContext"/> (e.g. <c>PayBookingFromWallet</c>). When <c>null</c>
+    /// (e.g. VNPay webhook), this method loads the tutor wallet itself.
     /// </summary>
     Task<Enrollment> ActivateAsync(
         Booking booking,
         DateTime now,
-        Wallet? lockedTutorWallet = null,
+        Wallet? tutorWallet = null,
         CancellationToken cancellationToken = default);
 }

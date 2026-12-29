@@ -15,6 +15,7 @@ import {
 import { walletService } from '../src/features/tutor-wallets/api/wallet.service.js';
 import { enrollmentService } from '../src/features/enrollments/api/enrollment.service.js';
 import { bookingService } from '../src/features/bookings/api/booking.service.js';
+import { chatService } from '../src/features/conversations/api/chat.service.js';
 
 function createClient() {
   return new QueryClient({
@@ -199,4 +200,23 @@ test('enrollmentService and bookingService forward AbortSignal and do not fallba
   assert.equal(calls[1].path, '/bookings');
   assert.equal(calls[1].options.signal, controller.signal);
   assert.equal(calls.length, 3);
+});
+
+test('bookingService.createBooking and chatService.sendMessage omit Idempotency-Key headers', async t => {
+  const posts = [];
+  t.mock.method(api, 'post', async (path, body, options) => {
+    posts.push({ path, body, options });
+    return { id: 'created-id' };
+  });
+
+  await bookingService.createBooking('svc-1');
+  await chatService.sendMessage('conv-1', 'Xin chao');
+
+  assert.equal(posts.length, 2);
+  assert.deepEqual(posts[0], { path: '/bookings', body: { serviceId: 'svc-1' }, options: undefined });
+  assert.deepEqual(posts[1], {
+    path: '/conversations/conv-1/messages',
+    body: { content: 'Xin chao' },
+    options: { errorPresentation: 'local' },
+  });
 });

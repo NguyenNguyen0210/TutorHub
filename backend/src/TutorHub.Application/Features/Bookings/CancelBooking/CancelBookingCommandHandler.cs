@@ -1,6 +1,5 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Features.Bookings.DTOs;
 using TutorHub.Domain.Enums;
 
@@ -11,33 +10,21 @@ public class CancelBookingCommandHandler : IRequestHandler<CancelBookingCommand,
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly ICurrentUserService _currentUserService;
-    private readonly ITransactionLock _transactionLock;
 
     public CancelBookingCommandHandler(
         IAppDbContext context,
         IClock clock,
-        ICurrentUserService currentUserService,
-        ITransactionLock transactionLock)
+        ICurrentUserService currentUserService)
     {
         _context = context;
         _clock = clock;
         _currentUserService = currentUserService;
-        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
     }
 
     public async Task<BookingDto> Handle(CancelBookingCommand request, CancellationToken cancellationToken)
     {
         var userId = _currentUserService.UserIdOrThrow();
         var role = _currentUserService.Role;
-
-        await using var transaction = await _transactionLock.BeginTransactionAsync(_context, cancellationToken);
-
-        // Lock the booking row before reading its status so cancellation serializes with
-        // PayBookingFromWallet, HandlePaymentWebhook (Return/IPN), and ProcessBookingTimeouts.
-        await _transactionLock.LockRowAsync(
-            _context,
-            $"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {request.BookingId} FOR UPDATE",
-            cancellationToken);
 
         var booking = await _context.Bookings
             .Include(b => b.StudentProfile).ThenInclude(s => s.User)
@@ -96,10 +83,6 @@ public class CancelBookingCommandHandler : IRequestHandler<CancelBookingCommand,
         var paymentTx = await _context.GetPaymentTransactionAsync(booking.Id, cancellationToken);
 
         await _context.SaveChangesAsync(cancellationToken);
-        if (transaction != null)
-        {
-            await transaction.CommitAsync(cancellationToken);
-        }
 
         return BookingMapper.ToDto(booking, BookingMapper.ToTransactionDto(paymentTx));
     }

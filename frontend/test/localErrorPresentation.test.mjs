@@ -22,18 +22,18 @@ const { default: forgot } = await import('../src/features/auth/api/forgotPasswor
 const { mediaService: media } = await import('../src/shared/api/media.service.js');
 const { default: admin } = await import('../src/features/admin/api/admin.service.js');
 const file = new globalThis.File(['fixture'], 'fixture.png', { type: 'image/png' });
-const idempotencyKey = 'audit-request-key';
+const submissionId = 'audit-submission-id';
 
 const operations = [
   ['student profile', () => user.updateMyProfile({ fullName: 'Student' })],
   ['tutor profile', () => user.updateMyTutorProfile({ fullName: 'Tutor' })],
   ['change password', () => user.changePassword('current', 'next')],
   ['payout account', () => wallet.updatePayoutAccount({ bankName: 'Bank' })],
-  ['tutor withdrawal', () => wallet.createWithdrawal({ amount: 50000 }, idempotencyKey), true],
-  ['student withdrawal', () => student.requestWithdrawal({ amount: 50000 }, idempotencyKey), true],
-  ['checkout top-up', () => student.createVnPayTopUp({ amount: 10000 }, idempotencyKey), true],
-  ['wallet payment', () => student.payBookingFromWallet('booking', idempotencyKey), true],
-  ['VNPAY payment', () => payment.createVnPayUrl('booking', idempotencyKey), true],
+  ['tutor withdrawal', () => wallet.createWithdrawal({ amount: 50000 })],
+  ['student withdrawal', () => student.requestWithdrawal({ amount: 50000 })],
+  ['checkout top-up', () => student.createVnPayTopUp({ amount: 10000 })],
+  ['wallet payment', () => student.payBookingFromWallet('booking')],
+  ['VNPAY payment', () => payment.createVnPayUrl('booking')],
   ['edit service', () => tutor.updateService('service', { title: 'Course' })],
   ['teaching subjects', () => tutor.updateMySubjects([])],
   ['review reply', () => tutor.replyReview('review', 'Reply')],
@@ -43,7 +43,7 @@ const operations = [
   ['booking report', () => report.create('booking', 'Report details')],
   ['user report', () => report.reportUser('user', 'Report details')],
   ['review report', () => report.reportReview('review', 'Report details')],
-  ['dispute response', () => dispute.submitResponse('dispute', { submissionId: idempotencyKey, content: 'Response' })],
+  ['dispute response', () => dispute.submitResponse('dispute', { submissionId, content: 'Response' })],
   ['dispute evidence', () => dispute.uploadEvidence('dispute', file, 'response')],
   ['open conversation', () => chat.getOrCreateConversation('user')],
   ['send message', () => chat.sendMessage('conversation', 'Hello')],
@@ -64,10 +64,10 @@ const operations = [
   ['restore category', () => admin.restoreCatalog('categories', 'category')],
   ['resolve trust report', () => admin.resolveTrustReport('report', { resolution: 'Resolved' })],
   ['allocation preview', () => admin.previewDisputeAllocation('dispute', { decision: 'TutorWinsReleaseEarning' })],
-  ['dispute verdict', () => admin.applyDisputeVerdict('dispute', { decision: 'TutorWinsReleaseEarning' }, idempotencyKey), true],
+  ['dispute verdict', () => admin.applyDisputeVerdict('dispute', { decision: 'TutorWinsReleaseEarning' })],
 ];
 
-for (const [name, invoke, hasIdempotency] of operations) {
+for (const [name, invoke] of operations) {
   test(`${name}: caller retains the failure and exclusively presents it`, async () => {
     events.length = 0;
     let sent;
@@ -85,6 +85,6 @@ for (const [name, invoke, hasIdempotency] of operations) {
     });
     assert.deepEqual(events.map(event => event.status), ['error']);
     assert.ok(events.every(event => event.errorPresentation === 'local'));
-    if (hasIdempotency) assert.equal(sent.headers['Idempotency-Key'], idempotencyKey);
+    assert.equal(sent.headers?.['Idempotency-Key'], undefined);
   });
 }

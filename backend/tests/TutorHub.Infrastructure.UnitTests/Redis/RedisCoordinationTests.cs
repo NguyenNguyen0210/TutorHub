@@ -12,7 +12,6 @@ using TutorHub.Application.Abstractions.Time;
 using TutorHub.Domain.Entities;
 using TutorHub.Infrastructure.Authentication.Passwords;
 using TutorHub.Infrastructure.BackgroundJobs;
-using TutorHub.Infrastructure.Idempotency;
 using TutorHub.Infrastructure.Redis;
 
 namespace TutorHub.Infrastructure.UnitTests.Redis;
@@ -137,14 +136,11 @@ public class RedisCoordinationTests
         scopeFactory.Setup(f => f.CreateScope()).Returns(scope.Object);
 
         var refreshJob = new RefreshTokenCleanupJob(scopeFactory.Object, NullLogger<RefreshTokenCleanupJob>.Instance);
-        var idempotencyJob = new IdempotencyCleanupJob(scopeFactory.Object, NullLogger<IdempotencyCleanupJob>.Instance);
 
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
         await refreshJob.StartAsync(cts.Token);
-        await idempotencyJob.StartAsync(cts.Token);
         await refreshJob.StopAsync(CancellationToken.None);
-        await idempotencyJob.StopAsync(CancellationToken.None);
     }
 }

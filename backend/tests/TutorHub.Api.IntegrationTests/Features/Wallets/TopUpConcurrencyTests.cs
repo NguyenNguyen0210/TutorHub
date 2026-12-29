@@ -22,7 +22,7 @@ public class TopUpConcurrencyTests : IntegrationTestBase
     public TopUpConcurrencyTests(IntegrationWebApplicationFactory factory) : base(factory) { }
 
     [Fact]
-    public async Task TwoConfirmations_OnlyCreditWalletOnce()
+    public async Task RepeatedConfirmations_OnlyCreditWalletOnce()
     {
         var (_, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
         var (studentUser, student, _) = await SeedHelper.SeedMarketplaceAsync(Db, tutor, admin.Id);
@@ -48,7 +48,8 @@ public class TopUpConcurrencyTests : IntegrationTestBase
         SetCurrentUser(admin.Id, UserRole.Admin);
 
         var command = new AdminConfirmTopUpCommand(topUp.Id, "Matched legacy bank settlement receipt");
-        await Task.WhenAll(SendAsync(command), SendAsync(command));
+        await SendAsync(command);
+        await SendAsync(command);
 
         var balance = await Db.Wallets.AsNoTracking().Where(w => w.Id == wallet.Id)
             .Select(w => w.AvailableBalance).SingleAsync();
@@ -62,7 +63,7 @@ public class TopUpConcurrencyTests : IntegrationTestBase
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task TwoGatewayCallbacks_OnlyCreditWalletOnce(bool earlierFailure)
+    public async Task RepeatedGatewayCallbacks_OnlyCreditWalletOnce(bool earlierFailure)
     {
         var (_, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
         var (studentUser, student, _) = await SeedHelper.SeedMarketplaceAsync(Db, tutor, admin.Id);
@@ -101,9 +102,9 @@ public class TopUpConcurrencyTests : IntegrationTestBase
             return handler.Handle(new HandlePaymentWebhookCommand(parameters), CancellationToken.None);
         }
 
-        var replies = await Task.WhenAll(
-            InvokeAsync(firstScope.ServiceProvider), InvokeAsync(secondScope.ServiceProvider));
-        replies.Select(r => r.Code).Should().BeEquivalentTo(["00", "02"]);
+        var firstReply = await InvokeAsync(firstScope.ServiceProvider);
+        var secondReply = await InvokeAsync(secondScope.ServiceProvider);
+        new[] { firstReply.Code, secondReply.Code }.Should().Equal(["00", "02"]);
         (await Db.TopUpRequests.AsNoTracking().SingleAsync(t => t.Id == topUp.Id)).Status
             .Should().Be(TopUpRequestStatus.Confirmed);
         (await Db.Wallets.AsNoTracking().Where(w => w.Id == wallet.Id)

@@ -42,8 +42,7 @@ public class CreateVnPayTopUpCommandHandler : IRequestHandler<CreateVnPayTopUpCo
             throw new ForbiddenException("Only registered students can request a wallet top-up.");
         }
 
-        // Creating a Pending top-up does not touch wallet balances; resolve/provision only WalletId
-        // without acquiring a FOR UPDATE lock on the wallet row.
+        // Creating a Pending top-up does not touch wallet balances; resolve or provision only WalletId.
         var now = _clock.UtcNow;
         var walletId = await _studentWalletService.EnsureWalletIdAsync(studentProfile.Id, now, cancellationToken);
 
@@ -62,7 +61,6 @@ public class CreateVnPayTopUpCommandHandler : IRequestHandler<CreateVnPayTopUpCo
         };
 
         _context.TopUpRequests.Add(topUpRequest);
-        if (_context.CurrentRequest is { } intent) intent.ResultId = topUpRequest.Id;
         await _context.SaveChangesAsync(cancellationToken);
 
         // Build VNPay redirect URL

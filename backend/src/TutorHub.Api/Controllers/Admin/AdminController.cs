@@ -12,7 +12,6 @@ using TutorHub.Api.Contracts.Subjects;
 using TutorHub.Api.Contracts.TutorApplications;
 using TutorHub.Api.Contracts.Users;
 using TutorHub.Api.Contracts.Wallets;
-using TutorHub.Api.Idempotency;
 using TutorHub.Application.Common.Models;
 using TutorHub.Application.Features.Conversations.AdminGetConversationMessages;
 using TutorHub.Application.Features.Conversations.AdminGetConversations;
@@ -230,7 +229,6 @@ public class AdminController : ControllerBase
     /// Complete a processing withdrawal request and finalize payout (Admin only).
     /// </summary>
     [HttpPost("withdrawals/{id:guid}/complete")]
-    [Idempotent]
     [ProducesResponseType(typeof(ApiResponse<WithdrawalDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]

@@ -1,4 +1,3 @@
-import { useFinancialRequest } from '@/shared/hooks/useIdempotencyKey';
 import { userFacingError } from '@/shared/utils/userFacingError';
 import React, { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -25,7 +24,6 @@ export default function WithdrawalReviewDrawer({ id, onClose }) {
   const [verified, setVerified] = useState(false);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
-  const runFinancial = useFinancialRequest();
   const detail = useQuery({ queryKey: ['admin-tutor-withdrawals', userId, 'detail', id], queryFn: () => adminService.getWithdrawalById(id), enabled: !!id, retry: false });
   const item = detail.data;
   const copy = async value => { try { await navigator.clipboard.writeText(value); toast.success('Đã sao chép số tài khoản.'); } catch { toast.error('Không thể sao chép. Bạn có thể chọn số tài khoản để sao chép trực tiếp.'); } };
@@ -42,9 +40,7 @@ export default function WithdrawalReviewDrawer({ id, onClose }) {
       if (!ok) return;
       if (action === 'process') await adminService.processWithdrawal(item.id);
       if (action === 'complete') {
-        await runFinancial(`complete:${item.id}`, payload,
-          key => adminService.completeWithdrawal(item.id, payload, key),
-          `/admin/withdrawals/${item.id}/complete`);
+        await adminService.completeWithdrawal(item.id, payload);
       }
       if (action === 'fail') await adminService.failWithdrawal(item.id, failureReason.trim());
       toast.success(action === 'process' ? 'Đã tiếp nhận yêu cầu.' : action === 'complete' ? 'Đã ghi nhận chi trả hoàn tất.' : 'Đã ghi nhận thất bại và hoàn khoản chờ rút về ví.');
@@ -52,7 +48,7 @@ export default function WithdrawalReviewDrawer({ id, onClose }) {
       setVerified(false);
     } catch (err) {
       toast.error(userFacingError(err, 'Chưa thể cập nhật yêu cầu. Vui lòng thử lại.'));
-      if (!err.code && (err?.status === 409 || err?.response?.status === 409)) await detail.refetch();
+      if (err?.status === 409 || err?.response?.status === 409) await detail.refetch();
     } finally { lock.current = false; setBusy(false); }
   };
 

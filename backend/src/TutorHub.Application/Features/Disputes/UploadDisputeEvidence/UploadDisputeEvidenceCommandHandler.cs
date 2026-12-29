@@ -1,7 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Abstractions.Storage;
 using TutorHub.Application.Common.Files;
 using TutorHub.Application.Common.Security;
@@ -13,7 +12,6 @@ namespace TutorHub.Application.Features.Disputes.UploadDisputeEvidence;
 
 public class UploadDisputeEvidenceCommandHandler : IRequestHandler<UploadDisputeEvidenceCommand, DisputeEvidenceDto>
 {
-    private readonly ITransactionLock _transactionLock;
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly ICurrentUserService _currentUserService;
@@ -25,10 +23,8 @@ public class UploadDisputeEvidenceCommandHandler : IRequestHandler<UploadDispute
         IClock clock,
         ICurrentUserService currentUserService,
         IObjectStorageService storage,
-        ILogger<UploadDisputeEvidenceCommandHandler> logger,
-        ITransactionLock transactionLock)
+        ILogger<UploadDisputeEvidenceCommandHandler> logger)
     {
-        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
         _context = context;
         _clock = clock;
         _storage = storage;
@@ -40,8 +36,7 @@ public class UploadDisputeEvidenceCommandHandler : IRequestHandler<UploadDispute
     {
         var userId = _currentUserService.UserIdOrThrow();
 
-        // Phase 1: Pre-upload validation outside any DB transaction (AsNoTracking so post-lock reload reads fresh state).
-        var preCheckDispute = await _context.Disputes
+        var dispute = await _context.Disputes
             .AsNoTracking()
             .FirstOrDefaultAsync(d => d.Id == request.DisputeId, cancellationToken)
             ?? throw new NotFoundException(nameof(Dispute), request.DisputeId);
@@ -52,18 +47,18 @@ public class UploadDisputeEvidenceCommandHandler : IRequestHandler<UploadDispute
             ?? throw new NotFoundException(nameof(User), userId);
 
         var isAdmin = user.Role == UserRole.Admin;
-        EnsureCanUpload(preCheckDispute, userId, isAdmin);
+        EnsureCanUpload(dispute, userId, isAdmin);
 
-        if (preCheckDispute.Status is DisputeStatus.Resolved or DisputeStatus.Dismissed)
+        if (dispute.Status is DisputeStatus.Resolved or DisputeStatus.Dismissed)
         {
             throw new BadRequestException("Cannot upload evidence for a closed dispute.");
         }
 
-        await EnsureResponseOwnershipAsync(request.ResponseId, preCheckDispute.Id, userId, cancellationToken);
+        await EnsureResponseOwnershipAsync(request.ResponseId, dispute.Id, userId, cancellationToken);
 
         var currentCount = await _context.DisputeEvidences
             .AsNoTracking()
-            .CountAsync(e => e.DisputeId == preCheckDispute.Id && e.UploadedByUserId == userId, cancellationToken);
+            .CountAsync(e => e.DisputeId == dispute.Id && e.UploadedByUserId == userId, cancellationToken);
         if (currentCount >= UploadLimits.MaxEvidenceFilesPerUserPerDispute)
         {
             throw new BadRequestException(
@@ -79,9 +74,7 @@ public class UploadDisputeEvidenceCommandHandler : IRequestHandler<UploadDispute
             throw new BadRequestException("Invalid evidence file. Allowed formats: JPG, PNG, WEBP, PDF, TXT; maximum 10 MB.");
         }
 
-        // Phase 2: Upload bytes to object storage completely outside any DB transaction / row lock.
-        var key = $"reports/evidence/{preCheckDispute.Id:N}/{Guid.NewGuid():N}{ext}";
-        var commitAttempted = false;
+        var key = $"reports/evidence/{dispute.Id:N}/{Guid.NewGuid():N}{ext}";
         try
         {
             request.Content.Position = 0;
@@ -91,71 +84,31 @@ public class UploadDisputeEvidenceCommandHandler : IRequestHandler<UploadDispute
                 throw new InvalidOperationException("Storage returned inconsistent evidence metadata.");
             }
 
-            // Phase 3: Short DB transaction locking Dispute, re-verifying state/response/quota, and persisting metadata.
-            DisputeEvidence evidence;
-            await using (var transaction = await _transactionLock.BeginTransactionAsync(_context, cancellationToken))
+            var latestStatus = await _context.Disputes
+                .AsNoTracking()
+                .Where(d => d.Id == dispute.Id)
+                .Select(d => (DisputeStatus?)d.Status)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (latestStatus is null or DisputeStatus.Resolved or DisputeStatus.Dismissed)
             {
-                try
-                {
-                    await _transactionLock.LockRowAsync(
-                        _context,
-                        $"SELECT 1 FROM \"Disputes\" WHERE \"Id\" = {request.DisputeId} FOR UPDATE",
-                        cancellationToken);
-
-                    var dispute = await _context.Disputes
-                        .FirstOrDefaultAsync(d => d.Id == request.DisputeId, cancellationToken)
-                        ?? throw new NotFoundException(nameof(Dispute), request.DisputeId);
-
-                    EnsureCanUpload(dispute, userId, isAdmin);
-
-                    if (dispute.Status is DisputeStatus.Resolved or DisputeStatus.Dismissed)
-                    {
-                        throw new ConflictException("Cannot upload evidence because the dispute was closed during upload.");
-                    }
-
-                    await EnsureResponseOwnershipAsync(request.ResponseId, dispute.Id, userId, cancellationToken);
-
-                    var lockedCount = await _context.DisputeEvidences
-                        .CountAsync(e => e.DisputeId == dispute.Id && e.UploadedByUserId == userId, cancellationToken);
-                    if (lockedCount >= UploadLimits.MaxEvidenceFilesPerUserPerDispute)
-                    {
-                        throw new BadRequestException(
-                            $"You can upload at most {UploadLimits.MaxEvidenceFilesPerUserPerDispute} evidence files per dispute.");
-                    }
-
-                    evidence = new DisputeEvidence
-                    {
-                        Id = Guid.NewGuid(),
-                        DisputeId = dispute.Id,
-                        ResponseId = request.ResponseId,
-                        UploadedByUserId = userId,
-                        FileName = Path.GetFileName(request.FileName),
-                        ObjectKey = key,
-                        FileUrl = string.Empty,
-                        ContentType = mime,
-                        FileSizeBytes = stored.Size,
-                        CreatedAt = _clock.UtcNow
-                    };
-                    _context.DisputeEvidences.Add(evidence);
-                    await _context.SaveChangesAsync(cancellationToken);
-
-                    if (transaction != null)
-                    {
-                        commitAttempted = true;
-                        await transaction.CommitAsync(cancellationToken);
-                    }
-                }
-                catch
-                {
-                    // Roll back and release DB lock before exiting to object storage cleanup.
-                    if (transaction != null && !commitAttempted)
-                    {
-                        await transaction.RollbackAsync(CancellationToken.None);
-                    }
-
-                    throw;
-                }
+                throw new ConflictException("Dispute was closed while evidence was uploading.");
             }
+
+            var evidence = new DisputeEvidence
+            {
+                Id = Guid.NewGuid(),
+                DisputeId = dispute.Id,
+                ResponseId = request.ResponseId,
+                UploadedByUserId = userId,
+                FileName = Path.GetFileName(request.FileName),
+                ObjectKey = key,
+                FileUrl = string.Empty,
+                ContentType = mime,
+                FileSizeBytes = stored.Size,
+                CreatedAt = _clock.UtcNow
+            };
+            _context.DisputeEvidences.Add(evidence);
+            await _context.SaveChangesAsync(cancellationToken);
 
             return new DisputeEvidenceDto
             {
@@ -172,25 +125,20 @@ public class UploadDisputeEvidenceCommandHandler : IRequestHandler<UploadDispute
         }
         catch
         {
-            // A lost commit acknowledgement has an unknown outcome. Retain the
-            // object for reconciliation rather than delete potentially committed evidence.
-            if (commitAttempted)
-            {
-                _logger.LogError("Evidence commit outcome requires reconciliation for {ObjectKey}", key);
-                throw;
-            }
-
-            // Cleanup runs after DB transaction rollback/disposal (no DB lock held).
-            try
-            {
-                await _storage.DeleteAsync(key, CancellationToken.None);
-            }
-            catch (Exception cleanupError)
-            {
-                _logger.LogError(cleanupError, "Failed to clean up uncommitted dispute evidence {ObjectKey}", key);
-            }
-
+            await TryDeleteUploadedAsync(key);
             throw;
+        }
+    }
+
+    private async Task TryDeleteUploadedAsync(string key)
+    {
+        try
+        {
+            await _storage.DeleteAsync(key, CancellationToken.None);
+        }
+        catch (Exception cleanupError)
+        {
+            _logger.LogError(cleanupError, "Failed to clean up uncommitted dispute evidence {ObjectKey}", key);
         }
     }
 

@@ -2,7 +2,6 @@ using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using TutorHub.Api.Contracts.Conversations;
-using TutorHub.Api.Idempotency;
 using TutorHub.Application.Common.Exceptions;
 using TutorHub.Application.Common.Models;
 using TutorHub.Application.Features.Conversations.DTOs;
@@ -107,13 +106,10 @@ public class ConversationsController : ControllerBase
     /// Send a text message in a conversation.
     /// </summary>
     [HttpPost("{id:guid}/messages")]
-    [Idempotent]
     [ProducesResponseType(typeof(ApiResponse<MessageDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status422UnprocessableEntity)]
     public async Task<IActionResult> SendMessage(
         [FromRoute] Guid id,
         [FromBody] SendMessageRequest request,

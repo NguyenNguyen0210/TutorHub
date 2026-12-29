@@ -1,7 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using TutorHub.Application.Abstractions.Auditing;
-using TutorHub.Application.Abstractions.Concurrency;
 using TutorHub.Application.Features.Users.Common;
 using TutorHub.Application.Features.Users.DTOs;
 using TutorHub.Domain.Entities;
@@ -11,7 +10,6 @@ namespace TutorHub.Application.Features.Users.BanUser;
 
 public class BanUserCommandHandler : IRequestHandler<BanUserCommand, AdminUserSummaryDto>
 {
-    private readonly ITransactionLock _transactionLock;
     private readonly IAppDbContext _context;
     private readonly IClock _clock;
     private readonly IAuditLogService _auditLogService;
@@ -21,10 +19,8 @@ public class BanUserCommandHandler : IRequestHandler<BanUserCommand, AdminUserSu
         IAppDbContext context,
         IClock clock,
         IAuditLogService auditLogService,
-        ICurrentUserService currentUserService,
-        ITransactionLock transactionLock)
+        ICurrentUserService currentUserService)
     {
-        _transactionLock = transactionLock ?? throw new ArgumentNullException(nameof(transactionLock));
         _context = context;
         _clock = clock;
         _auditLogService = auditLogService;
@@ -35,13 +31,9 @@ public class BanUserCommandHandler : IRequestHandler<BanUserCommand, AdminUserSu
     {
         var adminId = _currentUserService.UserIdOrThrow();
 
-        await using var transaction = await _transactionLock.BeginTransactionAsync(_context, cancellationToken);
-
-        // 1-3. Self-lockout, row lock (Admin set ORDER BY Id if Admin; single target row otherwise),
-        //      and fresh post-lock last-active-admin validation.
-        var user = await UserModerationLockHelper.LockAndValidateTargetForDisableAsync(
+        // 1. Self-lockout & last-active-admin validation
+        var user = await UserModerationHelper.LoadAndValidateTargetForDisableAsync(
             _context,
-            _transactionLock,
             request.UserId,
             adminId,
             actionVerb: "ban",
@@ -53,7 +45,7 @@ public class BanUserCommandHandler : IRequestHandler<BanUserCommand, AdminUserSu
             throw new NotFoundException("User", request.UserId);
         }
 
-        // 4. Domain state transition
+        // 2. Domain state transition
         var previousStatus = user.Status;
         try
         {
@@ -66,7 +58,7 @@ public class BanUserCommandHandler : IRequestHandler<BanUserCommand, AdminUserSu
 
         var nowUtc = _clock.UtcNow;
 
-        // 5. Active Refresh Tokens Revocation
+        // 3. Active Refresh Tokens Revocation
         var activeTokens = await _context.RefreshTokens
             .Where(rt => rt.UserId == user.Id && rt.RevokedAt == null && rt.ExpiresAt > nowUtc)
             .ToListAsync(cancellationToken);
@@ -76,7 +68,7 @@ public class BanUserCommandHandler : IRequestHandler<BanUserCommand, AdminUserSu
             token.Revoke(nowUtc, RevocationReason.AccountDisabled);
         }
 
-        // 6. Central Append-Only Audit Trail Logging
+        // 4. Central Append-Only Audit Trail Logging
         await _auditLogService.LogAsync(
             action: "USER_BANNED",
             entityName: "User",
@@ -87,8 +79,6 @@ public class BanUserCommandHandler : IRequestHandler<BanUserCommand, AdminUserSu
             cancellationToken: cancellationToken);
 
         await _context.SaveChangesAsync(cancellationToken);
-        if (transaction != null)
-            await transaction.CommitAsync(cancellationToken);
 
         var latestAppStatus = user.TutorApplications
             .OrderBy(a => a.Status == TutorApplicationStatus.Approved ? 0 : a.Status == TutorApplicationStatus.Pending ? 1 : 2)
