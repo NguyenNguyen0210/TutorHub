@@ -19,8 +19,7 @@
 * Keep one public type per file in `TutorHub.Application/Features/` (DTOs in `Features/<Capability>/DTOs/` or slice folders, commands/queries/validators/handlers in separate files).
 * Register straightforward options and application services directly in `ApplicationServiceCollectionExtensions.cs`; keep separate feature DI extension files only when options require custom binding or legacy compatibility (`AuthExtensions.cs`, `ReviewExtensions.cs`, `StudentWalletExtensions.cs`).
 
-### Concurrency & Logging Rules
-* Inject `ITransactionLock` (`Abstractions/Concurrency/ITransactionLock.cs`) in Application handlers; never reference `PostgresTransactionLock` directly from `Application`.
+### Logging Rules
 * Always inject `Microsoft.Extensions.Logging.ILogger<T>` in `Application` and `Infrastructure`; never reference `Serilog` outside `TutorHub.Api`.
 * Use structured message templates (`"Order {OrderId} created"`), **never** string interpolation (`$"..."`).
 * Never log `{@Request}`, `{@Response}`, passwords, OTPs, tokens, or connection strings.
@@ -36,6 +35,6 @@
 * Organize `frontend/src/` into:
   * `app/` — `App.jsx`, router/guards (`routes/`), layouts (`layouts/`), static pages.
   * `features/<capability>/` — `api/` (`*.service.js`), `components/`, `hooks/`, `pages/`, `store/`, `utils/`.
-  * `shared/` — `api/` (`api.js`, `idempotency.js`, `signalrConnection.js`), `components/` (`ui/`, `common/`, `layout/`, `feedback/`), `hooks/`, `config/`, `lib/`, `utils/`, `styles/`.
+  * `shared/` — `api/` (`api.js`, `signalrConnection.js`), `components/` (`ui/`, `common/`, `layout/`, `feedback/`), `hooks/`, `config/`, `lib/`, `utils/`, `styles/`.
 * Service filenames use `<name>.service.js` (e.g., `wishlist.service.js`).
 * Keep `npm run lint` and `npm test` (`node --test test/*.test.mjs`) passing with zero errors.

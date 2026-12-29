@@ -533,8 +533,7 @@ View Service
 
 ### Business Rule (v1.5: synced with code)
 
-- Reconcile an uncertain booking or wallet operation using its original key, endpoint and authenticated owner. An applied request returns its identifier. Only a confirmed terminal non-commit permits an explicitly approved restart. Missing records, elapsed time, balance and transaction history cannot establish non-commit.
-- Creating a booking requires an `Idempotency-Key` header. Reuse the key for retries of the same request. A missing key returns HTTP 400.
+- Repeated booking creation requests by the same Student for the same Service reuse the active `Holding` booking unchanged (RM13).
 - Accepting a Service creates a **Booking** in `Holding` status with `HoldingExpiresAt = now + 15 minutes`; unpaid Holding bookings expire via background job (`Expired`) and never create an Enrollment.
 - Successful payment moves Booking to **`Paid`**. Booking `Pending` no longer exists.
 - A Booking references a required `ServiceId` (Service-only, Custom Agreement removed v1.3). Single-slot bookings outside a package are forbidden.
@@ -865,7 +864,7 @@ Session AwaitingPayout
 
 ### Business Rules
 
-- Payout is eligible when `now >= GracePeriodEndsAt` (mutually exclusive with issue/dispute reporting which requires `now < GracePeriodEndsAt`, both evaluated from `IClock` after acquiring `Sessions FOR UPDATE`), with `HasIssueReport = false`, `PayoutBlockedReason IS NULL`, `IsPayoutReleased = false`, and no active `Dispute`.
+- Payout is eligible when `now >= GracePeriodEndsAt` (mutually exclusive with issue/dispute reporting which requires `now < GracePeriodEndsAt`, both evaluated from `IClock`), with `HasIssueReport = false`, `PayoutBlockedReason IS NULL`, `IsPayoutReleased = false`, and no active `Dispute`.
 - Payout uses the Enrollment snapshot fee rate.
 - `Available = gross − platform fee`.
 - The operation is idempotent (`IsPayoutReleased` guard + `IX_Transactions_SessionId` + deterministic `AutoPayout-{sessionId}`).
@@ -1111,7 +1110,7 @@ Student SHALL be able to pay course booking fees using either:
 
 Wallet payment is the primary path but is **not mandatory**. If the wallet balance is insufficient, the system SHALL prevent the wallet payment and direct the student to top up or choose VNPay.
 
-Wallet payment SHALL be executed atomically within a database transaction with pessimistic row lock (`SELECT ... FOR UPDATE`):
+Wallet payment SHALL be executed atomically within a database transaction:
 - Debit `AvailableBalance`.
 - Record append-only `WalletTransaction` (`Type: CoursePaymentDebit`).
 - Create/update platform escrow `Transaction` (`Status: Held`).

@@ -12,7 +12,7 @@ TutorHub/
 │   │   ├── TutorHub.Domain/         # Core entities, enums, domain services (zero external deps)
 │   │   ├── TutorHub.Application/    # Vertical-slice use cases, CQRS handlers, validators, abstractions
 │   │   ├── TutorHub.Infrastructure/ # EF Core/Postgres, Redis, Object Storage, VNPay, MailKit, background jobs
-│   │   └── TutorHub.Api/            # Controllers, SignalR hub, Serilog, CORS, Auth, Idempotency
+│   │   └── TutorHub.Api/            # Controllers, SignalR hub, Serilog, CORS, Auth
 │   ├── tests/
 │   │   ├── TutorHub.Domain.UnitTests/
 │   │   ├── TutorHub.Application.UnitTests/
@@ -67,12 +67,12 @@ These rules are enforced automatically by `TutorHub.ArchitectureTests` (`Depende
    - `Features/Reminders` schedules and cancels reminders in the same transaction as the session change. The infrastructure worker scans due reminders and uses the same delivery service.
    - Public tutor profiles and service details read PostgreSQL on each request. The handlers check visibility for the current viewer and exclude removed reviews.
    - MediatR pipeline runs `LoggingBehavior<,>` then `ValidationBehavior<,>`.
-   - Uses abstractions under `Abstractions/` (`IAppDbContext`, `ITransactionLock`, `ICurrentUserService`, `IEmailSender`, `IPaymentGateway`, `IObjectStorageService`, `IIdempotencyStore`, `IClock`).
+   - Uses abstractions under `Abstractions/` (`IAppDbContext`, `ICurrentUserService`, `IEmailSender`, `IPaymentGateway`, `IObjectStorageService`, `IClock`).
    - Must **not** reference `TutorHub.Infrastructure`, `TutorHub.Api`, or `Serilog`.
 3. **`TutorHub.Infrastructure`**
-   - Implements persistence (`AppDbContext`), concurrency (`PostgresTransactionLock`), Redis storage for password-reset OTP/tokens (`PasswordResetOtpStore`, the only current Redis feature; core business data and idempotency records live in PostgreSQL), VNPay, S3-compatible object storage, MailKit email, and 5 hosted background jobs (`AutoPayoutJob`, `BookingTimeoutBackgroundService`, `SessionReminderJob`, `RefreshTokenCleanupJob`, `IdempotencyCleanupJob`).
+   - Implements persistence (`AppDbContext`), Redis storage for password-reset OTP/tokens (`PasswordResetOtpStore`, the only current Redis feature; core business data lives in PostgreSQL), VNPay, S3-compatible object storage, MailKit email, and 4 hosted background jobs (`AutoPayoutJob`, `BookingTimeoutBackgroundService`, `SessionReminderJob`, `RefreshTokenCleanupJob`).
    - Must **not** reference `TutorHub.Api`.
 4. **`TutorHub.Api`**
-   - Composition root and inbound adapter layer: REST controllers (`Controllers/`, `Controllers/Admin/`), SignalR hub (`Realtime/`), JWT auth & `CurrentUserService` (`Authentication/`), Serilog & correlation (`Logging/`), `[Idempotent]` filter (`Idempotency/`), CORS (`Cors/`), and `GlobalExceptionHandler` (`Exceptions/`).
+   - Composition root and inbound adapter layer: REST controllers (`Controllers/`, `Controllers/Admin/`), SignalR hub (`Realtime/`), JWT auth & `CurrentUserService` (`Authentication/`), Serilog & correlation (`Logging/`), CORS (`Cors/`), and `GlobalExceptionHandler` (`Exceptions/`).
    - Realtime chat and notifications share a single server-push SignalR hub (`/hubs/realtime`, `RealtimeHub`) routing by authenticated user ID (`Clients.User` / `Clients.Users`) with in-process delivery (`DefaultHubLifetimeManager`, without a Redis backplane). Deploy a **single API instance** while using in-process SignalR; multi-instance scale-out requires adding a backplane (e.g. Redis) and cross-instance tests.
    - Controllers must **not** inject `AppDbContext` directly; all commands and queries dispatch through MediatR `ISender`.
