@@ -96,9 +96,7 @@ export default function TutorProfile() {
         if (booking === null) return;
         throw new Error('Không thể tạo đơn giữ chỗ. Vui lòng thử lại.');
       }
-      if (!booking.recovered) {
-        toast.success('Đã khóa giữ chỗ trong 15 phút. Vui lòng hoàn tất thanh toán bên dưới.');
-      }
+      toast.success('Đã khóa giữ chỗ trong 15 phút. Vui lòng hoàn tất thanh toán bên dưới.');
       navigate(`/student/bookings/${newBookingId}/checkout`);
     } catch (err) {
       toast.error(userFacingError(err, 'Không tạo được đơn giữ chỗ. Vui lòng thử lại.'));

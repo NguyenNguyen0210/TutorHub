@@ -12,7 +12,6 @@
  * - GET /admin/disputes/{id}/investigation → DisputeInvestigationDto
  */
 import api from '../../../shared/api/api.js';
-import { idempotencyHeaders } from '../../../shared/api/idempotency.js';
 
 function toNumber(value, fallback = 0) {
   const parsed = Number(value);
@@ -323,8 +322,8 @@ export const adminService = {
    */
   getDisputeSummary: () => api.get('/admin/disputes/summary'),
   previewDisputeAllocation: (id, payload) => api.post(`/admin/disputes/${id}/allocation-preview`, { ...payload, adminNotes: '' }, { errorPresentation: 'local' }),
-  applyDisputeVerdict: (caseId, payload, key) =>
-    api.post(`/admin/disputes/${caseId}/resolve`, payload, { headers: idempotencyHeaders(key), errorPresentation: 'local' }),
+  applyDisputeVerdict: (caseId, payload) =>
+    api.post(`/admin/disputes/${caseId}/resolve`, payload, { errorPresentation: 'local' }),
 
   /**
    * GET /admin/withdrawals → PagedResult<WithdrawalDto>
@@ -348,7 +347,7 @@ export const adminService = {
   processWithdrawal: (id) => api.post(`/admin/withdrawals/${id}/process`),
 
   /** POST /admin/withdrawals/{id}/complete → WithdrawalDto */
-  completeWithdrawal: (id, payload, key) => api.post(`/admin/withdrawals/${id}/complete`, payload, { headers: idempotencyHeaders(key) }),
+  completeWithdrawal: (id, payload) => api.post(`/admin/withdrawals/${id}/complete`, payload),
 
   /** POST /admin/withdrawals/{id}/fail { reason } → WithdrawalDto */
   failWithdrawal: (id, reason) => api.post(`/admin/withdrawals/${id}/fail`, { reason }),

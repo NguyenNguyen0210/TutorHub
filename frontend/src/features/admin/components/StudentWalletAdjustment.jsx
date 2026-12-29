@@ -1,4 +1,3 @@
-import { useFinancialRequest } from '@/shared/hooks/useIdempotencyKey';
 import { userFacingError } from '@/shared/utils/userFacingError';
 import React, { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -29,7 +28,6 @@ export default function StudentWalletAdjustment() {
   const [review, setReview] = useState(null);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
-  const runFinancial = useFinancialRequest();
 
   const trimmedSearch = search.trim();
   const isDebouncing = trimmedSearch !== debouncedSearch;
@@ -75,11 +73,8 @@ export default function StudentWalletAdjustment() {
     inFlight.current = true; setBusy(true);
     try {
       const { payload } = review;
-      const wallet = await runFinancial(`adjust:${payload.studentWalletId}`, payload,
-        key => studentWalletService.adminAdjustWallet(payload, key),
-        '/admin/student-wallets/adjust');
-      if (wallet.recovered) setSelected(null);
-      else setSelected(current => ({ ...current, ...wallet }));
+      const wallet = await studentWalletService.adminAdjustWallet(payload);
+      setSelected(current => ({ ...current, ...wallet }));
       setAmount(''); setReason(''); setReference(''); setReview(null);
       const currentUserId = useAuthStore.getState().user?.id ?? useAuthStore.getState().user?.userId ?? null;
       if (ownerId && currentUserId === ownerId) {
@@ -91,7 +86,6 @@ export default function StudentWalletAdjustment() {
       toast.success('Đã điều chỉnh số dư học viên.');
     } catch (err) {
       toast.error(userFacingError(err, 'Chưa thể điều chỉnh số dư. Vui lòng thử lại.'));
-      // Keep the same intent/key on retry, including uncertain network outcomes.
     } finally { inFlight.current = false; setBusy(false); }
   };
 

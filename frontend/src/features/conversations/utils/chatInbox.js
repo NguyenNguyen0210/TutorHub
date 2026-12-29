@@ -67,30 +67,6 @@ export function sortMessages(items) {
   return [...byId.values()].sort(compareMessageOrder);
 }
 
-// Keep the same Idempotency-Key across retries when the server outcome is unknown or still in progress.
-export function shouldKeepSendIdempotencyKey(error) {
-  const status = Number(error?.status) || 0;
-  if (status === 0 || status === 408 || status === 502 || status === 503 || status === 504) {
-    return true;
-  }
-  if (status === 409 && error?.code === 'IDEMPOTENCY_PROCESSING') {
-    return true;
-  }
-  return false;
-}
-
-// Reuse one Idempotency-Key per unchanged draft so retrying after timeout replays instead of duplicating.
-export function getOrCreateDraftIdempotencyKey(store, { ownerId, conversationId, content }) {
-  const scopeKey = `${ownerId}:${conversationId}`;
-  const existing = store.get(scopeKey);
-  if (existing && existing.content === content) {
-    return existing.key;
-  }
-  const key = `msg-${crypto.randomUUID()}`;
-  store.set(scopeKey, { key, content });
-  return key;
-}
-
 // Pick the newest incoming message currently loaded in this room as the read cutoff.
 export function getReadCutoffMessage(sortedMessages, conversationId, currentUserId) {
   if (!conversationId || !currentUserId || !Array.isArray(sortedMessages) || sortedMessages.length === 0) {

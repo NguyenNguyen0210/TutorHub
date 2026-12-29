@@ -1,5 +1,4 @@
 import React, { useRef, useState } from 'react';
-import { useFinancialRequest } from '@/shared/hooks/useIdempotencyKey';
 import { userFacingError } from '@/shared/utils/userFacingError';
 import adminService from '@/features/admin/api/admin.service';
 import { VERDICTS } from '@/features/admin/utils/adminDisputes';
@@ -20,7 +19,6 @@ export default function DisputeDecisionPanel({ id, gross, onSaved }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const lock = useRef(false);
-  const runFinancial = useFinancialRequest();
   const toast = useToast(), confirm = useConfirm();
   const payload = { decision, customRefundAmount: decision === 'StudentWinsPartialRefund' ? Number(amount) : null, adminNotes: notes.trim() };
   const key = JSON.stringify(payload);
@@ -39,14 +37,12 @@ export default function DisputeDecisionPanel({ id, gross, onSaved }) {
     try {
       const ok = await confirm({ title: 'Kiểm tra và xác nhận phán quyết', confirmText: 'Ghi nhận phán quyết', content: <div className="space-y-4"><p className="text-sm font-semibold">{VERDICTS[decision]}</p><AllocationTable value={current} /><p className="whitespace-pre-wrap break-words text-sm text-fg-secondary">{notes.trim()}</p></div> });
       if (!ok) return;
-      await runFinancial(`verdict:${id}`, payload,
-        requestKey => adminService.applyDisputeVerdict(id, payload, requestKey),
-        `/admin/disputes/${id}/resolve`);
+      await adminService.applyDisputeVerdict(id, payload);
       toast.success('Đã ghi nhận phán quyết.');
       await onSaved();
     } catch (err) {
       setError(userFacingError(err, 'Chưa thể ghi nhận phán quyết. Vui lòng kiểm tra trạng thái vụ việc trước khi thử lại.'));
-      if (err.code !== 'SESSION_CHANGED') await onSaved();
+      await onSaved();
     }
     finally { lock.current = false; setBusy(false); }
   };

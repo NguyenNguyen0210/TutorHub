@@ -93,13 +93,9 @@ export const chatService = {
   },
 
   /** POST /conversations/{id}/messages → MessageDto */
-  async sendMessage(conversationId, content, { idempotencyKey } = {}) {
-    const headers = {
-      'Idempotency-Key': idempotencyKey || `msg-${crypto.randomUUID()}`,
-    };
+  async sendMessage(conversationId, content) {
     const res = await api.post(`/conversations/${conversationId}/messages`, { content }, {
       errorPresentation: 'local',
-      headers,
     });
     return normalizeMessage(res);
   },

@@ -1,4 +1,3 @@
-import { useFinancialRequest } from '@/shared/hooks/useIdempotencyKey';
 import { userFacingError } from '@/shared/utils/userFacingError';
 import React, { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -55,7 +54,6 @@ export default function AdminStudentWallets({ withdrawalsOnly = false }) {
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
   const actionLock = useRef(false);
-  const runFinancial = useFinancialRequest();
   const openedRecord = useRef(null);
   useEffect(() => { setStatus(params.get('status') || ''); }, [params]);
 
@@ -126,9 +124,7 @@ export default function AdminStudentWallets({ withdrawalsOnly = false }) {
       if (kind === 'process') await studentWalletService.adminProcessWithdrawal(detail.id);
       if (kind === 'complete') {
         const payload = { bankTransferReference: trimmedRef, reconciliationNote: note.trim() || null };
-        await runFinancial(`student-complete:${detail.id}`, payload,
-          key => studentWalletService.adminCompleteWithdrawal(detail.id, payload, key),
-          `/admin/student-wallets/withdrawals/${detail.id}/complete`);
+        await studentWalletService.adminCompleteWithdrawal(detail.id, payload);
       }
       if (kind === 'fail') await studentWalletService.adminFailWithdrawal(detail.id, { reason: note.trim() });
       toast.success('Đã cập nhật yêu cầu.'); setDetail(null);
