@@ -480,7 +480,7 @@
         "tags": [
           "Admin"
         ],
-        "summary": "Get paginated list of all withdrawal requests in the platform (Admin only).",
+        "summary": "Get paginated list of withdrawal requests in the platform, optionally filtered by wallet owner role (Admin only).",
         "parameters": [
           {
             "name": "status",
@@ -494,6 +494,21 @@
             "in": "query",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/TutorHub.Domain.Enums.UserRole"
+            }
+          },
+          {
+            "name": "recordId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
             }
           },
           {
@@ -584,9 +599,35 @@
         "tags": [
           "Admin"
         ],
+        "parameters": [
+          {
+            "name": "role",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/TutorHub.Domain.Enums.UserRole"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.Wallets.GetAdminWithdrawals.AdminWithdrawalSummaryDto]"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.Wallets.GetAdminWithdrawals.AdminWithdrawalSummaryDto]"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.Wallets.GetAdminWithdrawals.AdminWithdrawalSummaryDto]"
+                }
+              }
+            }
           }
         }
       }
@@ -958,7 +999,7 @@
         "tags": [
           "Admin"
         ],
-        "summary": "Mark a processing withdrawal as Failed and atomically restore amount to tutor's available balance (Admin only).",
+        "summary": "Mark a processing withdrawal as Failed and atomically restore amount to the owner's available balance (Admin only).",
         "parameters": [
           {
             "name": "id",
@@ -6086,818 +6127,6 @@
           },
           "404": {
             "description": "Not Found",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/admin/student-wallets/withdrawals": {
-      "get": {
-        "tags": [
-          "AdminStudentWallet"
-        ],
-        "summary": "Get paginated list of student withdrawal requests (Admin only).",
-        "parameters": [
-          {
-            "name": "status",
-            "in": "query",
-            "schema": {
-              "$ref": "#/components/schemas/TutorHub.Domain.Enums.WithdrawalStatus"
-            }
-          },
-          {
-            "name": "recordId",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "pageNumber",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "format": "int32",
-              "default": 1
-            }
-          },
-          {
-            "name": "pageSize",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "format": "int32",
-              "default": 20
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Common.Models.PagedResult`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Common.Models.PagedResult`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Common.Models.PagedResult`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]]"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/admin/wallets/withdrawals": {
-      "get": {
-        "tags": [
-          "AdminStudentWallet"
-        ],
-        "summary": "Get paginated list of student withdrawal requests (Admin only).",
-        "parameters": [
-          {
-            "name": "status",
-            "in": "query",
-            "schema": {
-              "$ref": "#/components/schemas/TutorHub.Domain.Enums.WithdrawalStatus"
-            }
-          },
-          {
-            "name": "recordId",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "pageNumber",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "format": "int32",
-              "default": 1
-            }
-          },
-          {
-            "name": "pageSize",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "format": "int32",
-              "default": 20
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Common.Models.PagedResult`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Common.Models.PagedResult`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Common.Models.PagedResult`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]]"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/admin/student-wallets/withdrawals/{id}/process": {
-      "post": {
-        "tags": [
-          "AdminStudentWallet"
-        ],
-        "summary": "Mark pending student withdrawal as processing (Admin only).",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/admin/wallets/withdrawals/{id}/process": {
-      "post": {
-        "tags": [
-          "AdminStudentWallet"
-        ],
-        "summary": "Mark pending student withdrawal as processing (Admin only).",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/admin/student-wallets/withdrawals/{id}/complete": {
-      "post": {
-        "tags": [
-          "AdminStudentWallet"
-        ],
-        "summary": "Complete student withdrawal and finalize debit (Admin only).",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Wallets.CompleteWithdrawalRequest"
-              }
-            },
-            "text/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Wallets.CompleteWithdrawalRequest"
-              }
-            },
-            "application/*+json": {
-              "schema": {
-                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Wallets.CompleteWithdrawalRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/admin/wallets/withdrawals/{id}/complete": {
-      "post": {
-        "tags": [
-          "AdminStudentWallet"
-        ],
-        "summary": "Complete student withdrawal and finalize debit (Admin only).",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Wallets.CompleteWithdrawalRequest"
-              }
-            },
-            "text/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Wallets.CompleteWithdrawalRequest"
-              }
-            },
-            "application/*+json": {
-              "schema": {
-                "$ref": "#/components/schemas/TutorHub.Api.Contracts.Wallets.CompleteWithdrawalRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/admin/student-wallets/withdrawals/{id}/fail": {
-      "post": {
-        "tags": [
-          "AdminStudentWallet"
-        ],
-        "summary": "Fail student withdrawal and release reserved balance back to available (Admin only).",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TutorHub.Api.Contracts.StudentWallets.AdminFailWithdrawalRequest"
-              }
-            },
-            "text/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TutorHub.Api.Contracts.StudentWallets.AdminFailWithdrawalRequest"
-              }
-            },
-            "application/*+json": {
-              "schema": {
-                "$ref": "#/components/schemas/TutorHub.Api.Contracts.StudentWallets.AdminFailWithdrawalRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/admin/wallets/withdrawals/{id}/fail": {
-      "post": {
-        "tags": [
-          "AdminStudentWallet"
-        ],
-        "summary": "Fail student withdrawal and release reserved balance back to available (Admin only).",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TutorHub.Api.Contracts.StudentWallets.AdminFailWithdrawalRequest"
-              }
-            },
-            "text/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TutorHub.Api.Contracts.StudentWallets.AdminFailWithdrawalRequest"
-              }
-            },
-            "application/*+json": {
-              "schema": {
-                "$ref": "#/components/schemas/TutorHub.Api.Contracts.StudentWallets.AdminFailWithdrawalRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              },
-              "text/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TutorHub.Application.Common.Models.ApiResponse`1[System.Object]"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict",
             "content": {
               "text/plain": {
                 "schema": {
@@ -16936,33 +16165,6 @@
   },
   "components": {
     "schemas": {
-      "Microsoft.AspNetCore.Mvc.ProblemDetails": {
-        "type": "object",
-        "properties": {
-          "type": {
-            "type": "string",
-            "nullable": true
-          },
-          "title": {
-            "type": "string",
-            "nullable": true
-          },
-          "status": {
-            "type": "integer",
-            "format": "int32",
-            "nullable": true
-          },
-          "detail": {
-            "type": "string",
-            "nullable": true
-          },
-          "instance": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "additionalProperties": {}
-      },
       "TutorHub.Api.Contracts.Auth.ChangePasswordRequest": {
         "type": "object",
         "properties": {
@@ -17684,16 +16886,6 @@
         "type": "object",
         "properties": {
           "adminNote": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
-      "TutorHub.Api.Contracts.StudentWallets.AdminFailWithdrawalRequest": {
-        "type": "object",
-        "properties": {
-          "reason": {
             "type": "string",
             "nullable": true
           }
@@ -18907,41 +18099,6 @@
           },
           "data": {
             "$ref": "#/components/schemas/TutorHub.Application.Common.Models.PagedResult`1[TutorHub.Application.Features.Services.DTOs.PublicServiceListItemDto]"
-          },
-          "errors": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "nullable": true
-          },
-          "traceId": {
-            "type": "string",
-            "nullable": true
-          },
-          "timestamp": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "additionalProperties": false
-      },
-      "TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Common.Models.PagedResult`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]]": {
-        "type": "object",
-        "properties": {
-          "code": {
-            "type": "string",
-            "nullable": true
-          },
-          "success": {
-            "type": "boolean"
-          },
-          "message": {
-            "type": "string",
-            "nullable": true
-          },
-          "data": {
-            "$ref": "#/components/schemas/TutorHub.Application.Common.Models.PagedResult`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]"
           },
           "errors": {
             "type": "array",
@@ -20606,41 +19763,6 @@
         },
         "additionalProperties": false
       },
-      "TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]": {
-        "type": "object",
-        "properties": {
-          "code": {
-            "type": "string",
-            "nullable": true
-          },
-          "success": {
-            "type": "boolean"
-          },
-          "message": {
-            "type": "string",
-            "nullable": true
-          },
-          "data": {
-            "$ref": "#/components/schemas/TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto"
-          },
-          "errors": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "nullable": true
-          },
-          "traceId": {
-            "type": "string",
-            "nullable": true
-          },
-          "timestamp": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "additionalProperties": false
-      },
       "TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.StudentWallets.DTOs.TopUpRequestDto]": {
         "type": "object",
         "properties": {
@@ -21166,6 +20288,41 @@
         },
         "additionalProperties": false
       },
+      "TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.Wallets.GetAdminWithdrawals.AdminWithdrawalSummaryDto]": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "nullable": true
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/TutorHub.Application.Features.Wallets.GetAdminWithdrawals.AdminWithdrawalSummaryDto"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "traceId": {
+            "type": "string",
+            "nullable": true
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
       "TutorHub.Application.Common.Models.ApiResponse`1[TutorHub.Application.Features.Wishlist.DTOs.WishlistActionResultDto]": {
         "type": "object",
         "properties": {
@@ -21241,7 +20398,7 @@
         "properties": {
           "items": {
             "type": "array",
-            "items": {},
+            "items": { },
             "nullable": true
           },
           "pageNumber": {
@@ -21507,44 +20664,6 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/TutorHub.Application.Features.Services.DTOs.PublicServiceListItemDto"
-            },
-            "nullable": true
-          },
-          "pageNumber": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "pageSize": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "totalCount": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "totalPages": {
-            "type": "integer",
-            "format": "int32",
-            "readOnly": true
-          },
-          "hasPreviousPage": {
-            "type": "boolean",
-            "readOnly": true
-          },
-          "hasNextPage": {
-            "type": "boolean",
-            "readOnly": true
-          }
-        },
-        "additionalProperties": false
-      },
-      "TutorHub.Application.Common.Models.PagedResult`1[TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto]": {
-        "type": "object",
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto"
             },
             "nullable": true
           },
@@ -25046,68 +24165,6 @@
         },
         "additionalProperties": false
       },
-      "TutorHub.Application.Features.StudentWallets.DTOs.StudentWithdrawalDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "studentWalletId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "amount": {
-            "type": "number",
-            "format": "double"
-          },
-          "status": {
-            "$ref": "#/components/schemas/TutorHub.Domain.Enums.WithdrawalStatus"
-          },
-          "bankName": {
-            "type": "string",
-            "nullable": true
-          },
-          "bankCode": {
-            "type": "string",
-            "nullable": true
-          },
-          "accountNumber": {
-            "type": "string",
-            "nullable": true
-          },
-          "accountHolderName": {
-            "type": "string",
-            "nullable": true
-          },
-          "note": {
-            "type": "string",
-            "nullable": true
-          },
-          "requestedAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "processedAt": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          },
-          "failureReason": {
-            "type": "string",
-            "nullable": true
-          },
-          "studentName": {
-            "type": "string",
-            "nullable": true
-          },
-          "studentEmail": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
       "TutorHub.Application.Features.StudentWallets.DTOs.TopUpRequestDto": {
         "type": "object",
         "properties": {
@@ -26827,6 +25884,9 @@
             "format": "uuid",
             "nullable": true
           },
+          "ownerRole": {
+            "$ref": "#/components/schemas/TutorHub.Domain.Enums.UserRole"
+          },
           "tutorAvatarUrl": {
             "type": "string",
             "nullable": true
@@ -26863,6 +25923,24 @@
             "type": "string",
             "nullable": true,
             "readOnly": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TutorHub.Application.Features.Wallets.GetAdminWithdrawals.AdminWithdrawalSummaryDto": {
+        "type": "object",
+        "properties": {
+          "pendingCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "processingCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalCount": {
+            "type": "integer",
+            "format": "int32"
           }
         },
         "additionalProperties": false
@@ -27160,7 +26238,7 @@
   },
   "security": [
     {
-      "Bearer": []
+      "Bearer": [ ]
     }
   ]
 }

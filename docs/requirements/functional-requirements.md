@@ -1805,14 +1805,15 @@ Every refund SHALL contain:
 
 ## FR-ADMIN-011 — Withdrawal Management & Governance
 
-Admin SHALL be able to manage, monitor, and transition Tutor withdrawal requests via a dedicated administrative dashboard (`/admin/withdrawals`).
+Admin SHALL be able to manage, monitor, and transition Tutor and Student withdrawal requests via a unified administrative dashboard (`/admin/withdrawals`).
 
 ### API Endpoints & Capabilities
-1. `GET /api/v1/admin/withdrawals`: Paginated listing of withdrawal requests with status filtering (`Pending`, `Processing`, `Completed`, `Failed`).
-2. `GET /api/v1/admin/withdrawals/{id}`: Detailed view of a single withdrawal request including bank account details, tutor identity, and timestamps.
-3. `POST /api/v1/admin/withdrawals/{id}/process`: Transition status from `Pending` to `Processing` when the payout operation has been claimed.
-4. `POST /api/v1/admin/withdrawals/{id}/complete`: Mark withdrawal as `Completed` upon bank confirmation, emitting `WithdrawalCompletedEvent` and logging an audit record.
-5. `POST /api/v1/admin/withdrawals/{id}/fail`: Mark withdrawal as `Failed` with a mandatory failure reason.
+1. `GET /api/v1/admin/withdrawals`: Paginated listing of withdrawal requests with optional role (`Tutor`, `Student`), status (`Pending`, `Processing`, `Completed`, `Failed`), search, and `recordId` filtering.
+2. `GET /api/v1/admin/withdrawals/summary`: Aggregated counts (`Pending`, `Processing`, `Total`) with optional `role` filtering.
+3. `GET /api/v1/admin/withdrawals/{id}`: Detailed view of a single Tutor or Student withdrawal request including bank account details, owner identity/role, balance snapshots, and timestamps.
+4. `POST /api/v1/admin/withdrawals/{id}/process`: Transition status from `Pending` to `Processing` when the payout operation has been claimed.
+5. `POST /api/v1/admin/withdrawals/{id}/complete`: Mark withdrawal as `Completed` upon bank confirmation, persisting notifications and logging an audit record.
+6. `POST /api/v1/admin/withdrawals/{id}/fail`: Mark withdrawal as `Failed` with a mandatory failure reason and atomically restore held funds to the owner's wallet.
 
 ### Business Rules & Safeguards
 - **Balance Protection:** When a withdrawal is marked `Failed`, the system securely returns the held funds back to the Tutor's `AvailableBalance` (`wallet.RefundFailedWithdrawal(...)`).
