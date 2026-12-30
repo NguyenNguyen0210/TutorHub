@@ -3,6 +3,7 @@ import React, { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import adminService from '@/features/admin/api/admin.service';
+import { adminQueryKeys, invalidateAdminStats } from '@/features/admin/utils/adminQueries';
 import { formatDateTime } from '@/shared/utils/formatters';
 import Avatar, { Drawer } from '@/shared/components/ui/Avatar';
 import Money from '@/shared/components/ui/Money';
@@ -13,7 +14,7 @@ import { useConfirm } from '@/shared/components/ui/Dialog';
 import { useToast } from '@/shared/components/ui/Toast';
 import { WithdrawalStatus } from './WithdrawalStatus';
 
-export default function WithdrawalReviewDrawer({ id, onClose }) {
+export default function WithdrawalReviewDrawer({ id, audience = 'tutor', onClose }) {
   const userId = useAuthStore(state => state.user?.id);
   const client = useQueryClient();
   const confirm = useConfirm();
@@ -24,8 +25,10 @@ export default function WithdrawalReviewDrawer({ id, onClose }) {
   const [verified, setVerified] = useState(false);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
-  const detail = useQuery({ queryKey: ['admin-tutor-withdrawals', userId, 'detail', id], queryFn: () => adminService.getWithdrawalById(id), enabled: !!id, retry: false });
+  const detail = useQuery({ queryKey: ['admin-withdrawals', userId, 'detail', id], queryFn: () => adminService.getWithdrawalById(id), enabled: !!id, retry: false });
   const item = detail.data;
+  const isStudent = item?.ownerRole ? item.ownerRole === 'Student' : audience === 'student';
+  const ownerWalletLabel = isStudent ? 'ví học viên' : 'ví gia sư';
   const copy = async value => { try { await navigator.clipboard.writeText(value); toast.success('Đã sao chép số tài khoản.'); } catch { toast.error('Không thể sao chép. Bạn có thể chọn số tài khoản để sao chép trực tiếp.'); } };
 
   const act = async action => {
@@ -36,7 +39,7 @@ export default function WithdrawalReviewDrawer({ id, onClose }) {
     lock.current = true; setBusy(true);
     try {
       const titles = { process: 'Tiếp nhận yêu cầu rút tiền', complete: 'Xác nhận đã chuyển tiền', fail: 'Ghi nhận chuyển tiền thất bại' };
-      const ok = await confirm({ title: titles[action], confirmText: titles[action], danger: action === 'fail', content: <div className="space-y-3 text-sm"><p className="font-semibold">{item.tutorName}</p><Money value={item.amount} className="block text-xl font-semibold" /><p>{item.bankName} · {item.accountNumber}</p><p>{item.accountHolderName}</p><p className="text-fg-secondary">{action === 'process' ? 'Yêu cầu chuyển sang Đang xử lý. Bước này chưa xác nhận tiền đã được chuyển.' : action === 'complete' ? `Mã chuyển khoản: ${payload.bankTransferReference}. Chỉ xác nhận khi tiền đã được chuyển thành công đến đúng tài khoản trên.` : `Khoản chờ rút sẽ được trả về ví gia sư. Lý do: ${failureReason.trim()}`}</p></div> });
+      const ok = await confirm({ title: titles[action], confirmText: titles[action], danger: action === 'fail', content: <div className="space-y-3 text-sm"><p className="font-semibold">{item.tutorName}</p><Money value={item.amount} className="block text-xl font-semibold" /><p>{item.bankName} · {item.accountNumber}</p><p>{item.accountHolderName}</p><p className="text-fg-secondary">{action === 'process' ? 'Yêu cầu chuyển sang Đang xử lý. Bước này chưa xác nhận tiền đã được chuyển.' : action === 'complete' ? `Mã chuyển khoản: ${payload.bankTransferReference}. Chỉ xác nhận khi tiền đã được chuyển thành công đến đúng tài khoản trên.` : `Khoản chờ rút sẽ được trả về ${ownerWalletLabel}. Lý do: ${failureReason.trim()}`}</p></div> });
       if (!ok) return;
       if (action === 'process') await adminService.processWithdrawal(item.id);
       if (action === 'complete') {
@@ -44,7 +47,10 @@ export default function WithdrawalReviewDrawer({ id, onClose }) {
       }
       if (action === 'fail') await adminService.failWithdrawal(item.id, failureReason.trim());
       toast.success(action === 'process' ? 'Đã tiếp nhận yêu cầu.' : action === 'complete' ? 'Đã ghi nhận chi trả hoàn tất.' : 'Đã ghi nhận thất bại và hoàn khoản chờ rút về ví.');
-      await client.invalidateQueries({ queryKey: ['admin-tutor-withdrawals', userId] });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: adminQueryKeys.withdrawalsAll(userId) }),
+        invalidateAdminStats(client, userId),
+      ]);
       setVerified(false);
     } catch (err) {
       toast.error(userFacingError(err, 'Chưa thể cập nhật yêu cầu. Vui lòng thử lại.'));
@@ -52,13 +58,13 @@ export default function WithdrawalReviewDrawer({ id, onClose }) {
     } finally { lock.current = false; setBusy(false); }
   };
 
-  return <Drawer open={!!id} onClose={() => { if (!busy) onClose(); }} side="right" title="Chi tiết rút tiền gia sư" widthClass="w-full sm:max-w-xl" panelClassName="max-w-full">
+  return <Drawer open={!!id} onClose={() => { if (!busy) onClose(); }} side="right" title={isStudent ? 'Chi tiết rút tiền học viên' : 'Chi tiết rút tiền gia sư'} widthClass="w-full sm:max-w-xl" panelClassName="max-w-full">
     {detail.isPending ? <p role="status" className="py-10 text-sm text-fg-secondary">Đang tải yêu cầu…</p> : detail.isError || !item ? <div className="space-y-4 py-10"><p role="alert" className="text-sm text-fg-secondary">Không thể mở yêu cầu rút tiền này.</p><Button variant="outline" onClick={() => detail.refetch()}>Thử lại</Button></div> : <div className="space-y-6">
       <div className="flex items-center gap-3"><Avatar src={item.tutorAvatarUrl} name={item.tutorName} size="md" /><div className="min-w-0"><h3 className="font-semibold">{item.tutorName}</h3><p className="mt-1 break-all text-xs text-fg-secondary">{item.tutorEmail}</p></div></div>
       <div className="rounded-xl border border-brand-primary-100 bg-brand-primary-50 p-4"><p className="text-xs text-fg-secondary">Số tiền yêu cầu rút</p><Money value={item.amount} className="mt-2 block text-3xl font-semibold" /><div className="mt-3"><WithdrawalStatus status={item.status} /></div></div>
       <section><h3 className="mb-3 text-sm font-semibold">Tài khoản thụ hưởng</h3><dl className="space-y-3 text-sm"><div><dt className="text-xs text-fg-secondary">Ngân hàng</dt><dd className="mt-1">{item.bankName}</dd></div><div><dt className="text-xs text-fg-secondary">Số tài khoản</dt><dd className="mt-1 flex items-center gap-2"><span className="min-w-0 select-all break-all font-semibold">{item.accountNumber}</span><Button variant="ghost" size="sm" aria-label="Sao chép số tài khoản" onClick={() => copy(item.accountNumber)}><Icon name="content_copy" size="sm" /></Button></dd></div><div><dt className="text-xs text-fg-secondary">Chủ tài khoản</dt><dd className="mt-1">{item.accountHolderName}</dd></div></dl></section>
       <section className="rounded-xl border border-border bg-neutral-50 p-4"><h3 className="text-sm font-semibold">Số dư tại thời điểm gửi</h3>{item.availableBalanceAtRequest == null ? <p className="mt-2 text-xs text-fg-secondary">Chưa có dữ liệu lưu tại thời điểm gửi yêu cầu này.</p> : <dl className="mt-3 space-y-2 text-sm"><div className="flex flex-wrap justify-between gap-2"><dt>Khả dụng trước yêu cầu</dt><dd><Money value={item.availableBalanceAtRequest} /></dd></div><div className="flex flex-wrap justify-between gap-2"><dt>Khả dụng sau khi giữ tiền rút</dt><dd>{item.availableBalanceAfterReservation == null ? '—' : <Money value={item.availableBalanceAfterReservation} />}</dd></div></dl>}</section>
-      {item.note && <section><h3 className="text-sm font-semibold">Ghi chú của gia sư</h3><p className="mt-2 whitespace-pre-wrap break-words text-sm text-fg-secondary">{item.note}</p></section>}
+      {item.note && <section><h3 className="text-sm font-semibold">{isStudent ? 'Ghi chú của học viên' : 'Ghi chú của gia sư'}</h3><p className="mt-2 whitespace-pre-wrap break-words text-sm text-fg-secondary">{item.note}</p></section>}
       <section><h3 className="text-sm font-semibold">Lịch sử xử lý</h3><p className="mt-1 text-xs text-fg-secondary">Giờ Việt Nam (UTC+7)</p><ol className="mt-4 space-y-4 border-l border-border pl-4 text-sm">{[
         { label: 'Gửi yêu cầu', at: item.requestedAt },
         { label: 'Tiếp nhận xử lý', at: item.processingStartedAt, by: item.processingStartedByAdminName },
