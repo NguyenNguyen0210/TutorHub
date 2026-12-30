@@ -17,7 +17,7 @@ export default function Money({ value, className, unitClassName, maximumFraction
   return (
     <span className={cn('tabular-nums tracking-tight', className)}>
       {num}
-      <span className={cn('text-[0.8em] font-semibold opacity-70 ml-0.5', unitClassName)}>
+      <span className={cn('text-[0.8em] font-semibold ml-0.5', unitClassName)}>
         {unit}
       </span>
     </span>

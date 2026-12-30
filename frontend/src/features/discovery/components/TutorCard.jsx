@@ -35,7 +35,7 @@ export default function TutorCard({ keyword = '', tutor = {} }) {
   const profilePath = `/tutors/${tutorId}`;
 
   return (
-    <article className="interactive-card flex h-full min-w-0 flex-col rounded-2xl border border-border bg-surface p-5 shadow-[var(--learning-card-shadow)] sm:p-6">
+    <article className="interactive-card flex h-full min-w-0 flex-col rounded-2xl border border-border bg-surface p-4 shadow-[var(--learning-card-shadow)] sm:p-6">
       <StretchedCardLink to={profilePath} label={`Xem hồ sơ ${displayName}`} />
       <div className="relative flex items-start gap-3 sm:gap-4">
         <Avatar key={avatarUrl || displayName} src={avatarUrl} name={displayName} size="lg" />
@@ -43,32 +43,32 @@ export default function TutorCard({ keyword = '', tutor = {} }) {
           <h3 className="flex items-start gap-1 text-[17px] font-semibold leading-snug text-fg">
             <span className="min-w-0"><HighlightText text={displayName} keyword={keyword} /></span>{isVerified && <ApprovedProfileBadge />}
           </h3>
-          {educationDisplay && <p className="mt-1 line-clamp-2 text-caption leading-relaxed text-fg-secondary" title={educationDisplay}>{educationDisplay}</p>}
+          {educationDisplay && <p className="mt-0.5 line-clamp-1 text-caption leading-relaxed text-fg-secondary sm:mt-1 sm:line-clamp-2" title={educationDisplay}>{educationDisplay}</p>}
         </div>
         <WishlistButton itemType="Tutor" itemId={tutorId} />
       </div>
 
       {(yearsExp > 0 || hasRating) && (
-        <div className="mt-4 flex flex-wrap items-center gap-2 text-caption">
-          {yearsExp > 0 && <span className="inline-flex items-center gap-1.5 py-1 text-fg-secondary"><Icon name="work_history" size="sm" />{yearsExp} năm kinh nghiệm</span>}
-          {hasRating && <span className="inline-flex flex-wrap items-center gap-1.5 py-1 text-fg-secondary"><Icon name="star" size="xs" className="text-brand-secondary-500" filled /><strong className="font-semibold text-[rgb(var(--course-rating-strong))]">{formatRating(rating)}</strong><span>({reviewsCount} đánh giá)</span></span>}
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption sm:mt-4 sm:gap-2">
+          {yearsExp > 0 && <span className="inline-flex items-center gap-1.5 py-0.5 text-fg-secondary"><Icon name="work_history" size="sm" />{yearsExp} năm kinh nghiệm</span>}
+          {hasRating && <span className="inline-flex flex-wrap items-center gap-1.5 py-0.5 text-fg-secondary"><Icon name="star" size="xs" className="text-brand-secondary-500" filled /><strong className="font-semibold text-[rgb(var(--course-rating-strong))]">{formatRating(rating)}</strong><span>({reviewsCount} đánh giá)</span></span>}
         </div>
       )}
 
       {normalizedSubjects.length > 0 && (
-        <div className="mt-4 flex flex-wrap gap-2" aria-label="Môn học">
-          {normalizedSubjects.slice(0, 3).map(subject => <span key={subject} className="max-w-full rounded-lg border border-brand-primary-100 bg-brand-primary-50 px-2.5 py-1 text-caption font-medium text-brand-primary-700 break-words"><HighlightText text={subject} keyword={keyword} /></span>)}
-          {normalizedSubjects.length > 3 && <span title={normalizedSubjects.slice(3).join(', ')} className="rounded-lg bg-neutral-100 px-2.5 py-1 text-caption text-fg-secondary">+{normalizedSubjects.length - 3} môn</span>}
+        <div className="mt-2 flex flex-wrap gap-1.5 sm:mt-4 sm:gap-2" aria-label="Môn học">
+          {normalizedSubjects.slice(0, 3).map(subject => <span key={subject} className="max-w-full rounded-lg border border-brand-primary-100 bg-brand-primary-50 px-2.5 py-0.5 sm:py-1 text-caption font-medium text-brand-primary-700 break-words"><HighlightText text={subject} keyword={keyword} /></span>)}
+          {normalizedSubjects.length > 3 && <span title={normalizedSubjects.slice(3).join(', ')} className="rounded-lg bg-neutral-100 px-2.5 py-0.5 sm:py-1 text-caption text-fg-secondary">+{normalizedSubjects.length - 3} môn</span>}
         </div>
       )}
 
-      {bio?.trim() && <p className="my-4 line-clamp-3 text-body-reg leading-relaxed text-fg-secondary">{bio.trim()}</p>}
+      {bio?.trim() && <p className="hidden sm:my-4 sm:line-clamp-3 text-body-reg leading-relaxed text-fg-secondary">{bio.trim()}</p>}
 
-      <div className="mt-auto pt-5">
-        <div className="flex flex-wrap items-end justify-between gap-4 border-t border-border pt-4">
+      <div className="mt-auto pt-3 sm:pt-5">
+        <div className="flex flex-wrap items-end justify-between gap-3 border-t border-border pt-3 sm:gap-4 sm:pt-4">
           <div className="min-w-0">
             <p className="text-caption text-fg-secondary">{packagePrice ? 'Gói học từ' : 'Thông tin gói học'}</p>
-            {packagePrice ? <p className="mt-1 text-[22px] font-semibold text-fg"><Money value={packagePrice} /><span className="ml-1 text-caption font-normal text-fg-secondary">/ gói</span></p>
+            {packagePrice ? <p className="mt-0.5 text-[20px] font-semibold text-fg sm:mt-1 sm:text-[22px]"><Money value={packagePrice} /><span className="ml-1 text-caption font-normal text-fg-secondary">/ gói</span></p>
               : <p className="mt-1 text-body-reg font-medium text-fg">Xem trong hồ sơ</p>}
           </div>
           <Button as="span" aria-hidden="true" iconRight={<Icon name="arrow_forward" size="sm" />}>Xem hồ sơ</Button>

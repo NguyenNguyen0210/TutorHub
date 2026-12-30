@@ -80,6 +80,39 @@
     height: 1rem;
     flex: none;
   }
+
+  /* Admin responsive tables: switch by actual results container width, keeping one active branch for Tab order. */
+  .admin-results {
+    container-type: inline-size;
+  }
+
+  .admin-table {
+    display: none;
+  }
+
+  .admin-cards {
+    display: block;
+  }
+
+  @container (min-width: 760px) {
+    .users-table {
+      display: block;
+    }
+
+    .users-cards {
+      display: none;
+    }
+  }
+
+  @container (min-width: 1020px) {
+    .transactions-table {
+      display: block;
+    }
+
+    .transactions-cards {
+      display: none;
+    }
+  }
 }
 
 /* ========================================================

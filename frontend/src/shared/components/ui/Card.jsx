@@ -62,22 +62,3 @@ export function CardHeader({ className, title, subtitle, action, icon, children,
     </div>
   );
 }
-
-export function CardBody({ className, children, ...rest }) {
-  return (
-    <div className={cn('text-body-reg text-fg-secondary', className)} {...rest}>
-      {children}
-    </div>
-  );
-}
-
-export function CardFooter({ className, children, ...rest }) {
-  return (
-    <div
-      className={cn('mt-4 pt-4 border-t border-border flex items-center gap-3', className)}
-      {...rest}
-    >
-      {children}
-    </div>
-  );
-}

@@ -63,6 +63,125 @@ export function createInitialFormState(subjectId = '') {
 }
 
 /**
+ * Per-step validation for the service creation wizard (T05).
+ * Returns `{ step, fieldId, message }` for the first error or `null` when valid.
+ * Preserves the exact existing step-gate conditions.
+ */
+export function validateWizardStep(step, formData) {
+  const title = (formData.title || '').trim();
+  const description = (formData.description || '').trim();
+  const shortDescription = (formData.shortDescription || '').trim();
+  const tags = parseTags(formData.tags);
+  const audience = splitLines(formData.targetAudienceText);
+  const prereqs = splitLines(formData.prerequisitesText);
+  const faqRows = Array.isArray(formData.faqs) ? formData.faqs : [];
+
+  switch (step) {
+    case 1:
+      if (!formData.subjectId) {
+        return { step: 1, fieldId: 'service-subject', message: 'Vui lòng chọn môn học cho gói dịch vụ.' };
+      }
+      if (!title || title.length < 5) {
+        return { step: 1, fieldId: 'service-title', message: 'Tên gói học cần ít nhất 5 ký tự.' };
+      }
+      if (!description || description.length < 20) {
+        return { step: 1, fieldId: 'service-desc', message: 'Mô tả chi tiết cần ít nhất 20 ký tự.' };
+      }
+      if (shortDescription.length > SHORT_DESCRIPTION_MAX) {
+        return { step: 1, fieldId: 'service-short', message: `Mô tả ngắn tối đa ${SHORT_DESCRIPTION_MAX} ký tự.` };
+      }
+      if (tags.length > TAGS_MAX) {
+        return { step: 1, fieldId: 'service-tags', message: `Tối đa ${TAGS_MAX} thẻ liên quan cho mỗi gói học.` };
+      }
+      return null;
+    case 2:
+      if (audience.length > AUDIENCE_MAX) {
+        return { step: 2, fieldId: 'service-audience', message: `Đối tượng phù hợp tối đa ${AUDIENCE_MAX} mục (mỗi mục một dòng).` };
+      }
+      if (prereqs.length > AUDIENCE_MAX) {
+        return { step: 2, fieldId: 'service-prereq', message: `Điều kiện tiên quyết tối đa ${AUDIENCE_MAX} mục (mỗi mục một dòng).` };
+      }
+      if (faqRows.length > FAQ_MAX) {
+        return { step: 2, fieldId: 'service-faq-label', message: `Câu hỏi thường gặp tối đa ${FAQ_MAX} mục.` };
+      }
+      return null;
+    case 3:
+      if (Number(formData.totalSessions) < 1) {
+        return { step: 3, fieldId: 'service-sessions', message: 'Số buổi học phải từ 1 buổi trở lên.' };
+      }
+      if (Number(formData.price) <= 0) {
+        return { step: 3, fieldId: 'service-price', message: 'Giá gói học phải lớn hơn 0 ₫.' };
+      }
+      return null;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Full form validation for T05 Step 5 ("Xem trước & đăng").
+ * Keeps the exact rules of `validateServiceForm(formData, 'create')` + `collectFaqs(formData)`
+ * while pointing to `{ step, fieldId, message }` so the user can jump directly to fix it.
+ */
+export function validateWizardForm(formData) {
+  const step1 = validateWizardStep(1, formData);
+  if (step1) return step1;
+
+  const step3 = validateWizardStep(3, formData);
+  if (step3) return step3;
+
+  const videoError = validateServiceDemoVideo(formData.trialVideoFile);
+  if (videoError) {
+    return { step: 4, fieldId: 'service-demo-video', message: videoError };
+  }
+
+  const totalSessionsNum = Number(formData.totalSessions) || 0;
+  const sessions = Array.isArray(formData.sessions) ? formData.sessions : [];
+  if (sessions.length > totalSessionsNum) {
+    return {
+      step: 2,
+      fieldId: 'service-sessions-heading',
+      message: `Số buổi chi tiết (${sessions.length}) vượt quá tổng số buổi của gói (${totalSessionsNum}).`,
+    };
+  }
+  for (let i = 0; i < sessions.length; i += 1) {
+    if (!(sessions[i]?.title || '').trim()) {
+      return {
+        step: 2,
+        fieldId: `service-session-${i}-title`,
+        message: `Buổi ${i + 1} chưa có tiêu đề. Vui lòng nhập tiêu đề cho từng buổi.`,
+      };
+    }
+  }
+
+  const step2 = validateWizardStep(2, formData);
+  if (step2) return step2;
+
+  const faqRows = Array.isArray(formData.faqs) ? formData.faqs : [];
+  for (let i = 0; i < faqRows.length; i += 1) {
+    const question = (faqRows[i]?.question || '').trim();
+    const answer = (faqRows[i]?.answer || '').trim();
+    if (!question && !answer) continue;
+    if (!question) {
+      return {
+        step: 2,
+        fieldId: `service-faq-${i}-q`,
+        message: `Mục hỏi đáp số ${i + 1} cần cả câu hỏi và câu trả lời.`,
+      };
+    }
+    if (!answer) {
+      return {
+        step: 2,
+        fieldId: `service-faq-${i}-a`,
+        message: `Mục hỏi đáp số ${i + 1} cần cả câu hỏi và câu trả lời.`,
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
  * Validate the service form. Returns an error message (vi) or null when valid.
  * `mode: 'create'` additionally requires a subject.
  */

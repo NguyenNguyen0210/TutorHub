@@ -8,7 +8,7 @@ const VARIANT_CLASS = {
   success: 'bg-success-subtle text-success-strong border-success/20',
   holding: 'bg-holding-subtle text-holding-strong border-holding/20',
   danger: 'bg-danger-subtle text-danger-strong border-danger/20',
-  info: 'bg-info-subtle text-info border-info/20',
+  info: 'bg-info-subtle text-brand-primary-700 border-info/20',
 };
 
 const LEGACY_COLOR_VARIANT = {

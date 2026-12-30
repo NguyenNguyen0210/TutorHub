@@ -212,32 +212,38 @@ export default function BookingCheckout() {
   };
 
   return (
-    <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-5">
-      {/* Checkout Progress Stepper */}
-      <div className="flex items-center justify-between px-2 sm:px-6 py-3 rounded-brand-lg bg-surface border border-border text-caption">
+    <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-8 space-y-4 sm:space-y-5">
+      {/* Compact mobile checkout header + desktop 3-step stepper */}
+      <div className="flex items-center justify-between gap-2 sm:hidden">
+        <p className="text-headline-2 font-bold text-fg">Thanh toán</p>
+        <span className="rounded-pill bg-brand-primary-50 px-2.5 py-1 text-caption font-semibold text-brand-primary-700">
+          Bước 2 / 3
+        </span>
+      </div>
+      <div className="hidden sm:flex items-center justify-between px-6 py-3 rounded-brand-lg bg-surface border border-border text-caption">
         <div className="flex items-center gap-2 text-success-strong font-semibold">
           <span className="w-6 h-6 rounded-full bg-success-subtle text-success-strong flex items-center justify-center">
             <Icon name="check" size="xs" />
           </span>
-          <span className="hidden sm:inline">1. Chọn gói học</span>
+          <span>1. Chọn gói học</span>
         </div>
-        <div className="w-8 sm:w-16 h-0.5 bg-brand-primary-200" />
+        <div className="w-16 h-0.5 bg-brand-primary-200" />
         <div className="flex items-center gap-2 text-brand-primary-700 font-bold">
           <span className="w-6 h-6 rounded-full bg-brand-primary-600 text-white flex items-center justify-center text-[11px] font-bold">
             2
           </span>
-          <span>Khóa giữ chỗ & Thanh toán</span>
+          <span>Khóa giữ chỗ &amp; Thanh toán</span>
         </div>
-        <div className="w-8 sm:w-16 h-0.5 bg-neutral-200" />
-        <div className="flex items-center gap-2 text-fg-muted font-medium">
-          <span className="w-6 h-6 rounded-full bg-neutral-100 text-fg-muted flex items-center justify-center text-[11px] font-bold">
+        <div className="w-16 h-0.5 bg-neutral-200" />
+        <div className="flex items-center gap-2 text-fg-secondary font-medium">
+          <span className="w-6 h-6 rounded-full bg-neutral-100 text-fg-secondary flex items-center justify-center text-[11px] font-bold">
             3
           </span>
-          <span className="hidden sm:inline">Kích hoạt hợp đồng</span>
+          <span>Kích hoạt hợp đồng</span>
         </div>
       </div>
 
-      {/* 15-Minute Countdown Timer */}
+      {/* 15-Minute Hold Countdown Timer (distinct from post-session escrow release) */}
       <CountdownTimer
         expiresAt={booking.holdingExpiresAt}
         expired={isExpired}
@@ -246,26 +252,21 @@ export default function BookingCheckout() {
       />
 
       {/* Main 2-Column Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] gap-6 items-start">
-        {/* Left Column: Order Summary & Escrow Guarantee */}
-        <div className="contents lg:block lg:min-w-0 lg:space-y-5">
-          <Card padding="lg" className="order-1 space-y-4 border border-border shadow-brand-sm p-4 sm:p-6 lg:order-none">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-border">
-              <CardHeader
-                title="Chi tiết đơn đặt giữ chỗ"
-                className="mb-0 [&_h3]:whitespace-normal"
-                icon={<Icon name="shopping_bag" size="sm" className="text-brand-primary-600" />}
-              />
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] uppercase font-bold text-fg-muted">Mã đơn:</span>
-                <span className="font-mono text-[11px] font-bold text-brand-primary-700 bg-brand-primary-50 px-2 py-0.5 rounded border border-brand-primary-200">
-                  #{String(booking.id).slice(0, 8)}
-                </span>
-              </div>
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,6.5fr)_minmax(0,5.5fr)] gap-4 sm:gap-6 items-start">
+        {/* Left Column: Compact Order Summary */}
+        <div className="min-w-0 space-y-4">
+          <Card padding="none" className="border border-border shadow-brand-sm p-4 sm:p-6 space-y-3 sm:space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono text-[12px] font-bold text-brand-primary-700 bg-brand-primary-50 px-2 py-0.5 rounded border border-brand-primary-200">
+                Đơn #{String(booking.id).slice(0, 8)}
+              </span>
+              <span className="text-caption font-medium text-fg-secondary">
+                {totalSessions} buổi × {booking.sessionDurationMinutes || 60} phút
+              </span>
             </div>
 
-            <div className="space-y-3 p-4 rounded-brand-md bg-neutral-50/80 border border-border">
-              <h1 className="text-headline-2 font-bold leading-snug text-fg">
+            <div className="space-y-2">
+              <h1 className="text-[18px] sm:text-headline-2 font-bold leading-snug text-fg">
                 {booking.serviceId ? (
                   <Link
                     to={servicePath}
@@ -275,90 +276,76 @@ export default function BookingCheckout() {
                   </Link>
                 ) : serviceTitle}
               </h1>
-              <div className="flex min-w-0 items-center gap-2.5 text-body-reg text-fg-secondary">
-                <Avatar src={booking.tutorAvatarUrl || service?.tutor?.avatarUrl || service?.tutorAvatarUrl} name={booking.tutorName} size="md" />
-                <span>Gia sư: <span className="font-medium text-fg">{booking.tutorName || 'Gia sư chuyên môn'}</span></span>
+              <div className="flex min-w-0 items-center gap-2 text-caption sm:text-body-reg text-fg-secondary">
+                <Avatar src={booking.tutorAvatarUrl || service?.tutor?.avatarUrl || service?.tutorAvatarUrl} name={booking.tutorName} size="sm" />
+                <span className="min-w-0 break-words">
+                  Gia sư: <span className="font-medium text-fg">{booking.tutorName || 'Gia sư chuyên môn'}</span>
+                </span>
               </div>
             </div>
 
-            {/* Financial breakdown */}
-            <dl className="p-4 rounded-brand-md bg-neutral-50 border border-border space-y-2.5 text-caption text-fg-secondary">
-              <div className="flex flex-wrap justify-between items-center gap-x-3 gap-y-1">
-                <dt>Số buổi học được phân bổ:</dt>
-                <dd className="font-bold text-fg">
-                  {totalSessions} buổi ({booking.sessionDurationMinutes || 60} phút/buổi)
+            {/* Financial breakdown — flat, scannable, total emphasized over average */}
+            <dl className="space-y-2 border-t border-border pt-3 text-caption text-fg-secondary">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <dt>Quy đổi trung bình:</dt>
+                <dd className="font-semibold text-fg tabular-nums">
+                  ≈ <Money value={pricePerSession} /> / buổi
                 </dd>
               </div>
-              <div className="flex flex-wrap justify-between items-center gap-x-3 gap-y-1">
-                <dt>Học phí trung bình:</dt>
-                <dd className="font-bold text-brand-primary-700 tabular-nums">
-                  khoảng <Money value={pricePerSession} /> / buổi
-                </dd>
-              </div>
-              <div className="flex flex-wrap justify-between items-center gap-x-3 gap-y-1 text-[11px] text-success-strong">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-success-strong">
                 <dt className="flex items-center gap-1">
                   <Icon name="check" size="xs" />
-                  <span>Phí dịch vụ bảo chứng nền tảng:</span>
+                  <span>Phí dịch vụ nền tảng:</span>
                 </dt>
-                <dd className="font-bold">0 ₫ (Miễn phí cho học viên)</dd>
+                <dd className="font-semibold">0 ₫ (Miễn phí cho học viên)</dd>
               </div>
-              <div className="flex flex-wrap justify-between items-baseline gap-x-3 gap-y-1 pt-3 border-t border-border text-body-reg font-bold text-fg">
-                <dt className="text-body-reg font-bold">Tổng thanh toán gói học:</dt>
-                <dd className="text-headline-1 text-success-strong font-bold">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-t border-border pt-3 text-body-reg font-bold text-fg">
+                <dt>Tổng thanh toán</dt>
+                <dd className="text-[24px] sm:text-headline-1 text-success-strong font-bold leading-tight">
                   <Money value={totalPrice} className="whitespace-nowrap" />
                 </dd>
               </div>
             </dl>
           </Card>
 
-          {/* High-Trust Escrow Certificate */}
-          <div className="order-3 p-4 rounded-brand-lg bg-success-subtle/80 border border-success-subtle/90 text-caption space-y-2 shadow-brand-sm lg:order-none">
-            <div className="flex items-center gap-2 text-success-strong font-bold text-body-reg">
-              <Icon name="shield" size="sm" filled className="text-success-strong shrink-0" />
-              <span>Học phí được TutorHub giữ an toàn</span>
-            </div>
-            <p className="text-success-strong leading-relaxed text-[12px]">
-              Số tiền <strong>{formatCurrency(totalPrice)}</strong> được TutorHub giữ. Học phí từng buổi chỉ được chuyển cho gia sư sau khi buổi học hoàn thành và hết 12 giờ phản hồi, nếu không có khiếu nại.
-            </p>
-            <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-success-strong font-medium">
-              <span className="flex items-center gap-1">
-                <Icon name="check_circle" size="xs" className="text-success" />
-                Không thanh toán trực tiếp cho gia sư
-              </span>
-              <span className="flex items-center gap-1">
-                <Icon name="check_circle" size="xs" className="text-success" />
-                Hoàn tiền theo kết quả giải quyết khiếu nại
-              </span>
-            </div>
+          <div className="hidden lg:block text-left">
+            <Link
+              to={servicePath}
+              className="text-caption text-fg-secondary hover:text-brand-primary-700 font-semibold inline-flex items-center gap-1 transition-colors"
+            >
+              <Icon name="arrow_back" size="xs" />
+              Chọn gia sư hoặc khóa học khác
+            </Link>
           </div>
         </div>
 
-        {/* Right Column: Payment Gateway Selector & CTA */}
-        <div className="order-2 min-w-0 space-y-5 lg:order-none">
-          <Card padding="lg" className="space-y-5 border border-border shadow-brand-sm p-4 sm:p-6">
+        {/* Right Column: Payment Method Selector, Escrow Terms & Primary CTA */}
+        <div className="min-w-0 space-y-4">
+          <Card padding="none" className="space-y-4 border border-border shadow-brand-sm p-4 sm:p-6">
             <CardHeader
-              title="Cổng thanh toán"
+              title="Phương thức thanh toán"
+              className="mb-0"
               icon={<Icon name="credit_card" size="sm" className="text-brand-primary-600" />}
             />
 
             {paymentError && <Callout variant="danger">{paymentError}</Callout>}
 
-            <fieldset className="min-w-0 space-y-3">
-              <legend className="sr-only">Phương thức thanh toán</legend>
+            <fieldset className="min-w-0 space-y-2.5 sm:space-y-3">
+              <legend className="sr-only">Chọn phương thức thanh toán</legend>
               <div className={cn(
-                'rounded-brand-md border-2 p-3.5 transition-colors',
+                'rounded-brand-md border-2 p-3 sm:p-3.5 transition-colors',
                 selectedMethod === 'wallet' ? 'border-success-strong bg-success-subtle/40' : 'border-border'
               )}>
                 <label className="flex cursor-pointer items-start gap-3" htmlFor="checkout-wallet">
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-brand-md bg-success-strong text-white">
                     <Icon name="account_balance_wallet" size="sm" />
                   </span>
-                  <span className="min-w-0 flex-1 space-y-1">
+                  <span className="min-w-0 flex-1 space-y-0.5">
                     <span className="block text-body-reg font-bold text-fg">Ví học viên</span>
                     <span className="block text-caption text-fg-secondary">
-                      {loadingWallet ? 'Đang tải số dư…' : wallet ? <>Số dư: <Money value={wallet.availableBalance} className="whitespace-nowrap font-semibold" /></> : 'Chưa tải được số dư ví'}
+                      {loadingWallet ? 'Đang tải số dư…' : wallet ? <>Số dư: <Money value={wallet.availableBalance} className="whitespace-nowrap font-semibold text-fg" /></> : 'Chưa tải được số dư ví'}
                     </span>
-                    {wallet && hasEnoughWalletBalance && <span className="block text-caption text-fg-muted">Thanh toán toàn bộ gói học bằng ví.</span>}
+                    {wallet && hasEnoughWalletBalance && <span className="block text-caption text-fg-secondary">Đủ số dư thanh toán toàn bộ gói học.</span>}
                   </span>
                   <input
                     id="checkout-wallet"
@@ -378,7 +365,7 @@ export default function BookingCheckout() {
                     onClick={() => setTopUpOpen(true)}
                     className="ml-[52px] inline-flex min-h-11 flex-wrap items-center gap-1 text-left text-caption font-semibold text-brand-primary-700 underline underline-offset-4 disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    Nạp thêm <Money value={suggestedTopUp} className="whitespace-nowrap" /> <Icon name="arrow_forward" size="xs" />
+                    Thiếu <Money value={shortfall} className="whitespace-nowrap" /> · Nạp thêm <Money value={suggestedTopUp} className="whitespace-nowrap" /> <Icon name="arrow_forward" size="xs" />
                   </button>
                 )}
                 {!wallet && !loadingWallet && (
@@ -387,13 +374,13 @@ export default function BookingCheckout() {
               </div>
 
               <label htmlFor="checkout-vnpay" className={cn(
-                'flex cursor-pointer items-start gap-3 rounded-brand-md border-2 p-3.5 transition-colors',
+                'flex cursor-pointer items-start gap-3 rounded-brand-md border-2 p-3 sm:p-3.5 transition-colors',
                 selectedMethod === 'vnpay' ? 'border-brand-primary-600 bg-brand-primary-50/40' : 'border-border'
               )}>
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-brand-md bg-brand-primary-600 text-[9px] font-extrabold text-white">VNPAY</span>
-                <span className="min-w-0 flex-1 space-y-1">
+                <span className="min-w-0 flex-1 space-y-0.5">
                   <span className="block text-body-reg font-bold text-fg">VNPAY</span>
-                  <span className="block text-caption leading-relaxed text-fg-muted">ATM nội địa, VNPAY-QR, Visa/Mastercard</span>
+                  <span className="block text-caption leading-relaxed text-fg-secondary">ATM nội địa, VNPAY-QR, Visa/Mastercard</span>
                 </span>
                 <input
                   id="checkout-vnpay"
@@ -408,6 +395,27 @@ export default function BookingCheckout() {
               </label>
             </fieldset>
 
+            {/* Escrow release terms placed directly above the pay action */}
+            <div className="rounded-brand-md bg-success-subtle/90 border border-success/25 p-3.5 text-caption space-y-1.5">
+              <div className="flex items-center gap-2 text-success-strong font-bold text-[13px]">
+                <Icon name="shield" size="sm" filled className="text-success-strong shrink-0" />
+                <span>TutorHub giữ học phí từng buổi</span>
+              </div>
+              <p className="text-success-strong leading-relaxed">
+                Số tiền <strong>{formatCurrency(totalPrice)}</strong> được TutorHub giữ an toàn. Gia sư chỉ nhận tiền sau khi buổi học hoàn thành và hết 12 giờ phản hồi nếu không có khiếu nại.
+              </p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-[11px] text-success-strong font-medium">
+                <span className="inline-flex items-center gap-1">
+                  <Icon name="check_circle" size="xs" className="text-success-strong" />
+                  Không chuyển trực tiếp cho gia sư
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <Icon name="check_circle" size="xs" className="text-success-strong" />
+                  Hoàn tiền theo kết quả khiếu nại
+                </span>
+              </div>
+            </div>
+
             {selectedMethod === 'wallet' ? (
               hasEnoughWalletBalance ? (
                 <Button
@@ -417,12 +425,12 @@ export default function BookingCheckout() {
                   loading={loading}
                   disabled={paymentDisabled || loadingWallet}
                   onClick={handlePayWallet}
-                  className="whitespace-nowrap px-3 text-[14px]"
+                  className="h-auto min-h-[3.25rem] py-3 px-4 text-center text-[14px] leading-snug"
                   icon={!loading && <Icon name="flash_on" size="sm" />}
                 >
                   {paymentDisabled
                     ? 'Đơn giữ chỗ đã hết hạn'
-                    : <>Thanh toán <Money value={totalPrice} className="whitespace-nowrap" /></>}
+                    : <span>Thanh toán <Money value={totalPrice} className="whitespace-nowrap" /> bằng ví</span>}
                 </Button>
               ) : (
                 <div className="space-y-2">
@@ -433,11 +441,11 @@ export default function BookingCheckout() {
                     size="lg"
                     fullWidth
                     icon={<Icon name="add_circle" size="sm" />}
-                    className="whitespace-nowrap px-3 text-[14px]"
+                    className="h-auto min-h-[3.25rem] py-3 px-4 text-center text-[14px] leading-snug"
                   >
-                    {paymentDisabled ? 'Đơn giữ chỗ đã hết hạn' : <>Nạp thêm <Money value={suggestedTopUp} className="whitespace-nowrap" /></>}
+                    {paymentDisabled ? 'Đơn giữ chỗ đã hết hạn' : <span>Nạp thêm <Money value={suggestedTopUp} className="whitespace-nowrap" /></span>}
                   </Button>
-                  <p className="text-[11px] text-holding-strong text-center">
+                  <p className="text-[12px] text-holding-strong text-center">
                     Sau khi nạp xong, vui lòng <button type="button" onClick={loadWallet} disabled={loadingWallet} className="underline font-bold text-brand-primary-700">{loadingWallet ? 'đang làm mới...' : 'bấm vào đây để làm mới số dư'}</button>.
                   </p>
                 </div>
@@ -450,28 +458,26 @@ export default function BookingCheckout() {
                 loading={loading}
                 disabled={paymentDisabled}
                 onClick={handlePayVNPay}
-                className="whitespace-nowrap px-3 text-[14px]"
+                className="h-auto min-h-[3.25rem] py-3 px-4 text-center text-[14px] leading-snug"
                 icon={!loading && <Icon name="lock" size="sm" />}
               >
                 {paymentDisabled
                   ? 'Đơn giữ chỗ đã hết hạn'
-                  : <>Thanh toán <Money value={totalPrice} className="whitespace-nowrap" /></>}
+                  : <span>Thanh toán <Money value={totalPrice} className="whitespace-nowrap" /> qua VNPAY</span>}
               </Button>
             )}
 
-            <div className="space-y-1.5 text-center text-[11px] text-fg-muted pt-1">
-              <p className="flex items-center justify-center gap-1">
-                <Icon name="lock" size="xs" className="text-success-strong" />
-                <span>Bảo mật SSL 256-bit chuẩn quốc tế PCI-DSS</span>
-              </p>
-              <p>Hợp đồng và các buổi học sẽ được kích hoạt ngay sau thanh toán</p>
-            </div>
+            <p className="text-center text-caption text-fg-secondary">
+              {selectedMethod === 'vnpay'
+                ? 'Bạn sẽ được chuyển đến VNPAY để thanh toán. Hợp đồng được kích hoạt ngay sau khi xác nhận.'
+                : 'Hợp đồng và các buổi học sẽ được kích hoạt ngay sau khi thanh toán bằng ví.'}
+            </p>
           </Card>
 
-          <div className="text-center">
+          <div className="text-center lg:hidden">
             <Link
               to={servicePath}
-              className="text-caption text-fg-muted hover:text-brand-primary-700 font-semibold inline-flex items-center gap-1 transition-colors"
+              className="text-caption text-fg-secondary hover:text-brand-primary-700 font-semibold inline-flex items-center gap-1 transition-colors"
             >
               <Icon name="arrow_back" size="xs" />
               Chọn gia sư hoặc khóa học khác

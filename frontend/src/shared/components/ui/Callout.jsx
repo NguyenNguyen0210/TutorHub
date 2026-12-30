@@ -3,7 +3,7 @@ import { cn } from '@/shared/lib/cn';
 import Icon from './Icon';
 
 const VARIANT_CLASS = {
-  info: 'bg-info-subtle border-info/25 text-info',
+  info: 'bg-info-subtle border-info/25 text-brand-primary-700',
   success: 'bg-success-subtle border-success/25 text-success-strong',
   warning: 'bg-holding-subtle border-holding/25 text-holding-strong',
   danger: 'bg-danger-subtle border-danger/25 text-danger-strong',
@@ -46,7 +46,7 @@ export default function Callout({
       <div className="flex-1 min-w-0">
         {title && <p className="text-body-reg font-semibold">{title}</p>}
         {children && (
-          <div className={cn('text-caption', title ? 'mt-0.5 opacity-90' : 'text-body-reg')}>
+          <div className={cn('text-caption', title ? 'mt-0.5' : 'text-body-reg')}>
             {children}
           </div>
         )}

@@ -10,7 +10,7 @@ const VARIANT_CLASS = {
     'bg-surface text-fg border border-border hover:bg-neutral-50 hover:border-neutral-300 active:bg-neutral-100',
   ghost: 'bg-transparent text-fg-secondary hover:bg-neutral-100 hover:text-fg active:bg-neutral-200',
   danger:
-    'bg-danger text-white hover:bg-danger-strong active:bg-danger-strong shadow-sm disabled:hover:bg-danger',
+    'bg-danger-strong text-white hover:bg-red-800 active:bg-red-900 shadow-sm disabled:hover:bg-danger-strong',
   // Viền đỏ + chữ đỏ: hành động phá hủy nhưng không phải hành động chính.
   // Cần vì trước đây gọi 'danger-outline' rơi vào fallback primary → nút hủy hiện màu xanh.
   'danger-outline':
@@ -18,7 +18,7 @@ const VARIANT_CLASS = {
   'danger-ghost':
     'bg-transparent text-danger-strong hover:bg-danger-subtle active:bg-danger-subtle disabled:hover:bg-transparent',
   success:
-    'bg-success text-white hover:bg-success-strong active:bg-success-strong shadow-sm disabled:hover:bg-success',
+    'bg-success-strong text-white hover:bg-emerald-800 active:bg-emerald-900 shadow-sm disabled:hover:bg-success-strong',
 };
 
 const SIZE_CLASS = {
@@ -52,6 +52,13 @@ export default function Button({
     }
     onClick?.(event);
   };
+  const handleKeyDown = (event) => {
+    if (!isNativeButton && isDisabled && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      return;
+    }
+    rest.onKeyDown?.(event);
+  };
 
   return (
     <Component
@@ -71,6 +78,7 @@ export default function Button({
         className
       )}
       {...rest}
+      onKeyDown={handleKeyDown}
     >
       {loading ? (
         <span

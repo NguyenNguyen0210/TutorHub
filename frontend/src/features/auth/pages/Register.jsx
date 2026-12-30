@@ -18,6 +18,7 @@ import { useToast } from '@/shared/components/ui/Toast';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import GoogleSignInSection from '@/features/auth/components/GoogleSignInSection';
 import AuthHeader from '@/shared/components/layout/AuthHeader';
+import Button from '@/shared/components/ui/Button';
 import { getAuthReturnUrl } from '@/shared/utils/authRedirect';
 
 export default function Register() {
@@ -215,17 +216,17 @@ export default function Register() {
       <AuthHeader mode="register" showAction={false} />
 
       {/* Main Content Area */}
-      <main className="flex-1 w-full max-w-[1360px] mx-auto px-6 sm:px-10 pt-4 sm:pt-6 pb-10 flex items-center">
+      <main className="flex-1 w-full max-w-[1360px] mx-auto px-4 sm:px-10 pt-2 sm:pt-6 pb-8 sm:pb-10 flex items-start lg:items-center">
         <div className="w-full grid grid-cols-1 lg:grid-cols-[1.12fr_0.88fr] gap-8 lg:gap-12 items-center">
-          {/* Left Column: Marketing Message & Dynamic Illustration */}
-          <section className="flex flex-col justify-center">
+          {/* Left Column: Marketing Message & Dynamic Illustration (desktop 2-column only) */}
+          <section className="hidden lg:flex flex-col justify-center">
             {/* Tag Pill */}
             <div className="inline-flex items-center px-3 py-1 rounded-full bg-brand-primary-50 text-brand-primary-700 text-[11px] sm:text-[11.5px] font-semibold mb-3.5 border border-brand-primary-100/60 w-fit transition-all">
               {isTutor ? 'Gia nhập đội ngũ gia sư' : 'Dành cho học viên'}
             </div>
 
             {/* Headline */}
-            <h1 className="text-[36px] sm:text-[42px] font-bold text-fg leading-[1.14] tracking-[-1px] transition-all">
+            <p className="text-[36px] sm:text-[42px] font-bold text-fg leading-[1.14] tracking-[-1px] transition-all">
               {isTutor ? (
                 <>
                   Biến kiến thức của bạn <br />
@@ -237,17 +238,17 @@ export default function Register() {
                   <span className="text-brand-primary-600">học tập tốt hơn</span>
                 </>
               )}
-            </h1>
+            </p>
 
             {/* Description */}
-            <p className="mt-3 text-[14px] sm:text-[14.5px] text-neutral-500 max-w-lg leading-relaxed transition-all">
+            <p className="mt-3 text-[14px] sm:text-[14.5px] text-fg-secondary max-w-lg leading-relaxed transition-all">
               {isTutor
                 ? 'Đăng ký trở thành gia sư trên TutorHub để chia sẻ kiến thức, tự do sắp xếp lịch dạy và tạo nguồn thu nhập linh hoạt, bền vững.'
                 : 'Tạo tài khoản TutorHub để kết nối với những gia sư chất lượng, khám phá khoá học phù hợp và chạm tới mục tiêu của bạn.'}
             </p>
 
             {/* Dòng đặc quyền / cam kết cốt lõi tinh gọn (không đẩy ảnh xuống quá thấp) */}
-            <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[12px] font-semibold text-neutral-500 sm:text-[12.5px]">
+            <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[12px] font-semibold text-fg-secondary sm:text-[12.5px]">
               <span>{isTutor ? 'Đặc quyền:' : 'Cam kết:'}</span>
               <span className="text-neutral-800">{isTutor ? 'Tự đặt học phí' : 'Hồ sơ đã phê duyệt'}</span>
               <span className="text-brand-primary-300" aria-hidden="true">•</span>
@@ -291,14 +292,14 @@ export default function Register() {
 
           {/* Right Column: Register Card */}
           <section className="flex justify-center lg:justify-end">
-            <div className="w-full max-w-[480px] bg-white rounded-brand-xl p-7 sm:px-[34px] sm:py-[32px] border border-neutral-100 shadow-brand-lg">
+            <div className="w-full max-w-[480px] bg-white rounded-brand-xl p-5 sm:px-[34px] sm:py-[32px] border border-border shadow-brand-lg">
               {/* Card Header */}
               <div className="text-left">
-                <h2 className="text-[25px] sm:text-[27px] font-bold text-fg tracking-tight leading-tight">
+                <h1 className="text-[24px] sm:text-[27px] font-bold text-fg tracking-tight leading-tight">
                   Tạo tài khoản TutorHub
-                </h2>
-                <p className="mt-1 text-[13px] sm:text-[13.5px] text-neutral-500 leading-relaxed">
-                  Tham gia cộng đồng TutorHub ngay hôm nay!
+                </h1>
+                <p className="mt-1 text-[13px] sm:text-[13.5px] text-fg-secondary leading-relaxed">
+                  Tham gia cộng đồng TutorHub ngay hôm nay.
                 </p>
               </div>
 
@@ -392,17 +393,17 @@ export default function Register() {
                 {/* 1. Họ và tên */}
                 <div>
                   <label htmlFor="reg-fullname" className="block text-[13px] font-bold text-fg mb-1">
-                    Họ và tên <span className="text-error" aria-hidden="true">*</span>
+                    Họ và tên <span className="text-danger-strong" aria-hidden="true">*</span>
                   </label>
                   <div
                     className={cn(
-                      'relative flex items-center h-12 bg-white border rounded-brand-md px-3.5 transition-all',
+                      'relative flex items-center h-11 sm:h-12 bg-white border rounded-brand-md px-3.5 transition-all',
                       fieldErrors.fullName
-                        ? 'border-error ring-1 ring-error/20 focus-within:border-error focus-within:ring-error/20'
-                        : 'border-border focus-within:border-brand-primary-600 focus-within:ring-2 focus-within:ring-brand-primary-600/10'
+                        ? 'border-danger-strong ring-1 ring-danger/20 focus-within:border-danger-strong focus-within:ring-danger/20'
+                        : 'border-control focus-within:border-brand-primary-600 focus-within:ring-2 focus-within:ring-brand-primary-600/20'
                     )}
                   >
-                    <User className="w-4 h-4 text-fg-muted shrink-0 mr-2.5 pointer-events-none" />
+                    <User className="w-4 h-4 text-fg-secondary shrink-0 mr-2.5 pointer-events-none" aria-hidden="true" />
                     <input
                       id="reg-fullname"
                       type="text"
@@ -417,12 +418,12 @@ export default function Register() {
                         clearFieldError('fullName');
                       }}
                       placeholder="Nhập họ và tên của bạn"
-                      className="w-full h-full text-[14px] text-fg placeholder:text-fg-muted bg-transparent outline-none"
+                      className="w-full h-full text-base sm:text-[14px] text-fg placeholder:text-fg-secondary bg-transparent outline-none"
                     />
                   </div>
                   {fieldErrors.fullName && (
-                    <p id="fullname-error" className="mt-1 text-[11.5px] text-error font-medium flex items-center gap-1" role="alert">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <p id="fullname-error" className="mt-1 text-[12px] text-danger-strong font-medium flex items-center gap-1" role="alert">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                       <span>{userFacingError(fieldErrors.fullName, 'Vui lòng kiểm tra thông tin ở mục này.')}</span>
                     </p>
                   )}
@@ -431,17 +432,17 @@ export default function Register() {
                 {/* 2. Email */}
                 <div>
                   <label htmlFor="reg-email" className="block text-[13px] font-bold text-fg mb-1">
-                    Email <span className="text-error" aria-hidden="true">*</span>
+                    Email <span className="text-danger-strong" aria-hidden="true">*</span>
                   </label>
                   <div
                     className={cn(
-                      'relative flex items-center h-12 bg-white border rounded-brand-md px-3.5 transition-all',
+                      'relative flex items-center h-11 sm:h-12 bg-white border rounded-brand-md px-3.5 transition-all',
                       fieldErrors.email
-                        ? 'border-error ring-1 ring-error/20 focus-within:border-error focus-within:ring-error/20'
-                        : 'border-border focus-within:border-brand-primary-600 focus-within:ring-2 focus-within:ring-brand-primary-600/10'
+                        ? 'border-danger-strong ring-1 ring-danger/20 focus-within:border-danger-strong focus-within:ring-danger/20'
+                        : 'border-control focus-within:border-brand-primary-600 focus-within:ring-2 focus-within:ring-brand-primary-600/20'
                     )}
                   >
-                    <Mail className="w-4 h-4 text-fg-muted shrink-0 mr-2.5 pointer-events-none" />
+                    <Mail className="w-4 h-4 text-fg-secondary shrink-0 mr-2.5 pointer-events-none" aria-hidden="true" />
                     <input
                       id="reg-email"
                       type="email"
@@ -456,12 +457,12 @@ export default function Register() {
                         clearFieldError('email');
                       }}
                       placeholder="Nhập email của bạn"
-                      className="w-full h-full text-[14px] text-fg placeholder:text-fg-muted bg-transparent outline-none"
+                      className="w-full h-full text-base sm:text-[14px] text-fg placeholder:text-fg-secondary bg-transparent outline-none"
                     />
                   </div>
                   {fieldErrors.email && (
-                    <p id="email-error" className="mt-1 text-[11.5px] text-error font-medium flex items-center gap-1" role="alert">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <p id="email-error" className="mt-1 text-[12px] text-danger-strong font-medium flex items-center gap-1" role="alert">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                       <span>{userFacingError(fieldErrors.email, 'Vui lòng kiểm tra thông tin ở mục này.')}</span>
                     </p>
                   )}
@@ -474,13 +475,13 @@ export default function Register() {
                   </label>
                   <div
                     className={cn(
-                      'relative flex items-center h-12 bg-white border rounded-brand-md px-3.5 transition-all',
+                      'relative flex items-center h-11 sm:h-12 bg-white border rounded-brand-md px-3.5 transition-all',
                       fieldErrors.phoneNumber
-                        ? 'border-error ring-1 ring-error/20 focus-within:border-error focus-within:ring-error/20'
-                        : 'border-border focus-within:border-brand-primary-600 focus-within:ring-2 focus-within:ring-brand-primary-600/10'
+                        ? 'border-danger-strong ring-1 ring-danger/20 focus-within:border-danger-strong focus-within:ring-danger/20'
+                        : 'border-control focus-within:border-brand-primary-600 focus-within:ring-2 focus-within:ring-brand-primary-600/20'
                     )}
                   >
-                    <Phone className="w-4 h-4 text-fg-muted shrink-0 mr-2.5 pointer-events-none" />
+                    <Phone className="w-4 h-4 text-fg-secondary shrink-0 mr-2.5 pointer-events-none" aria-hidden="true" />
                     <input
                       id="reg-phone"
                       type="tel"
@@ -494,12 +495,12 @@ export default function Register() {
                         clearFieldError('phoneNumber');
                       }}
                       placeholder="VD: 0912345678"
-                      className="w-full h-full text-[14px] text-fg placeholder:text-fg-muted bg-transparent outline-none"
+                      className="w-full h-full text-base sm:text-[14px] text-fg placeholder:text-fg-secondary bg-transparent outline-none"
                     />
                   </div>
                   {fieldErrors.phoneNumber && (
-                    <p id="phone-error" className="mt-1 text-[11.5px] text-error font-medium flex items-center gap-1" role="alert">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <p id="phone-error" className="mt-1 text-[12px] text-danger-strong font-medium flex items-center gap-1" role="alert">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                       <span>{userFacingError(fieldErrors.phoneNumber, 'Vui lòng kiểm tra thông tin ở mục này.')}</span>
                     </p>
                   )}
@@ -508,17 +509,17 @@ export default function Register() {
                 {/* 4. Mật khẩu */}
                 <div>
                   <label htmlFor="reg-password" className="block text-[13px] font-bold text-fg mb-1">
-                    Mật khẩu <span className="text-error" aria-hidden="true">*</span>
+                    Mật khẩu <span className="text-danger-strong" aria-hidden="true">*</span>
                   </label>
                   <div
                     className={cn(
-                      'relative flex items-center h-12 bg-white border rounded-brand-md px-3.5 transition-all',
+                      'relative flex items-center h-11 sm:h-12 bg-white border rounded-brand-md px-3.5 transition-all',
                       fieldErrors.password
-                        ? 'border-error ring-1 ring-error/20 focus-within:border-error focus-within:ring-error/20'
-                        : 'border-border focus-within:border-brand-primary-600 focus-within:ring-2 focus-within:ring-brand-primary-600/10'
+                        ? 'border-danger-strong ring-1 ring-danger/20 focus-within:border-danger-strong focus-within:ring-danger/20'
+                        : 'border-control focus-within:border-brand-primary-600 focus-within:ring-2 focus-within:ring-brand-primary-600/20'
                     )}
                   >
-                    <Lock className="w-4 h-4 text-fg-muted shrink-0 mr-2.5 pointer-events-none" />
+                    <Lock className="w-4 h-4 text-fg-secondary shrink-0 mr-2.5 pointer-events-none" aria-hidden="true" />
                     <input
                       id="reg-password"
                       type={showPassword ? 'text' : 'password'}
@@ -533,20 +534,20 @@ export default function Register() {
                         clearFieldError('password');
                       }}
                       placeholder="Tạo mật khẩu"
-                      className="w-full h-full pr-8 text-[14px] text-fg placeholder:text-fg-muted bg-transparent outline-none"
+                      className="w-full h-full pr-8 text-base sm:text-[14px] text-fg placeholder:text-fg-secondary bg-transparent outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-2 inline-flex h-10 w-10 items-center justify-center text-fg-muted hover:text-neutral-700 transition-colors cursor-pointer"
+                      className="absolute right-2 inline-flex h-10 w-10 items-center justify-center rounded-brand-sm text-fg-secondary hover:text-fg transition-colors cursor-pointer"
                       aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
                     >
                       {showPassword ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
                     </button>
                   </div>
                   {fieldErrors.password && (
-                    <p id="password-error" className="mt-1 text-[11.5px] text-error font-medium flex items-center gap-1" role="alert">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <p id="password-error" className="mt-1 text-[12px] text-danger-strong font-medium flex items-center gap-1" role="alert">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                       <span>{userFacingError(fieldErrors.password, 'Vui lòng kiểm tra thông tin ở mục này.')}</span>
                     </p>
                   )}
@@ -554,7 +555,7 @@ export default function Register() {
 
                 {/* 5. Checkbox Điều khoản: mặc định false, tự xuống dòng tự nhiên không bị cắt cụt */}
                 <div className="pt-1">
-                  <label className="flex items-start gap-2.5 cursor-pointer select-none text-[12px] text-fg-secondary">
+                  <label className="flex items-start gap-2.5 cursor-pointer select-none text-[12.5px] text-fg-secondary">
                     <input
                       type="checkbox"
                       checked={agreeTerms}
@@ -565,23 +566,23 @@ export default function Register() {
                         setAgreeTerms(e.target.checked);
                         clearFieldError('agreeTerms');
                       }}
-                      className="w-4 h-4 mt-0.5 rounded text-brand-primary-600 focus:ring-brand-primary-600 border-neutral-300 cursor-pointer shrink-0"
+                      className="w-4 h-4 mt-0.5 rounded text-brand-primary-600 focus:ring-brand-primary-600 border-control cursor-pointer shrink-0"
                     />
                     <span className="leading-relaxed">
                       Tôi đồng ý với{' '}
-                      <Link to="/terms" className="text-brand-primary-600 font-medium hover:underline">
+                      <Link to="/terms" className="text-brand-primary-700 font-medium hover:underline">
                         Điều khoản sử dụng
                       </Link>{' '}
                       và{' '}
-                      <Link to="/privacy" className="text-brand-primary-600 font-medium hover:underline">
+                      <Link to="/privacy" className="text-brand-primary-700 font-medium hover:underline">
                         Chính sách bảo mật
                       </Link>{' '}
                       của TutorHub.
                     </span>
                   </label>
                   {fieldErrors.agreeTerms && (
-                    <p id="terms-error" className="mt-1.5 text-[11.5px] text-error font-medium flex items-center gap-1 pl-6" role="alert">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <p id="terms-error" className="mt-1.5 text-[12px] text-danger-strong font-medium flex items-center gap-1 pl-6" role="alert">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                       <span>{userFacingError(fieldErrors.agreeTerms, 'Vui lòng kiểm tra thông tin ở mục này.')}</span>
                     </p>
                   )}
@@ -589,22 +590,18 @@ export default function Register() {
 
                 {/* 6. Primary CTA Button */}
                 {submitError && <p role="alert" className="rounded-xl border border-danger/30 bg-danger-subtle p-3 text-sm text-danger-strong">{submitError}</p>}
-                <div className="pt-2">
-                  <button
+                <div className="pt-1.5">
+                  <Button
                     type="submit"
-                    disabled={loading}
-                    aria-busy={loading || undefined}
-                    className="w-full h-12 rounded-brand-md bg-brand-primary-600 hover:bg-brand-primary-700 active:bg-brand-primary-800 disabled:opacity-60 text-white font-semibold text-[15px] shadow-brand-sm flex items-center justify-center gap-2 transition-colors cursor-pointer select-none"
+                    variant="primary"
+                    size="lg"
+                    fullWidth
+                    loading={loading}
+                    iconRight={!loading && <ArrowRight className="w-4 h-4" aria-hidden="true" />}
+                    className="h-12 text-[15px]"
                   >
-                    {loading ? (
-                      <><span aria-hidden="true" className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" /><span>Đang tạo tài khoản…</span></>
-                    ) : (
-                      <>
-                        <span>Tạo tài khoản</span>
-                        <ArrowRight className="w-4 h-4" />
-                      </>
-                    )}
-                  </button>
+                    {loading ? 'Đang tạo tài khoản…' : 'Tạo tài khoản'}
+                  </Button>
                 </div>
               </form>
 

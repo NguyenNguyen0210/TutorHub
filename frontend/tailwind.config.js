@@ -152,6 +152,7 @@ export default {
         border: {
           DEFAULT: 'rgb(var(--border) / <alpha-value>)',
           light: 'rgb(var(--border) / <alpha-value>)',
+          control: 'rgb(var(--color-slate-500) / <alpha-value>)',
         },
         /* Migration aliases */
         'surface-card-light': 'rgb(var(--surface) / <alpha-value>)',
@@ -206,6 +207,10 @@ export default {
           escrow: 'rgb(var(--semantic-info) / <alpha-value>)',
           'escrow-bg': 'rgb(var(--semantic-info-subtle) / <alpha-value>)',
         },
+      },
+
+      borderColor: {
+        control: 'rgb(var(--color-slate-500) / <alpha-value>)',
       },
 
       borderRadius: {

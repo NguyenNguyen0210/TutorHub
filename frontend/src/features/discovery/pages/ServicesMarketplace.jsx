@@ -296,8 +296,8 @@ export default function ServicesMarketplace() {
       />
 
       {/* 2. Main Discovery Container: 2 Columns */}
-      <div className="page-shell pt-8 sm:pt-10">
-        <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[288px_minmax(0,1fr)] lg:gap-9">
+      <div className="page-shell pt-3 sm:pt-8 lg:pt-10">
+        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[276px_minmax(0,1fr)] lg:gap-7 xl:grid-cols-[288px_minmax(0,1fr)] xl:gap-9">
           {/* Left Column: Filter Sidebar (desktop; mobile dùng drawer) */}
           {!isMobileFilters && (
             <div className="w-full shrink-0">
@@ -306,14 +306,14 @@ export default function ServicesMarketplace() {
           )}
 
           {/* Right Column: Active Chips + Count Toolbar + Grid */}
-          <div className="min-w-0 flex-1 space-y-5">
-            {/* Mobile filter trigger: mở drawer từ trái, badge đếm filter active */}
-            <div className="sticky top-[72px] z-30 -mx-4 flex items-center justify-between border-b border-[color:var(--mkt-line)] bg-[color:var(--mkt-canvas)]/95 px-4 py-2.5 backdrop-blur-sm lg:hidden">
+          <div className="min-w-0 flex-1 space-y-3 sm:space-y-5">
+            {/* Mobile sticky toolbar: filter drawer + sort */}
+            <div className="sticky top-16 sm:top-[72px] z-30 -mx-4 flex items-center justify-between gap-3 border-b border-[color:var(--mkt-line)] bg-[color:var(--mkt-canvas)]/95 px-4 py-2 backdrop-blur-sm lg:hidden">
               <button
                 type="button"
                 onClick={() => setFilterOpen(true)}
                 aria-haspopup="dialog"
-                className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-[color:var(--mkt-line)] bg-white px-4 text-sm font-bold text-[color:var(--mkt-ink)] shadow-sm transition active:scale-[0.98]"
+                className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-[color:var(--mkt-line)] bg-white px-3.5 text-sm font-bold text-[color:var(--mkt-ink)] shadow-sm transition active:scale-[0.98]"
               >
                 <Icon name="tune" size="sm" className="text-[color:var(--mkt-cobalt)]" />
                 <span>Bộ lọc</span>
@@ -327,16 +327,25 @@ export default function ServicesMarketplace() {
                   </span>
                 )}
               </button>
-              {activeFilters.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleResetFilters}
-                  className="inline-flex min-h-10 items-center gap-1 text-xs font-semibold text-slate-600 transition-colors hover:text-rose-600"
+
+              <div className="w-[156px] shrink-0">
+                <Select
+                  id="sort-services-mobile"
+                  value={sortBy}
+                  onChange={(e) => {
+                    setSortBy(e.target.value);
+                    setPageNumber(1);
+                  }}
+                  aria-label="Sắp xếp gói học"
+                  className="min-h-11 !rounded-[10px] !border-[color:var(--mkt-line)] !bg-white !py-1.5 !text-[13px] font-semibold"
                 >
-                  <Icon name="close" size="xs" className="h-3.5 w-3.5" />
-                  <span>Xóa lọc ({activeFilters.length})</span>
-                </button>
-              )}
+                  {SORT_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </Select>
+              </div>
             </div>
 
             {/* Active Filters Bar */}
@@ -375,30 +384,35 @@ export default function ServicesMarketplace() {
             )}
 
             {/* Top Toolbar: Counter + Sort Dropdown */}
-            <div className="flex flex-col gap-4 border-b border-[color:var(--mkt-line)] pb-4 pt-1 sm:flex-row sm:items-end sm:justify-between">
+            <div className="flex flex-col gap-3 border-b border-[color:var(--mkt-line)] pb-2 sm:pb-4 pt-0 sm:pt-1 sm:flex-row sm:items-end sm:justify-between">
               <div>
-                <span className="text-xs font-bold uppercase tracking-[0.08em] text-blue-600">Danh sách gói học</span>
-                <h2 className="mt-1 text-[22px] font-bold tracking-[-0.02em] text-[color:var(--mkt-ink)] sm:text-[26px]">
+                <span className="hidden text-xs font-bold uppercase tracking-[0.08em] text-blue-600 sm:inline">Danh sách gói học</span>
+                <h2 className="text-[18px] font-bold tracking-[-0.02em] text-[color:var(--mkt-ink)] sm:mt-1 sm:text-[26px]" aria-live="polite">
                   {loading
                     ? "Đang tìm kiếm gói học..."
                     : error || totalCount === 0
                       ? 'Danh sách gói học'
                       : `${totalCount} gói học phù hợp`}
                 </h2>
-                <p className="mt-1 text-sm font-medium text-[color:var(--mkt-body)]">
+                <p className="mt-1 hidden text-sm font-medium text-[color:var(--mkt-body)] sm:block">
                   {pending
                     ? 'Đang cập nhật điều kiện tìm kiếm…'
                     : debouncedKeyword.trim()
                       ? `Kết quả tìm kiếm cho “${debouncedKeyword.trim()}”`
                       : 'So sánh lộ trình, gia sư và học phí trọn gói.'}
                 </p>
+                {(pending || debouncedKeyword.trim()) && (
+                  <p className="mt-1 text-xs font-medium text-[color:var(--mkt-body)] sm:hidden">
+                    {pending ? 'Đang cập nhật điều kiện tìm kiếm…' : `Kết quả tìm kiếm cho “${debouncedKeyword.trim()}”`}
+                  </p>
+                )}
               </div>
 
-              <div className="flex items-center gap-2 self-stretch sm:self-auto">
+              <div className="hidden items-center gap-2 lg:flex">
                 <label htmlFor="sort-services" className="shrink-0 text-sm font-semibold text-slate-600">
                   Sắp xếp:
                 </label>
-                <div className="min-w-0 flex-1 sm:w-[210px] sm:flex-none">
+                <div className="w-[210px]">
                   <Select
                     id="sort-services"
                     value={sortBy}
@@ -418,8 +432,8 @@ export default function ServicesMarketplace() {
               </div>
             </div>
 
-            {/* Quick filter chips — two-way synced with sidebar */}
-            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Bộ lọc nhanh">
+            {/* Quick filter chips — two-way synced with sidebar (mobile uses drawer) */}
+            <div className="hidden flex-wrap items-center gap-2 sm:flex" role="group" aria-label="Bộ lọc nhanh">
               <span className="mr-1 text-sm font-semibold text-slate-600">Lọc nhanh:</span>
               <button
                 type="button"

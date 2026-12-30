@@ -377,8 +377,8 @@ export default function Marketplace() {
       />
 
       {/* 3. Main Discovery Workspace */}
-      <main className="page-shell pt-9 sm:pt-12">
-        <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[304px_minmax(0,1fr)] lg:gap-10">
+      <main className="page-shell pt-3 sm:pt-8 lg:pt-12">
+        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[288px_minmax(0,1fr)] lg:gap-8 xl:grid-cols-[304px_minmax(0,1fr)] xl:gap-10">
           {/* Left Column: Filter Sidebar (desktop; mobile dùng drawer) */}
           {!isMobileFilters && (
             <div className="z-20 w-full lg:sticky lg:top-[88px]">
@@ -387,9 +387,9 @@ export default function Marketplace() {
           )}
 
           {/* Right Column: Listings & Filters */}
-          <div className="min-w-0 flex-1 space-y-4">
+          <div className="min-w-0 flex-1 space-y-3 sm:space-y-4">
             {/* Mobile sticky toolbar: filter + sort */}
-            <div className="sticky top-[72px] z-30 -mx-4 mb-3 flex items-center justify-between gap-3 border-b border-[color:var(--mkt-line)] bg-[color:var(--mkt-canvas)]/95 px-4 py-2.5 backdrop-blur-sm lg:hidden">
+            <div className="sticky top-16 sm:top-[72px] z-30 -mx-4 mb-1 flex items-center justify-between gap-3 border-b border-[color:var(--mkt-line)] bg-[color:var(--mkt-canvas)]/95 px-4 py-2 backdrop-blur-sm lg:hidden">
               <button
                 type="button"
                 onClick={() => setFilterOpen(true)}
@@ -479,11 +479,11 @@ export default function Marketplace() {
             {/* Top Toolbar: Count + Sort Dropdown */}
             <div
               ref={resultsRef}
-              className="flex scroll-mt-[88px] flex-row items-center justify-between gap-3 border-b border-[color:var(--mkt-line)] pb-3 pt-1"
+              className="flex scroll-mt-[88px] flex-row items-center justify-between gap-3 border-b border-[color:var(--mkt-line)] pb-2 sm:pb-3 pt-0 sm:pt-1"
             >
               <div>
                 <h2
-                  className="mkt-display text-[22px] font-extrabold leading-[1.25] tracking-[-0.02em] text-[color:var(--mkt-ink)] sm:text-[26px]"
+                  className="mkt-display text-[18px] font-extrabold leading-[1.25] tracking-[-0.02em] text-[color:var(--mkt-ink)] sm:text-[26px]"
                   aria-live="polite"
                 >
                   {loading
@@ -534,9 +534,9 @@ export default function Marketplace() {
               </div>
             </div>
 
-            {/* Quick filter chips — two-way synced with sidebar */}
+            {/* Quick filter chips — two-way synced with sidebar (mobile filters live in drawer) */}
             <div
-              className="flex max-w-full flex-nowrap items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none] sm:flex-wrap sm:overflow-visible sm:pb-0 [&::-webkit-scrollbar]:hidden"
+              className="hidden max-w-full flex-wrap items-center gap-2 sm:flex"
               role="group"
               aria-label="Bộ lọc nhanh"
             >

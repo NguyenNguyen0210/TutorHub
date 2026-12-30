@@ -15,19 +15,19 @@ export default function HeroSection({ subjects, searchKeyword, setSearchKeyword,
   return (
     <section className="mkt-hero" aria-labelledby="marketplace-heading">
       <div className="page-shell relative z-10 focus-within:z-30">
-        <div className="grid items-center gap-10 py-10 lg:min-h-[450px] lg:grid-cols-[minmax(0,1.05fr)_minmax(420px,.95fr)] lg:gap-14 lg:py-8">
-          <div className="max-w-[720px]">
-            <h1 id="marketplace-heading" className="mkt-display text-[38px] leading-[1.1] tracking-[-0.025em] text-[color:var(--mkt-ink)] sm:text-[48px] lg:text-[54px]">
-              Đúng người dạy.
-              <span className="block text-[color:var(--mkt-cobalt)]">Đúng cách bạn học.</span>
+        <div className="grid items-center gap-6 py-3 sm:py-8 lg:min-h-[450px] lg:grid-cols-[minmax(0,1.05fr)_minmax(420px,.95fr)] lg:gap-14 lg:py-8">
+          <div className="max-w-[720px] min-w-0">
+            <h1 id="marketplace-heading" className="mkt-display text-[22px] leading-[1.2] tracking-[-0.02em] text-[color:var(--mkt-ink)] sm:text-[44px] sm:leading-[1.12] lg:text-[54px] lg:leading-[1.1] lg:tracking-[-0.025em]">
+              Đúng người dạy.{' '}
+              <span className="text-[color:var(--mkt-cobalt)] sm:block">Đúng cách bạn học.</span>
             </h1>
 
-            <p className="mt-6 max-w-[600px] text-[15px] leading-7 text-[color:var(--mkt-body)] sm:text-[17px]">
-              Tìm gia sư đã được duyệt hồ sơ, so sánh thông tin và bắt đầu hành trình học tập theo nhịp riêng của bạn.
+            <p className="mt-1 max-w-[600px] text-[13px] leading-snug text-[color:var(--mkt-body)] sm:mt-5 sm:text-[17px] sm:leading-7">
+              Tìm gia sư đã duyệt theo môn và ngân sách.
             </p>
 
             <form
-              className="relative mkt-search mt-8"
+              className="relative mkt-search mt-2.5 sm:mt-8"
               role="search"
               aria-label="Tìm kiếm gia sư"
               onSubmit={(event) => {
@@ -44,19 +44,19 @@ export default function HeroSection({ subjects, searchKeyword, setSearchKeyword,
                 type="search"
                 value={searchKeyword}
                 onChange={(event) => setSearchKeyword(event.target.value)}
-                placeholder="Bạn muốn học gì hôm nay?"
+                placeholder="Nhập môn học hoặc tên gia sư"
                 className="mkt-search-input"
               />
-              <button type="submit" className="mkt-search-button">
+              <button type="submit" className="mkt-search-button" aria-label="Tìm gia sư">
                 <span>Tìm gia sư</span>
                 <Icon name="arrow_forward" size="sm" strokeWidth={1.9} />
               </button>
             </form>
 
-            <div className="mt-4 flex flex-wrap items-center gap-2.5">
-              <span className="text-[12px] font-semibold text-[color:var(--mkt-muted)]">Tìm nhiều:</span>
+            <div className="mt-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar sm:mt-4 sm:flex-wrap sm:gap-2.5 sm:overflow-visible">
+              <span className="shrink-0 text-[12px] font-semibold text-[color:var(--mkt-muted)]">Tìm nhiều:</span>
               {POPULAR_TAGS.map((tag) => (
-                <button key={tag} type="button" onClick={() => submitSearch(tag)} className="mkt-popular-link">
+                <button key={tag} type="button" onClick={() => submitSearch(tag)} className="mkt-popular-link shrink-0">
                   {tag}
                 </button>
               ))}
