@@ -47,11 +47,6 @@ public class ProcessWithdrawalCommandHandler : IRequestHandler<ProcessWithdrawal
             throw new NotFoundException("Withdrawal", request.WithdrawalId);
         }
 
-        if (request.ExpectedOwnerRole == UserRole.Student && !withdrawal.Wallet.StudentProfileId.HasValue)
-        {
-            throw new ConflictException("This withdrawal does not belong to a student wallet.");
-        }
-
         if (withdrawal.Status != WithdrawalStatus.Pending)
         {
             throw new ConflictException(
@@ -103,6 +98,12 @@ public class ProcessWithdrawalCommandHandler : IRequestHandler<ProcessWithdrawal
             ProcessedByAdminId: withdrawal.ProcessedByAdminId,
             ProcessedByAdminName: withdrawal.ProcessedByAdmin?.FullName,
             FailureReason: withdrawal.FailureReason
-        );
+        )
+        {
+            UserId = withdrawal.Wallet.UserId,
+            StudentProfileId = withdrawal.Wallet.StudentProfileId,
+            OwnerRole = withdrawal.Wallet.User?.Role,
+            TutorAvatarUrl = withdrawal.Wallet.User?.AvatarUrl
+        };
     }
 }

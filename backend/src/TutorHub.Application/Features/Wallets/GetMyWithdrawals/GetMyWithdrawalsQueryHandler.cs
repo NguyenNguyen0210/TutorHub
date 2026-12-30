@@ -91,7 +91,9 @@ public class GetMyWithdrawalsQueryHandler : IRequestHandler<GetMyWithdrawalsQuer
             )
             {
                 UserId = w.Wallet.UserId,
-                StudentProfileId = w.Wallet.StudentProfileId
+                StudentProfileId = w.Wallet.StudentProfileId,
+                OwnerRole = w.Wallet.User != null ? w.Wallet.User.Role : null,
+                TutorAvatarUrl = w.Wallet.User != null ? w.Wallet.User.AvatarUrl : null
             })
             .ToListAsync(cancellationToken);
 

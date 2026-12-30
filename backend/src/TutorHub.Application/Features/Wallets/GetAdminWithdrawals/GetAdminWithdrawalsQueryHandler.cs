@@ -20,16 +20,26 @@ public class GetAdminWithdrawalsQueryHandler : IRequestHandler<GetAdminWithdrawa
     {
         var query = _context.Withdrawals
             .AsNoTracking()
-            .Where(w => w.Wallet.User.Role == UserRole.Tutor)
             .Include(w => w.Wallet).ThenInclude(wall => wall.User)
             .Include(w => w.ProcessingStartedByAdmin)
             .Include(w => w.ProcessedByAdmin)
             .AsQueryable();
 
+        if (request.Role.HasValue)
+        {
+            query = query.Where(w => w.Wallet.User.Role == request.Role.Value);
+        }
+
         if (request.Status.HasValue)
         {
             query = query.Where(w => w.Status == request.Status.Value);
         }
+
+        if (request.RecordId.HasValue)
+        {
+            query = query.Where(w => w.Id == request.RecordId.Value);
+        }
+
         if (!string.IsNullOrWhiteSpace(request.Search))
         {
             var pattern = "%" + VietnameseSearch.EscapeLikePattern(VietnameseSearch.NormalizeTerm(request.Search.Trim())) + "%";
@@ -44,7 +54,7 @@ public class GetAdminWithdrawalsQueryHandler : IRequestHandler<GetAdminWithdrawa
 
         var totalCount = await query.CountAsync(cancellationToken);
         var pageNumber = request.PageNumber < 1 ? 1 : request.PageNumber;
-        var pageSize = request.PageSize < 1 ? 10 : (request.PageSize > 50 ? 50 : request.PageSize);
+        var pageSize = request.PageSize < 1 ? 10 : (request.PageSize > 100 ? 100 : request.PageSize);
 
         var items = await query
             .OrderByDescending(w => w.RequestedAt)
@@ -72,7 +82,13 @@ public class GetAdminWithdrawalsQueryHandler : IRequestHandler<GetAdminWithdrawa
                 w.ProcessedByAdminId,
                 w.ProcessedByAdmin != null ? w.ProcessedByAdmin.FullName : null,
                 w.FailureReason
-            ) { TutorAvatarUrl = w.Wallet.User != null ? w.Wallet.User.AvatarUrl : null })
+            )
+            {
+                UserId = w.Wallet.UserId,
+                StudentProfileId = w.Wallet.StudentProfileId,
+                OwnerRole = w.Wallet.User != null ? w.Wallet.User.Role : null,
+                TutorAvatarUrl = w.Wallet.User != null ? w.Wallet.User.AvatarUrl : null
+            })
             .ToListAsync(cancellationToken);
 
         return new PagedResult<WithdrawalDto>(

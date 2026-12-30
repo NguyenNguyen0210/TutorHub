@@ -170,6 +170,12 @@ public class CreateWithdrawalCommandHandler : IRequestHandler<CreateWithdrawalCo
             ProcessedByAdminId: withdrawal.ProcessedByAdminId,
             ProcessedByAdminName: null,
             FailureReason: withdrawal.FailureReason
-        );
+        )
+        {
+            UserId = wallet.UserId,
+            StudentProfileId = wallet.StudentProfileId,
+            OwnerRole = user.Role,
+            TutorAvatarUrl = user.AvatarUrl
+        };
     }
 }

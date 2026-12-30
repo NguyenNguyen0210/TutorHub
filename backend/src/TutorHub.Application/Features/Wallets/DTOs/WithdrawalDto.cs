@@ -27,6 +27,7 @@ public record WithdrawalDto(
 {
     public Guid? UserId { get; init; }
     public Guid? StudentProfileId { get; init; }
+    public UserRole? OwnerRole { get; init; }
     public string? TutorAvatarUrl { get; init; }
     public decimal? AvailableBalanceAtRequest { get; init; }
     public decimal? AvailableBalanceAfterReservation { get; init; }

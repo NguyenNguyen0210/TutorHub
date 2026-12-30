@@ -449,10 +449,15 @@ public class StudentWithdrawalSettlementTests : IntegrationTestBase
         var jwt = Scope.ServiceProvider.GetRequiredService<IJwtService>();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", jwt.GenerateAccessToken(admin));
 
-        (await client.PostAsync($"/api/v1/admin/student-wallets/withdrawals/{requested.Id}/process", null))
+        // Legacy student-wallet withdrawal routes are retired (404); admin uses unified /api/v1/admin/withdrawals.
+        (await client.GetAsync("/api/v1/admin/student-wallets/withdrawals")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await client.PostAsync($"/api/v1/admin/student-wallets/withdrawals/{requested.Id}/process", null)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        (await client.GetAsync($"/api/v1/admin/withdrawals/{requested.Id}")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.PostAsync($"/api/v1/admin/withdrawals/{requested.Id}/process", null))
             .StatusCode.Should().Be(HttpStatusCode.OK);
 
-        var completePath = $"/api/v1/admin/student-wallets/withdrawals/{requested.Id}/complete";
+        var completePath = $"/api/v1/admin/withdrawals/{requested.Id}/complete";
         var payload = new { bankTransferReference = "FT20261215-STUDENT", reconciliationNote = "Matched bank receipt" };
 
         // Missing BankTransferReference -> 400
@@ -497,8 +502,8 @@ public class StudentWithdrawalSettlementTests : IntegrationTestBase
             150_000m, "Vietcombank", "VCB", "1234567890", "INTEGRATION STUDENT"));
 
         SetCurrentUser(admin.Id, UserRole.Admin);
-        await SendAsync(new ProcessWithdrawalCommand(requested.Id, ExpectedOwnerRole: UserRole.Student));
-        await SendAsync(new FailWithdrawalCommand(requested.Id, "Beneficiary account closed by bank", ExpectedOwnerRole: UserRole.Student));
+        await SendAsync(new ProcessWithdrawalCommand(requested.Id));
+        await SendAsync(new FailWithdrawalCommand(requested.Id, "Beneficiary account closed by bank"));
 
         var fresh = await Db.Wallets.AsNoTracking().SingleAsync(w => w.Id == wallet.Id);
         fresh.AvailableBalance.Should().Be(300_000m);

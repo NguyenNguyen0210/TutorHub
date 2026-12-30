@@ -22,9 +22,7 @@ public class GetAdminWithdrawalByIdQueryHandler : IRequestHandler<GetAdminWithdr
             .Include(w => w.Wallet).ThenInclude(wall => wall.User)
             .Include(w => w.ProcessingStartedByAdmin)
             .Include(w => w.ProcessedByAdmin)
-            .FirstOrDefaultAsync(w => w.Id == request.WithdrawalId
-                && ((w.Wallet.User != null && w.Wallet.User.Role == UserRole.Tutor)
-                    || (w.Wallet.TutorProfile != null && w.Wallet.TutorProfile.User.Role == UserRole.Tutor)), cancellationToken);
+            .FirstOrDefaultAsync(w => w.Id == request.WithdrawalId, cancellationToken);
 
         if (withdrawal == null)
         {
@@ -73,6 +71,9 @@ public class GetAdminWithdrawalByIdQueryHandler : IRequestHandler<GetAdminWithdr
             ProcessedByAdminName: withdrawal.ProcessedByAdmin?.FullName,
             FailureReason: withdrawal.FailureReason
         ) {
+            UserId = withdrawal.Wallet.UserId,
+            StudentProfileId = withdrawal.Wallet.StudentProfileId,
+            OwnerRole = withdrawal.Wallet.User?.Role,
             TutorAvatarUrl = withdrawal.Wallet.User?.AvatarUrl,
             AvailableBalanceAtRequest = reservation?.BalanceBefore,
             AvailableBalanceAfterReservation = reservation?.BalanceAfter,
