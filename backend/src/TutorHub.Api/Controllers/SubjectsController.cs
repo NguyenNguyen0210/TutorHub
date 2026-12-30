@@ -3,7 +3,6 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using TutorHub.Application.Common.Models;
 using TutorHub.Application.Features.Subjects.DTOs;
-using TutorHub.Application.Features.Subjects.GetPublicSubjectById;
 using TutorHub.Application.Features.Subjects.GetPublicSubjects;
 
 namespace TutorHub.Api.Controllers;
@@ -35,19 +34,5 @@ public class SubjectsController : ControllerBase
         var query = new GetPublicSubjectsQuery(categoryId, search, pageNumber, pageSize);
         var result = await _sender.Send(query, cancellationToken);
         return Ok(ApiResponse<PagedResult<PublicSubjectDto>>.SuccessResult(result, "Subjects retrieved successfully."));
-    }
-
-    /// <summary>
-    /// Get details of an active subject by ID (Public).
-    /// </summary>
-    [AllowAnonymous]
-    [HttpGet("{id:guid}")]
-    [ProducesResponseType(typeof(ApiResponse<PublicSubjectDto>), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> GetSubjectById([FromRoute] Guid id, CancellationToken cancellationToken)
-    {
-        var query = new GetPublicSubjectByIdQuery(id);
-        var result = await _sender.Send(query, cancellationToken);
-        return Ok(ApiResponse<PublicSubjectDto>.SuccessResult(result, "Subject retrieved successfully."));
     }
 }

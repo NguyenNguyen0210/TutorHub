@@ -6,7 +6,6 @@
  * - GET /subjects                   → SubjectDto[]
  * - GET /tutors                     → PagedResult<TutorSummaryDto>
  * - GET /tutors/{id}                → TutorProfileDto
- * - GET /tutors/{id}/services       → ServiceSummaryDto[]
  * - GET /tutors/{id}/reviews        → PagedResult<TutorPublicReviewDto>
  * - GET /tutors/me/services         → ServiceDto[]
  * - POST /tutors/me/application     → TutorApplicationDto

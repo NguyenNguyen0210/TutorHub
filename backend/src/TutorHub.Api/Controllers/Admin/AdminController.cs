@@ -39,7 +39,6 @@ using TutorHub.Application.Features.TutorApplications.ApproveTutorApplication;
 using TutorHub.Application.Features.TutorApplications.DTOs;
 using TutorHub.Application.Features.TutorApplications.GetAdminTutorApplications;
 using TutorHub.Application.Features.TutorApplications.RejectTutorApplication;
-using TutorHub.Application.Features.Tutors.GetAdminTutors;
 using TutorHub.Application.Features.Services.DTOs;
 using TutorHub.Application.Features.Users.DTOs;
 using TutorHub.Application.Features.Users.GetAdminUserById;
@@ -135,31 +134,6 @@ public class AdminController : ControllerBase
         var command = new RejectTutorApplicationCommand(id, request.Reason);
         var result = await _sender.Send(command, cancellationToken);
         return Ok(ApiResponse<AdminTutorApplicationDto>.SuccessResult(result, "Tutor application rejected successfully."));
-    }
-
-    /// <summary>
-    /// Get paginated list of tutor profiles with status and search filters (Admin only).
-    /// </summary>
-    [HttpGet("tutors")]
-    [ProducesResponseType(typeof(ApiResponse<PagedResult<AdminTutorProfileDto>>), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]
-    public async Task<IActionResult> GetAdminTutors(
-        [FromQuery] TutorApplicationStatus? status,
-        [FromQuery] string? search,
-        [FromQuery] int pageNumber = 1,
-        [FromQuery] int pageSize = 10,
-        CancellationToken cancellationToken = default)
-    {
-        var query = new GetAdminTutorsQuery(
-            Status: status,
-            Search: search,
-            PageNumber: pageNumber,
-            PageSize: pageSize
-        );
-
-        var result = await _sender.Send(query, cancellationToken);
-        return Ok(ApiResponse<PagedResult<AdminTutorProfileDto>>.SuccessResult(result, "Admin tutors list retrieved successfully."));
     }
 
     /// <summary>
@@ -737,7 +711,6 @@ public class AdminController : ControllerBase
     /// <summary>
     /// Admin: Inspect conversations with operational access reason.
     /// </summary>
-    [HttpGet("conversations")]
     [HttpGet("investigations/conversations")]
     [ProducesResponseType(typeof(ApiResponse<CursorPagedResult<ConversationDto>>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
@@ -760,7 +733,6 @@ public class AdminController : ControllerBase
     /// <summary>
     /// Admin: Inspect messages in a conversation with operational access reason.
     /// </summary>
-    [HttpGet("conversations/{id:guid}/messages")]
     [HttpGet("investigations/conversations/{id:guid}/messages")]
     [ProducesResponseType(typeof(ApiResponse<CursorPagedResult<MessageDto>>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
