@@ -17,7 +17,6 @@ using TutorHub.Application.Features.Services.CreateService;
 using TutorHub.Application.Features.Services.DTOs;
 using TutorHub.Application.Features.Services.GetMyServiceById;
 using TutorHub.Application.Features.Services.GetMyServices;
-using TutorHub.Application.Features.Services.GetTutorServices;
 using TutorHub.Application.Features.Services.PublishService;
 using TutorHub.Application.Features.Services.PauseService;
 using TutorHub.Application.Features.Services.ResumeService;
@@ -442,20 +441,5 @@ public class TutorsController : ControllerBase
         var command = new ResumeServiceCommand(serviceId);
         var result = await _sender.Send(command, cancellationToken);
         return Ok(ApiResponse<ServiceDto>.SuccessResult(result, "Service resumed successfully to the marketplace."));
-    }
-
-    /// <summary>
-    /// Get all published service offerings of a specific tutor (Public).
-    /// </summary>
-    [HttpGet("{id:guid}/services")]
-    [ProducesResponseType(typeof(ApiResponse<IReadOnlyList<ServiceSummaryDto>>), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> GetTutorServices(
-        [FromRoute] Guid id,
-        CancellationToken cancellationToken)
-    {
-        var query = new GetTutorServicesQuery(id);
-        var result = await _sender.Send(query, cancellationToken);
-        return Ok(ApiResponse<IReadOnlyList<ServiceSummaryDto>>.SuccessResult(result, "Tutor's published services retrieved successfully."));
     }
 }

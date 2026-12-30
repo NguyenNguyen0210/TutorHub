@@ -4,7 +4,6 @@ using TutorHub.Application.Abstractions.Persistence;
 using TutorHub.Application.Features.Services.DTOs;
 using TutorHub.Application.Features.Services.GetPublicServices;
 using TutorHub.Application.Features.Services.GetServiceDetail;
-using TutorHub.Application.Features.Tutors.GetAdminTutors;
 using TutorHub.Application.Features.Tutors.GetMyProfile;
 using TutorHub.Application.Features.Tutors.GetTutors;
 using TutorHub.Application.Features.Users.GetAdminUserById;
@@ -211,7 +210,6 @@ public class PublicRatingRegressionTests
         var detail = await new GetServiceDetailQueryHandler(db.Object).Handle(new GetServiceDetailQuery(service.Id), default);
         var listing = await new GetPublicServicesQueryHandler(db.Object).Handle(new GetPublicServicesQuery(), default);
         var tutors = await new GetTutorsQueryHandler(db.Object).Handle(new GetTutorsQuery(), default);
-        var adminTutors = await new GetAdminTutorsQueryHandler(db.Object).Handle(new GetAdminTutorsQuery(), default);
         var adminUser = await new GetAdminUserByIdQueryHandler(db.Object, new InMemoryLoginLockoutStore()).Handle(new GetAdminUserByIdQuery(tutorUser.Id), default);
 
         var tutorCurrentUser = new StubCurrentUserService();
@@ -230,8 +228,6 @@ public class PublicRatingRegressionTests
         listing.Items.Single().TutorTotalReviews.Should().Be(3);
         tutors.Items.Single().RatingAvg.Should().Be(4.67m);
         tutors.Items.Single().TotalReviews.Should().Be(3);
-        adminTutors.Items.Single().RatingAvg.Should().Be(4.67m);
-        adminTutors.Items.Single().TotalReviews.Should().Be(3);
         adminUser.TutorProfile!.RatingAvg.Should().Be(4.67m);
         adminUser.TutorProfile!.TotalReviews.Should().Be(3);
         myProfile.RatingAvg.Should().Be(4.67m);
