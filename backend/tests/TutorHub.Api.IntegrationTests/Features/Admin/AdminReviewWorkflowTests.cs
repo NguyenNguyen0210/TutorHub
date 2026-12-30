@@ -11,7 +11,6 @@ using TutorHub.Application.Common.Security;
 using TutorHub.Application.Features.Administration.AuditLogs.GetAdminAuditLogs;
 using TutorHub.Application.Features.Administration.Dashboard.GetAdminDashboardStats;
 using TutorHub.Application.Features.Services.PublishService;
-using TutorHub.Application.Features.StudentWallets.AdminGetStudentWithdrawals;
 using TutorHub.Application.Features.StudentWallets.AdminGetTopUpRequests;
 using TutorHub.Application.Features.Transactions.GetAdminTransactions;
 using TutorHub.Application.Features.TutorApplications.ApproveTutorApplication;
@@ -19,6 +18,7 @@ using TutorHub.Application.Features.TutorApplications.RejectTutorApplication;
 using TutorHub.Application.Features.Users.GetAdminUserById;
 using TutorHub.Application.Features.Users.GetAdminUsers;
 using TutorHub.Application.Features.Users.SuspendUser;
+using TutorHub.Application.Features.Wallets.GetAdminWithdrawals;
 using TutorHub.Domain.Entities;
 using TutorHub.Domain.Enums;
 
@@ -56,7 +56,7 @@ public class AdminActionQueueTests(IntegrationWebApplicationFactory factory) : I
             .Should()
             .BeEquivalentTo([manual.Id, manualWithVnPayNote.Id]);
         topups.Items.Should().NotContain(t => t.Id == gateway.Id);
-        var withdrawals = await SendAsync(new AdminGetStudentWithdrawalsQuery(Status: WithdrawalStatus.Pending));
+        var withdrawals = await SendAsync(new GetAdminWithdrawalsQuery(Status: WithdrawalStatus.Pending, Role: UserRole.Student));
         all.ActionQueue.PendingStudentWithdrawalsCount.Should().Be(withdrawals.TotalCount);
         var refunds = await SendAsync(new GetAdminTransactionsQuery(Type: TransactionType.StudentRefund, SettlementRequired: true));
         all.ActionQueue.OutstandingRefundsCount.Should().Be(refunds.TotalCount);

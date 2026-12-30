@@ -1,6 +1,7 @@
 export const adminQueryKeys = {
   statsAll: userId => ['admin-stats', userId],
   stats: (userId, period) => ['admin-stats', userId, period],
+  withdrawalsAll: userId => ['admin-withdrawals', userId],
   studentWalletsAll: userId => ['admin-student-wallets', userId],
   studentWalletsList: (userId, tab, filters) => ['admin-student-wallets', userId, tab, filters],
   studentWalletsSearchAll: userId => ['admin-student-wallets', userId, 'search'],

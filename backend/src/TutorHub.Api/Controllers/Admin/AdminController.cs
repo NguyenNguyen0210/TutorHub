@@ -163,7 +163,7 @@ public class AdminController : ControllerBase
     }
 
     /// <summary>
-    /// Get paginated list of all withdrawal requests in the platform (Admin only).
+    /// Get paginated list of withdrawal requests in the platform, optionally filtered by wallet owner role (Admin only).
     /// </summary>
     [HttpGet("withdrawals")]
     [ProducesResponseType(typeof(ApiResponse<PagedResult<WithdrawalDto>>), StatusCodes.Status200OK)]
@@ -172,6 +172,8 @@ public class AdminController : ControllerBase
     public async Task<IActionResult> GetAdminWithdrawals(
         [FromQuery] WithdrawalStatus? status,
         [FromQuery] string? search = null,
+        [FromQuery] UserRole? role = null,
+        [FromQuery] Guid? recordId = null,
         [FromQuery] int pageNumber = 1,
         [FromQuery] int pageSize = 10,
         CancellationToken cancellationToken = default)
@@ -180,7 +182,9 @@ public class AdminController : ControllerBase
             Status: status,
             PageNumber: pageNumber,
             PageSize: pageSize,
-            Search: search
+            Search: search,
+            Role: role,
+            RecordId: recordId
         );
 
         var result = await _sender.Send(query, cancellationToken);
@@ -188,9 +192,12 @@ public class AdminController : ControllerBase
     }
 
     [HttpGet("withdrawals/summary")]
-    public async Task<IActionResult> GetAdminWithdrawalSummary(CancellationToken cancellationToken)
+    [ProducesResponseType(typeof(ApiResponse<AdminWithdrawalSummaryDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetAdminWithdrawalSummary(
+        [FromQuery] UserRole? role = null,
+        CancellationToken cancellationToken = default)
     {
-        var result = await _sender.Send(new GetAdminWithdrawalSummaryQuery(), cancellationToken);
+        var result = await _sender.Send(new GetAdminWithdrawalSummaryQuery(role), cancellationToken);
         return Ok(ApiResponse<AdminWithdrawalSummaryDto>.SuccessResult(result));
     }
 
@@ -244,7 +251,7 @@ public class AdminController : ControllerBase
     }
 
     /// <summary>
-    /// Mark a processing withdrawal as Failed and atomically restore amount to tutor's available balance (Admin only).
+    /// Mark a processing withdrawal as Failed and atomically restore amount to the owner's available balance (Admin only).
     /// </summary>
     [HttpPost("withdrawals/{id:guid}/fail")]
     [ProducesResponseType(typeof(ApiResponse<WithdrawalDto>), StatusCodes.Status200OK)]
@@ -260,7 +267,7 @@ public class AdminController : ControllerBase
     {
         var command = new FailWithdrawalCommand(id, request.Reason);
         var result = await _sender.Send(command, cancellationToken);
-        return Ok(ApiResponse<WithdrawalDto>.SuccessResult(result, "Withdrawal marked as Failed and amount restored to tutor's wallet."));
+        return Ok(ApiResponse<WithdrawalDto>.SuccessResult(result, "Withdrawal marked as Failed and amount restored to wallet."));
     }
 
     // ==========================================

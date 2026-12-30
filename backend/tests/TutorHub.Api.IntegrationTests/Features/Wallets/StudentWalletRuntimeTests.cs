@@ -15,7 +15,6 @@ using TutorHub.Application.Common.Models;
 using TutorHub.Application.Features.Auth.Register;
 using TutorHub.Application.Features.Bookings.CreateBooking;
 using TutorHub.Application.Features.StudentWallets.AdminAdjustWallet;
-using TutorHub.Application.Features.StudentWallets.AdminGetStudentWithdrawals;
 using TutorHub.Application.Features.StudentWallets.AdminGetTopUpRequests;
 using TutorHub.Application.Features.StudentWallets.CreateVnPayTopUp;
 using TutorHub.Application.Features.StudentWallets.GetMyTopUpRequests;
@@ -24,6 +23,7 @@ using TutorHub.Application.Features.Users.GetAdminUserById;
 using TutorHub.Application.Features.Wallets.CompleteWithdrawal;
 using TutorHub.Application.Features.Wallets.CreateWithdrawal;
 using TutorHub.Application.Features.Wallets.DTOs;
+using TutorHub.Application.Features.Wallets.GetAdminWithdrawals;
 using TutorHub.Application.Features.Wallets.GetMyWallet;
 using TutorHub.Application.Features.Wallets.GetMyWithdrawals;
 using TutorHub.Application.Features.Wallets.GetWalletStatement;
@@ -136,7 +136,7 @@ public class StudentWalletRuntimeTests : IntegrationTestBase
 
         SetCurrentUser(admin.Id, UserRole.Admin);
         (await SendAsync(new AdminGetTopUpRequestsQuery(PageSize: 100))).Items.Should().Contain(x => x.Id == topUp.Id && x.StudentWalletId == wallet.Id);
-        (await SendAsync(new AdminGetStudentWithdrawalsQuery(PageSize: 100))).Items.Should().Contain(x => x.Id == withdrawal.Id && x.StudentWalletId == wallet.Id);
+        (await SendAsync(new GetAdminWithdrawalsQuery(PageSize: 100, Role: UserRole.Student))).Items.Should().Contain(x => x.Id == withdrawal.Id && x.StudentWalletId == wallet.Id);
     }
 
     [Fact]

@@ -1,6 +1,9 @@
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { adminActionQueues } from '../src/features/admin/utils/adminActionQueues.js';
+import { api } from '../src/shared/api/api.js';
+import adminService from '../src/features/admin/api/admin.service.js';
+import studentWalletService from '../src/features/student-wallets/api/studentWallet.service.js';
 import { URLSearchParams, URL } from 'node:url';
 import { transactionStatus, transactionFilters } from '../src/features/admin/utils/adminTransactions.js';
 import { adminWorkspaceDestination } from '../src/features/admin/utils/adminWorkspaceNavigation.js';
@@ -207,5 +210,52 @@ describe('revenuePresentation', () => {
     assert.equal(revenueMonthLink('2026-12'), '/admin/transactions?fromDate=2026-12-01&toDate=2026-12-31&sort=Oldest');
     assert.equal(revenueMonthLink('2026-13'), null);
     assert.equal(revenueMonthLabel(null), '—');
+  });
+});
+
+describe('unifiedAdminWithdrawals', () => {
+  test('adminService forwards role and recordId filters and normalizes ownerRole', async t => {
+    const calls = [];
+    t.mock.method(api, 'get', async (path, options) => {
+      calls.push({ path, options });
+      if (path === '/admin/withdrawals') {
+        return {
+          items: [{
+            id: 'w-student',
+            walletId: 'wallet-1',
+            studentProfileId: 'sp-1',
+            ownerRole: 'Student',
+            tutorName: 'Nguyen An',
+            tutorEmail: 'an@test.local',
+            amount: 150000,
+            status: 'Pending',
+          }],
+          totalCount: 1,
+        };
+      }
+      return { pendingCount: 1, processingCount: 0, totalCount: 1 };
+    });
+
+    const list = await adminService.getWithdrawals({ role: 'Student', status: 'Pending', recordId: 'w-student', pageNumber: 1, pageSize: 10 });
+    await adminService.getWithdrawalSummary({ role: 'Student' });
+    await adminService.getWithdrawalSummary();
+
+    assert.equal(calls[0].path, '/admin/withdrawals');
+    assert.deepEqual(calls[0].options.params, { pageNumber: 1, pageSize: 10, search: undefined, status: 'Pending', role: 'Student', recordId: 'w-student' });
+    assert.equal(list.items[0].ownerRole, 'Student');
+    assert.equal(list.items[0].studentProfileId, 'sp-1');
+    assert.equal(list.items[0].tutorName, 'Nguyen An');
+
+    assert.equal(calls[1].path, '/admin/withdrawals/summary');
+    assert.deepEqual(calls[1].options, { params: { role: 'Student' } });
+    assert.equal(calls[2].path, '/admin/withdrawals/summary');
+    assert.equal(calls[2].options, undefined);
+  });
+
+  test('studentWalletService no longer exposes legacy admin withdrawal methods', () => {
+    assert.equal(studentWalletService.adminGetWithdrawals, undefined);
+    assert.equal(studentWalletService.adminProcessWithdrawal, undefined);
+    assert.equal(studentWalletService.adminCompleteWithdrawal, undefined);
+    assert.equal(studentWalletService.adminFailWithdrawal, undefined);
   });
 });

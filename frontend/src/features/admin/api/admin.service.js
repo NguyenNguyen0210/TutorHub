@@ -142,9 +142,12 @@ function normalizeWithdrawal(raw = {}) {
   return {
     id: raw.id,
     walletId: raw.walletId,
-    tutorProfileId: raw.tutorProfileId,
-    tutorName: raw.tutorName || '',
-    tutorEmail: raw.tutorEmail || '',
+    userId: raw.userId ?? null,
+    tutorProfileId: raw.tutorProfileId ?? null,
+    studentProfileId: raw.studentProfileId ?? null,
+    ownerRole: raw.ownerRole ?? (raw.studentProfileId && !raw.tutorProfileId ? 'Student' : 'Tutor'),
+    tutorName: raw.tutorName || raw.studentName || '',
+    tutorEmail: raw.tutorEmail || raw.studentEmail || '',
     amount: toNumber(raw.amount, 0),
     status: raw.status || 'Pending',
     bankName: raw.bankName || '',
@@ -328,14 +331,17 @@ export const adminService = {
   /**
    * GET /admin/withdrawals → PagedResult<WithdrawalDto>
    */
-  async getWithdrawals({ status = null, pageNumber = 1, pageSize = 10, search } = {}) {
+  async getWithdrawals({ status = null, pageNumber = 1, pageSize = 10, search, role = null, recordId = null } = {}) {
     const params = { pageNumber, pageSize, search };
     if (status) params.status = status;
+    if (role) params.role = role;
+    if (recordId) params.recordId = recordId;
     const res = await api.get('/admin/withdrawals', { params });
     return normalizePaged(res, normalizeWithdrawal);
   },
 
-  getWithdrawalSummary: () => api.get('/admin/withdrawals/summary'),
+  getWithdrawalSummary: ({ role = null } = {}) =>
+    api.get('/admin/withdrawals/summary', role ? { params: { role } } : undefined),
 
   /** GET /admin/withdrawals/{id} → WithdrawalDto */
   async getWithdrawalById(id) {

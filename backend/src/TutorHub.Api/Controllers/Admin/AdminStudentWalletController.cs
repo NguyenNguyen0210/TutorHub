@@ -2,20 +2,14 @@ using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using TutorHub.Api.Contracts.StudentWallets;
-using TutorHub.Api.Contracts.Wallets;
 using TutorHub.Application.Common.Models;
 using TutorHub.Application.Features.StudentWallets.AdminAdjustWallet;
 using TutorHub.Application.Features.StudentWallets.AdminConfirmTopUp;
+using TutorHub.Application.Features.StudentWallets.AdminFindStudentWallets;
+using TutorHub.Application.Features.StudentWallets.AdminGetTopUpRequests;
 using TutorHub.Application.Features.StudentWallets.AdminRejectTopUp;
 using TutorHub.Application.Features.StudentWallets.DTOs;
-using TutorHub.Application.Features.StudentWallets.AdminGetStudentWithdrawals;
-using TutorHub.Application.Features.StudentWallets.AdminGetTopUpRequests;
-using TutorHub.Application.Features.Wallets.CompleteWithdrawal;
-using TutorHub.Application.Features.Wallets.DTOs;
-using TutorHub.Application.Features.Wallets.FailWithdrawal;
-using TutorHub.Application.Features.Wallets.ProcessWithdrawal;
 using TutorHub.Domain.Enums;
-using TutorHub.Application.Features.StudentWallets.AdminFindStudentWallets;
 
 namespace TutorHub.Api.Controllers.Admin;
 
@@ -91,99 +85,6 @@ public class AdminStudentWalletController : ControllerBase
         var result = await _sender.Send(command, cancellationToken);
         return Ok(ApiResponse<TopUpRequestDto>.SuccessResult(result, "Top-up request rejected."));
     }
-
-    /// <summary>
-    /// Get paginated list of student withdrawal requests (Admin only).
-    /// </summary>
-    [HttpGet("withdrawals")]
-    [ProducesResponseType(typeof(ApiResponse<PagedResult<StudentWithdrawalDto>>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetWithdrawals(
-        [FromQuery] WithdrawalStatus? status,
-        [FromQuery] Guid? recordId = null,
-        [FromQuery] int pageNumber = 1,
-        [FromQuery] int pageSize = 20,
-        CancellationToken cancellationToken = default)
-    {
-        var query = new AdminGetStudentWithdrawalsQuery(status, pageNumber, pageSize, recordId);
-        var result = await _sender.Send(query, cancellationToken);
-        return Ok(ApiResponse<PagedResult<StudentWithdrawalDto>>.SuccessResult(result, "Withdrawal requests retrieved successfully."));
-    }
-
-    /// <summary>
-    /// Mark pending student withdrawal as processing (Admin only).
-    /// </summary>
-    [HttpPost("withdrawals/{id:guid}/process")]
-    [ProducesResponseType(typeof(ApiResponse<StudentWithdrawalDto>), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> ProcessWithdrawal(
-        [FromRoute] Guid id,
-        CancellationToken cancellationToken)
-    {
-        var command = new ProcessWithdrawalCommand(id, ExpectedOwnerRole: UserRole.Student);
-        var result = await _sender.Send(command, cancellationToken);
-        return Ok(ApiResponse<StudentWithdrawalDto>.SuccessResult(ToStudentWithdrawalDto(result), "Withdrawal marked as processing."));
-    }
-
-    /// <summary>
-    /// Complete student withdrawal and finalize debit (Admin only).
-    /// </summary>
-    [HttpPost("withdrawals/{id:guid}/complete")]
-    [ProducesResponseType(typeof(ApiResponse<StudentWithdrawalDto>), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> CompleteWithdrawal(
-        [FromRoute] Guid id,
-        [FromBody] CompleteWithdrawalRequest request,
-        CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(request.BankTransferReference))
-            return BadRequest(ApiResponse<object>.FailureResult("Vui lòng nhập mã giao dịch chuyển khoản để đối soát."));
-
-        var command = new CompleteWithdrawalCommand(
-            id,
-            request.BankTransferReference,
-            request.ReconciliationNote,
-            ExpectedOwnerRole: UserRole.Student);
-        var result = await _sender.Send(command, cancellationToken);
-        return Ok(ApiResponse<StudentWithdrawalDto>.SuccessResult(ToStudentWithdrawalDto(result), "Withdrawal completed successfully."));
-    }
-
-    /// <summary>
-    /// Fail student withdrawal and release reserved balance back to available (Admin only).
-    /// </summary>
-    [HttpPost("withdrawals/{id:guid}/fail")]
-    [ProducesResponseType(typeof(ApiResponse<StudentWithdrawalDto>), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> FailWithdrawal(
-        [FromRoute] Guid id,
-        [FromBody] AdminFailWithdrawalRequest request,
-        CancellationToken cancellationToken)
-    {
-        var command = new FailWithdrawalCommand(id, request.Reason, ExpectedOwnerRole: UserRole.Student);
-        var result = await _sender.Send(command, cancellationToken);
-        return Ok(ApiResponse<StudentWithdrawalDto>.SuccessResult(ToStudentWithdrawalDto(result), "Withdrawal failed and funds returned to student available balance."));
-    }
-
-    private static StudentWithdrawalDto ToStudentWithdrawalDto(WithdrawalDto dto) => new()
-    {
-        Id = dto.Id,
-        StudentWalletId = dto.WalletId,
-        Amount = dto.Amount,
-        Status = dto.Status,
-        BankName = dto.BankName,
-        BankCode = dto.BankCode,
-        AccountNumber = dto.AccountNumber,
-        AccountHolderName = dto.AccountHolderName,
-        Note = dto.Note,
-        RequestedAt = dto.RequestedAt,
-        ProcessedAt = dto.ProcessedAt,
-        FailureReason = dto.FailureReason
-    };
 
     /// <summary>
     /// Admin financial adjustment on student wallet (credit/debit with reason and audit trail).

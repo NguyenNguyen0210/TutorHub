@@ -8,7 +8,13 @@ public class GetAdminWithdrawalSummaryQueryHandler(IAppDbContext context) : IReq
 {
     public async Task<AdminWithdrawalSummaryDto> Handle(GetAdminWithdrawalSummaryQuery request, CancellationToken cancellationToken)
     {
-        return await context.Withdrawals.AsNoTracking().Where(w => w.Wallet.User.Role == UserRole.Tutor)
+        var query = context.Withdrawals.AsNoTracking();
+        if (request.Role.HasValue)
+        {
+            query = query.Where(w => w.Wallet.User.Role == request.Role.Value);
+        }
+
+        return await query
             .GroupBy(w => 1).Select(group => new AdminWithdrawalSummaryDto(
                 group.Count(w => w.Status == WithdrawalStatus.Pending),
                 group.Count(w => w.Status == WithdrawalStatus.Processing), group.Count()))

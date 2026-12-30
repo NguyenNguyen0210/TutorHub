@@ -12,7 +12,6 @@ using TutorHub.Application.Features.Bookings.CreateBooking;
 using TutorHub.Application.Features.StudentWallets.AdminAdjustWallet;
 using TutorHub.Application.Features.StudentWallets.AdminConfirmTopUp;
 using TutorHub.Application.Features.StudentWallets.AdminFindStudentWallets;
-using TutorHub.Application.Features.StudentWallets.AdminGetStudentWithdrawals;
 using TutorHub.Application.Features.StudentWallets.AdminGetTopUpRequests;
 using TutorHub.Application.Features.StudentWallets.AdminRejectTopUp;
 using TutorHub.Application.Features.Transactions.GetAdminTransactions;
@@ -184,10 +183,15 @@ public class AdminStudentWalletReviewTests(IntegrationWebApplicationFactory fact
         (await SendAsync(new AdminFindStudentWalletsQuery(""))).Items.Should().BeEmpty();
         (await SendAsync(new AdminGetTopUpRequestsQuery(Search: topup.TransferReference))).Items.Should().ContainSingle(t => t.Id == topup.Id && t.CanManuallyReview);
         (await SendAsync(new AdminGetTopUpRequestsQuery(RecordId: topup.Id))).Items.Should().ContainSingle();
-        var students = await SendAsync(new AdminGetStudentWithdrawalsQuery(PageSize: 100));
-        students.Items.Should().Contain(w => w.Id == studentWithdrawal.Id).And.NotContain(w => w.Id == tutorWithdrawal.Id);
-        var tutors = await SendAsync(new GetAdminWithdrawalsQuery(PageSize: 50));
-        tutors.Items.Should().Contain(w => w.Id == tutorWithdrawal.Id).And.NotContain(w => w.Id == studentWithdrawal.Id);
+        var students = await SendAsync(new GetAdminWithdrawalsQuery(PageSize: 100, Role: UserRole.Student));
+        students.Items.Should().Contain(w => w.Id == studentWithdrawal.Id && w.OwnerRole == UserRole.Student)
+            .And.NotContain(w => w.Id == tutorWithdrawal.Id);
+        var tutors = await SendAsync(new GetAdminWithdrawalsQuery(PageSize: 50, Role: UserRole.Tutor));
+        tutors.Items.Should().Contain(w => w.Id == tutorWithdrawal.Id && w.OwnerRole == UserRole.Tutor)
+            .And.NotContain(w => w.Id == studentWithdrawal.Id);
+        var allWithdrawals = await SendAsync(new GetAdminWithdrawalsQuery(PageSize: 100));
+        allWithdrawals.Items.Should().Contain(w => w.Id == studentWithdrawal.Id)
+            .And.Contain(w => w.Id == tutorWithdrawal.Id);
         var wrongWallet = () => SendAsync(new AdminAdjustStudentWalletCommand(tutorWallet.Id, 1, FinancialDirection.Credit, "Must not adjust tutor from student route"));
         await wrongWallet.Should().ThrowAsync<BadRequestException>();
     }
@@ -313,11 +317,13 @@ public class AdminTransactionWorkflowTests(IntegrationWebApplicationFactory fact
 public class AdminWithdrawalReviewTests(IntegrationWebApplicationFactory factory) : IntegrationTestBase(factory)
 {
     [Fact]
-    public async Task GlobalSummaryAndSearch_AreNotLimitedToVisiblePage_AndExcludeStudentRequests()
+    public async Task GlobalSummaryAndSearch_SupportRoleScoping_AndDetailResolvesBothTutorAndStudent()
     {
         var (user, tutor, admin) = await SeedHelper.SeedTutorWithWalletAsync(Db);
         SetCurrentUser(admin.Id, UserRole.Admin);
-        var before = await SendAsync(new GetAdminWithdrawalSummaryQuery());
+        var beforeTutor = await SendAsync(new GetAdminWithdrawalSummaryQuery(UserRole.Tutor));
+        var beforeStudent = await SendAsync(new GetAdminWithdrawalSummaryQuery(UserRole.Student));
+        var beforeAll = await SendAsync(new GetAdminWithdrawalSummaryQuery());
         var marker = Guid.NewGuid().ToString("N");
         SetCurrentUser(user.Id, UserRole.Tutor);
         var ids = new List<Guid>();
@@ -333,18 +339,27 @@ public class AdminWithdrawalReviewTests(IntegrationWebApplicationFactory factory
         SetCurrentUser(studentUser.Id, UserRole.Student);
         var studentRequest = await SendAsync(new CreateWithdrawalCommand(50_000, "Bank", null, "1234567890", "STUDENT TEST"));
         SetCurrentUser(admin.Id, UserRole.Admin);
-        var summary = await SendAsync(new GetAdminWithdrawalSummaryQuery());
-        summary.TotalCount.Should().Be(before.TotalCount + 12);
-        summary.PendingCount.Should().Be(before.PendingCount + 10);
-        summary.ProcessingCount.Should().Be(before.ProcessingCount + 1);
-        var first = await SendAsync(new GetAdminWithdrawalsQuery(Search: "doi soat " + marker, PageSize: 5));
+        var tutorSummary = await SendAsync(new GetAdminWithdrawalSummaryQuery(UserRole.Tutor));
+        tutorSummary.TotalCount.Should().Be(beforeTutor.TotalCount + 12);
+        tutorSummary.PendingCount.Should().Be(beforeTutor.PendingCount + 10);
+        tutorSummary.ProcessingCount.Should().Be(beforeTutor.ProcessingCount + 1);
+        var studentSummary = await SendAsync(new GetAdminWithdrawalSummaryQuery(UserRole.Student));
+        studentSummary.TotalCount.Should().Be(beforeStudent.TotalCount + 1);
+        studentSummary.PendingCount.Should().Be(beforeStudent.PendingCount + 1);
+        var allSummary = await SendAsync(new GetAdminWithdrawalSummaryQuery());
+        allSummary.TotalCount.Should().Be(beforeAll.TotalCount + 13);
+        var first = await SendAsync(new GetAdminWithdrawalsQuery(Search: "doi soat " + marker, PageSize: 5, Role: UserRole.Tutor));
         first.TotalCount.Should().Be(12); first.Items.Should().HaveCount(5); first.TotalPages.Should().Be(3);
-        var second = await SendAsync(new GetAdminWithdrawalsQuery(Search: marker, PageSize: 5, PageNumber: 2));
+        var second = await SendAsync(new GetAdminWithdrawalsQuery(Search: marker, PageSize: 5, PageNumber: 2, Role: UserRole.Tutor));
         second.Items.Select(row => row.Id).Should().NotIntersectWith(first.Items.Select(row => row.Id));
-        var exact = await SendAsync(new GetAdminWithdrawalsQuery(Search: ids[0].ToString()));
+        var exact = await SendAsync(new GetAdminWithdrawalsQuery(Search: ids[0].ToString(), Role: UserRole.Tutor));
         exact.Items.Should().ContainSingle(row => row.Id == ids[0]);
-        var studentDetail = () => SendAsync(new GetAdminWithdrawalByIdQuery(studentRequest.Id));
-        await studentDetail.Should().ThrowAsync<TutorHub.Application.Common.Exceptions.NotFoundException>();
+        var byRecordId = await SendAsync(new GetAdminWithdrawalsQuery(Role: UserRole.Student, RecordId: studentRequest.Id));
+        byRecordId.Items.Should().ContainSingle(row => row.Id == studentRequest.Id && row.OwnerRole == UserRole.Student);
+        var studentDetail = await SendAsync(new GetAdminWithdrawalByIdQuery(studentRequest.Id));
+        studentDetail.Id.Should().Be(studentRequest.Id);
+        studentDetail.OwnerRole.Should().Be(UserRole.Student);
+        studentDetail.StudentProfileId.Should().Be(student.Id);
     }
 
     [Fact]

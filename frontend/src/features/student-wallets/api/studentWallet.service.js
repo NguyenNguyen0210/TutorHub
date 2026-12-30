@@ -112,31 +112,6 @@ export const studentWalletService = {
     return res;
   },
 
-  async adminGetWithdrawals({ status = null, pageNumber = 1, pageSize = 20, recordId, signal } = {}) {
-    const params = { pageNumber, pageSize, recordId };
-    if (status) params.status = status;
-    const res = await api.get('/admin/student-wallets/withdrawals', { params, signal });
-    return normalizePaged(res);
-  },
-
-  async adminProcessWithdrawal(id) {
-    const res = await api.post(`/admin/student-wallets/withdrawals/${id}/process`);
-    return res;
-  },
-
-  async adminCompleteWithdrawal(id, payload = {}) {
-    const res = await api.post(`/admin/student-wallets/withdrawals/${id}/complete`, {
-      bankTransferReference: payload.bankTransferReference,
-      reconciliationNote: payload.reconciliationNote || null,
-    });
-    return res;
-  },
-
-  async adminFailWithdrawal(id, { reason }) {
-    const res = await api.post(`/admin/student-wallets/withdrawals/${id}/fail`, { reason });
-    return res;
-  },
-
   async adminFindWallets(search, pageNumber = 1, signal) {
     return normalizePaged(await api.get('/admin/student-wallets', { params: { search, pageNumber }, signal }));
   },

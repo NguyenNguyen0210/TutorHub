@@ -68,11 +68,6 @@ public class CompleteWithdrawalCommandHandler : IRequestHandler<CompleteWithdraw
             .FirstOrDefaultAsync(w => w.Id == withdrawal.WalletId, cancellationToken)
             ?? throw new NotFoundException("Wallet", withdrawal.WalletId);
 
-        if (request.ExpectedOwnerRole == UserRole.Student && !wallet.StudentProfileId.HasValue)
-        {
-            throw new ConflictException("This withdrawal does not belong to a student wallet.");
-        }
-
         var now = _clock.UtcNow;
         var bankTransferReference = request.BankTransferReference?.Trim();
         var reconciliationNote = request.ReconciliationNote?.Trim();
@@ -165,6 +160,10 @@ public class CompleteWithdrawalCommandHandler : IRequestHandler<CompleteWithdraw
             FailureReason: withdrawal.FailureReason
         )
         {
+            UserId = wallet.UserId,
+            StudentProfileId = wallet.StudentProfileId,
+            OwnerRole = wallet.User?.Role,
+            TutorAvatarUrl = wallet.User?.AvatarUrl,
             BankTransferReference = bankTransferReference,
             ReconciliationNote = reconciliationNote
         };
